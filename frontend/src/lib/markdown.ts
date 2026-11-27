@@ -3,8 +3,25 @@ import DOMPurify from "dompurify"
 
 const md = new MarkdownIt({ breaks: true, linkify: true })
 
+const RENDER_CACHE_MAX = 200
+const renderCache = new Map<string, string>()
+
 export function renderMarkdown(text = "") {
-  return DOMPurify.sanitize(md.render(localizeAiText(text)))
+  if (!text) return ""
+  const cached = renderCache.get(text)
+  if (cached !== undefined) {
+    // LRU: move to tail
+    renderCache.delete(text)
+    renderCache.set(text, cached)
+    return cached
+  }
+  const rendered = DOMPurify.sanitize(md.render(localizeAiText(text)))
+  renderCache.set(text, rendered)
+  if (renderCache.size > RENDER_CACHE_MAX) {
+    const oldest = renderCache.keys().next().value
+    if (oldest !== undefined) renderCache.delete(oldest)
+  }
+  return rendered
 }
 
 const INTERNAL_FIELD_LABELS: Record<string, string> = {
@@ -26,10 +43,28 @@ const INTERNAL_FIELD_LABELS: Record<string, string> = {
   projects: "项目经历",
 }
 
+const SORTED_FIELD_ENTRIES = Object.entries(INTERNAL_FIELD_LABELS)
+  .sort((a, b) => b[0].length - a[0].length)
+  .map(([field, label]) => [
+    new RegExp(`(^|[^A-Za-z0-9_])${field}(?=$|[^A-Za-z0-9_])`, "gi"),
+    `$1${label}`,
+  ] as const)
+
+// 围栏代码块与 URL 里的路径/标识符不得被替换成中文（如 https://github.com/a/projects）。
+const PROTECTED_SEGMENT_RE = /```[\s\S]*?```|~~~[\s\S]*?~~~|https?:\/\/[^\s<>()]+/gi
+
 export function localizeAiText(text = "") {
-  let result = text
-  for (const [field, label] of Object.entries(INTERNAL_FIELD_LABELS).sort((a, b) => b[0].length - a[0].length)) {
-    result = result.replace(new RegExp(`(^|[^A-Za-z0-9_])${field}(?=$|[^A-Za-z0-9_])`, "gi"), `$1${label}`)
+  if (!text) return ""
+  const placeholders: string[] = []
+  let result = text.replace(PROTECTED_SEGMENT_RE, (match) => {
+    const idx = placeholders.push(match) - 1
+    return `\uE000VF_KEEP_${idx}\uE001`
+  })
+  for (const [pattern, replacement] of SORTED_FIELD_ENTRIES) {
+    result = result.replace(pattern, replacement)
+  }
+  if (placeholders.length) {
+    result = result.replace(/\uE000VF_KEEP_(\d+)\uE001/g, (_, idx) => placeholders[Number(idx)] ?? "")
   }
   return result
 }

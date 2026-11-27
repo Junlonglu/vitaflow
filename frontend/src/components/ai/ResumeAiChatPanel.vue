@@ -45,6 +45,14 @@ const emit = defineEmits<{
 const listRef = ref<HTMLElement | null>(null)
 const composerRef = ref<InstanceType<typeof AiComposer> | null>(null)
 const regenerateSource = ref<ChatMessage | null>(null)
+/** 用户停留在底部时才在流式输出期间自动追尾；向上翻阅历史时不抢滚动条。 */
+const pinnedToBottom = ref(true)
+
+function onListScroll() {
+  const list = listRef.value
+  if (!list) return
+  pinnedToBottom.value = list.scrollHeight - list.scrollTop - list.clientHeight < 48
+}
 
 /** 技能清单与首页共用一份（chatSkills.ts），不在这里另写一套名字。 */
 
@@ -59,6 +67,8 @@ function useSkill(skill: ChatSkill) {
 /** 输入区只负责收字和附件；「重新生成」模式下同一份输入要转成 regenerate 事件。 */
 function handleComposerSend(content: string, attachments: AiChatAttachment[]) {
   const source = regenerateSource.value
+  regenerateSource.value = null
+  pinnedToBottom.value = true
   if (source) {
     emit("regenerate", source, content, attachments)
     return
@@ -77,6 +87,16 @@ function cancelRegenerate() {
   composerRef.value?.reset()
 }
 
+// 切换会话或列表清空时，避免残留的 regenerateSource 指向旧会话消息
+watch(
+  () => props.messages,
+  (list) => {
+    if (regenerateSource.value && !list.some((item) => item.id === regenerateSource.value?.id)) {
+      regenerateSource.value = null
+    }
+  },
+)
+
 async function scrollToLatest(behavior: ScrollBehavior = "auto") {
   await nextTick()
   // The message transition and Markdown layout finish after Vue's DOM flush.
@@ -86,6 +106,7 @@ async function scrollToLatest(behavior: ScrollBehavior = "auto") {
       const list = listRef.value
       if (!list) return
       list.scrollTo({ top: list.scrollHeight, behavior })
+      pinnedToBottom.value = true
     })
   })
 }
@@ -106,6 +127,7 @@ watch(
   () => [props.messages.length, props.loading, props.messages[props.messages.length - 1]?.content],
   async (newVals, oldVals) => {
     const isNewMessage = Boolean(oldVals && newVals[0] > oldVals[0])
+    if (!isNewMessage && !pinnedToBottom.value) return
     await scrollToLatest(isNewMessage ? "smooth" : "auto")
   },
   { immediate: true, flush: "post" },
@@ -199,7 +221,7 @@ watch(
 <template>
   <div v-bind="$attrs" class="flex h-full min-h-0 flex-col gap-4 relative overflow-x-hidden">
     <section class="chat-stage relative flex min-h-0 flex-1 flex-col bg-transparent z-base">
-      <div ref="listRef" class="relative min-h-0 flex-1 flex flex-col overflow-y-auto px-4 py-4 md:px-6 md:py-8 thin-scrollbar">
+      <div ref="listRef" class="relative min-h-0 flex-1 flex flex-col overflow-y-auto px-4 py-4 md:px-6 md:py-8 thin-scrollbar" @scroll.passive="onListScroll">
         <section v-if="!messages.length && !loading" class="mx-auto flex w-full min-h-full max-w-[700px] flex-col items-center justify-center py-6 text-center">
           <h3 class="text-[19px] font-medium tracking-tight text-zinc-900 sm:text-[21px]">想改哪一部分？</h3>
           <p class="mt-1.5 text-[12.5px] text-zinc-400">选一个技能，或直接说你看到了什么问题</p>

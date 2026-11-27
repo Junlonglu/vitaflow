@@ -1,19 +1,19 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import { CheckCircle2, ChevronDown, Download, FileJson, FileText, History, LoaderCircle, PanelLeft, Redo2, Save, Settings, Share2, Sparkles, Trash2, Undo2, X, Edit3, Eye, Pencil, AlertCircle, LayoutTemplate, ArrowRight, Menu, Info } from "lucide-vue-next"
+import { CheckCircle2, ChevronDown, Download, FileJson, FileText, History, LoaderCircle, PanelLeft, Redo2, Save, Settings, Share2, Sparkles, Trash2, Undo2, X, Edit3, Eye, Pencil, AlertCircle, LayoutTemplate, Menu } from "lucide-vue-next"
 import Button from "@/components/ui/button/Button.vue"
 import ActionMenu from "@/components/ui/dropdown/ActionMenu.vue"
-import Input from "@/components/ui/input/Input.vue"
 import FlowAgentIcon from "@/components/common/FlowAgentIcon.vue"
 import FlowPointIcon from "@/components/ui/FlowPointIcon.vue"
 import ModuleSidebar from "@/components/editor/ModuleSidebar.vue"
 import ResumeFormPanel from "@/components/editor/ResumeFormPanel.vue"
 import ResumeReviewPanel from "@/components/editor/review/ResumeReviewPanel.vue"
-import StyleConfigPanel from "@/components/editor/StyleConfigPanel.vue"
+import StyleSettingsDrawer from "@/components/editor/StyleSettingsDrawer.vue"
+import TemplatePickerDrawer from "@/components/editor/TemplatePickerDrawer.vue"
 import A4Preview from "@/components/preview/A4Preview.vue"
 import ResumeAiChatPanel from "@/components/ai/ResumeAiChatPanel.vue"
-import { normalizeResumeData, useResumeStore } from "@/stores/resume"
+import { TEMPLATE_DEFAULTS, normalizeResumeData, useResumeStore } from "@/stores/resume"
 import type { ResumeItem } from "@/types/resume"
 import { RESUME_TITLE_MAX } from "@/types/resume"
 import { useChatStore } from "@/stores/chat"
@@ -22,7 +22,6 @@ import { exportJsonApi, exportPdfApi } from "@/api/export"
 import { getFlowPointSummaryApi, type FlowPointSummary, type PendingQuestion, type QuestionAnswer } from "@/api/ai"
 import { duplicateResumeApi } from "@/api/resume"
 import { listTemplatesApi, type TemplateItem } from "@/api/template"
-import TemplatePreview from "@/components/templates/TemplatePreview.vue"
 import ConfirmDialog from "@/components/ui/dialog/ConfirmDialog.vue"
 import ResumeShareDialog from "@/components/resume/ResumeShareDialog.vue"
 import ResumeVersionDialog from "@/components/resume/ResumeVersionDialog.vue"
@@ -106,26 +105,13 @@ async function selectTemplate(templateId: string) {
   }
   if (resumeStore.templateConfig) {
     resumeStore.templateConfig.template_id = templateId
-    const defaults: Record<string, { theme_color: string; bg_color: string; icon_color: string; line_height?: number }> = {
-      classic: { theme_color: "#2563eb", bg_color: "#ffffff", icon_color: "#2563eb" },
-      tech: { theme_color: "#2563eb", bg_color: "#ffffff", icon_color: "#2563eb" },
-      modern: { theme_color: "#0f766e", bg_color: "#ffffff", icon_color: "#ffffff" },
-      blue_timeline: { theme_color: "#4673f4", bg_color: "#ffffff", icon_color: "#ffffff" },
-      minimal_light: { theme_color: "#333333", bg_color: "#ffffff", icon_color: "#333333" },
-      minimal_mono: { theme_color: "#000000", bg_color: "#ffffff", icon_color: "#6b7280" },
-      modern_clean: { theme_color: "#0f766e", bg_color: "#ffffff", icon_color: "#0f766e" },
-      elegant_line: { theme_color: "#111827", bg_color: "#ffffff", icon_color: "#111827" },
-      editorial_serif: { theme_color: "#8f2d3b", bg_color: "#ffffff", icon_color: "#8f2d3b" },
-      executive_panel: { theme_color: "#1f3a5f", bg_color: "#ffffff", icon_color: "#ffffff" },
-      portfolio_cards: { theme_color: "#2f855a", bg_color: "#ffffff", icon_color: "#2f855a" },
-      compact_matrix: { theme_color: "#475569", bg_color: "#ffffff", icon_color: "#475569", line_height: 1.45 },
-    }
-    if (defaults[templateId]) {
-      resumeStore.templateConfig.theme_color = defaults[templateId].theme_color
-      resumeStore.templateConfig.bg_color = defaults[templateId].bg_color
-      resumeStore.templateConfig.icon_color = defaults[templateId].icon_color
-      resumeStore.templateConfig.header_icon_color = defaults[templateId].icon_color
-      if (defaults[templateId].line_height) resumeStore.templateConfig.line_height = defaults[templateId].line_height
+    const defaults = TEMPLATE_DEFAULTS[templateId]
+    if (defaults) {
+      resumeStore.templateConfig.theme_color = defaults.theme_color
+      resumeStore.templateConfig.bg_color = defaults.bg_color
+      resumeStore.templateConfig.icon_color = defaults.icon_color
+      resumeStore.templateConfig.header_icon_color = defaults.icon_color
+      if (defaults.line_height) resumeStore.templateConfig.line_height = defaults.line_height
     }
     editor.saved = false
     await save()
@@ -139,7 +125,6 @@ const sidePanel = ref<SidePanel>("chat")
 
 const mainMode = ref<"edit" | "ai">("ai")
 const mobileTab = ref<"edit" | "ai" | "preview">("edit")
-const formPanelExpanded = ref(true)
 
 // 当前会话：会话列表与选中态都在 chat store 里（侧栏共用），这里只跟随它。
 const activeSessionId = computed(() => chatStore.activeSessionId(resumeId.value))
@@ -186,8 +171,12 @@ function preferredPanelWidth() {
 }
 
 function savedPanelWidth() {
-  const raw = Number(localStorage.getItem(PANEL_STORAGE_KEY) || 0)
-  return Number.isFinite(raw) && raw >= PANEL_MIN ? Math.min(raw, PANEL_MAX) : 0
+  try {
+    const raw = Number(localStorage.getItem(PANEL_STORAGE_KEY) || 0)
+    return Number.isFinite(raw) && raw >= PANEL_MIN ? Math.min(raw, PANEL_MAX) : 0
+  } catch {
+    return 0
+  }
 }
 
 const leftPanelWidth = ref(560)
@@ -266,9 +255,11 @@ watch(sidePanel, (newVal) => {
 })
 
 const isResizing = ref(false)
+let activeResizeCleanup: (() => void) | null = null
 
 function startResize(e: MouseEvent) {
   e.preventDefault()   // 防止按下瞬间就起一个文字选区
+  activeResizeCleanup?.()
   isResizing.value = true
   document.body.style.cursor = 'col-resize'
   document.body.style.userSelect = 'none'
@@ -291,33 +282,48 @@ function startResize(e: MouseEvent) {
     leftPanelWidth.value = newWidth
   }
   
-  function onMouseUp() {
+  function cleanup(persist: boolean) {
     isResizing.value = false
     document.body.style.cursor = ''
     document.body.style.userSelect = ''
     document.removeEventListener('mousemove', onMouseMove)
     document.removeEventListener('mouseup', onMouseUp)
     window.removeEventListener('blur', onMouseUp)
-    // 记住用户手动拖出来的宽度
-    localStorage.setItem(PANEL_STORAGE_KEY, String(leftPanelWidth.value))
+    activeResizeCleanup = null
+    if (persist) {
+      try {
+        localStorage.setItem(PANEL_STORAGE_KEY, String(leftPanelWidth.value))
+      } catch {
+        // 隐私模式或配额满时忽略持久化失败
+      }
+    }
   }
+
+  function onMouseUp() {
+    cleanup(true)
+  }
+
+  activeResizeCleanup = () => cleanup(false)
   
   document.addEventListener('mousemove', onMouseMove)
   document.addEventListener('mouseup', onMouseUp)
   window.addEventListener('blur', onMouseUp)
 }
 
-const showAiOptimizeModal = ref(false)
 const exportLoading = ref<"" | "pdf" | "json">("")
 const applySuccess = ref(false)
 let applyTimer: ReturnType<typeof setTimeout> | undefined
+let toastTimer: ReturnType<typeof setTimeout> | undefined
+let focusOutTimer: ReturnType<typeof setTimeout> | undefined
 const toastMessage = ref("")
 const toastType = ref<"success" | "error">("success")
 
 function showToast(msg: string, type: "success" | "error" = "success") {
   toastMessage.value = msg
   toastType.value = type
-  setTimeout(() => {
+  if (toastTimer) clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => {
+    toastTimer = undefined
     if (toastMessage.value === msg) {
       toastMessage.value = ""
     }
@@ -531,7 +537,10 @@ watch(resumeId, async (newId, oldId) => {
 })
 
 onBeforeUnmount(() => {
+  activeResizeCleanup?.()
   if (applyTimer) clearTimeout(applyTimer)
+  if (toastTimer) clearTimeout(toastTimer)
+  if (focusOutTimer) clearTimeout(focusOutTimer)
   // 路由守卫已经 flush 过时这里是空操作；非路由卸载（父级 v-if 切换、切简历换
   // key）拦不到守卫，必须在销毁前把改动送出去。Vue 不等 onBeforeUnmount 的
   // promise，所以只能发出去、不能保证完成后才销毁——请求本身不受影响。
@@ -623,7 +632,7 @@ async function performSave(options: { refreshPreview?: boolean; force?: boolean 
     await resumeStore.updateResume(payload, targetId)
     // 有在途编辑（或已经切走简历）时不刷新预览、也不置「已保存」：预览拿的是
     // 服务端的旧快照，刷了反而倒退；saved 保持 false，既有的防抖会再存一次。
-    if (target.id !== targetId || contentFingerprint(target) !== sentFingerprint) return
+    if (resumeStore.currentResume?.id !== targetId || contentFingerprint(resumeStore.currentResume) !== sentFingerprint) return
     if (refreshPreview) await refreshPreviewLatest()
     editor.setSaved(true)
   } catch (error) {
@@ -841,21 +850,6 @@ async function confirmSaveAsNewResume(title: string) {
   }
 }
 
-async function openChatPanel() {
-  if (sidePanel.value === "chat") {
-    sidePanel.value = "none"
-    return
-  }
-  sidePanel.value = "chat"
-  if (!aiCapabilityLoaded.value) await loadAiCapability()
-  if (!chatLoaded.value) await loadChatMessages()
-}
-
-async function confirmClearChatMessages() {
-  if (chatLoading.value || !chatMessages.value.length) return
-  if (window.confirm("确定清除当前简历的 AI 对话记录吗？")) await clearChatMessages()
-}
-
 function openStylePanel() {
   if (showStyle.value) {
     showStyle.value = false
@@ -868,7 +862,9 @@ function openStylePanel() {
 function handleFocusOut(event: Event) {
   const target = event.target as HTMLElement | null
   if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
-    setTimeout(() => {
+    if (focusOutTimer) clearTimeout(focusOutTimer)
+    focusOutTimer = setTimeout(() => {
+      focusOutTimer = undefined
       if (!editor.saved) {
         cancelDebouncedSave()
         void save().catch(() => undefined)
@@ -957,7 +953,7 @@ async function sendInitialPrompt() {
 </script>
 
 <template>
-  <div v-if="resumeStore.currentResume && resumeStore.resumeData && resumeStore.templateConfig" class="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white" @focusout="handleFocusOut">
+  <div v-if="resumeStore.currentResume && resumeStore.currentResume.id === resumeId && resumeStore.resumeData && resumeStore.templateConfig" class="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white" @focusout="handleFocusOut">
     <!-- Premium Header -->
     <header class="flex h-14 md:h-16 shrink-0 items-center gap-1.5 md:gap-4 border-b border-zinc-200/60 bg-white/80 backdrop-blur-md px-2 md:px-6 relative z-sticky">
       <Button size="icon" variant="ghost" class="md:hidden h-8 w-8 shrink-0 text-zinc-500 hover:text-zinc-900 rounded-lg hover:bg-zinc-100" aria-label="打开侧栏" @click="openDrawer">
@@ -1263,48 +1259,15 @@ async function sendInitialPrompt() {
       </Transition>
 
       <!-- Style remains a focused utility drawer. -->
-      <Transition name="slide-panel">
-        <aside v-if="showStyle" class="wb-anim-drawer-right absolute bottom-0 right-0 top-0 z-drawer flex w-full flex-col border-l border-zinc-200/80 bg-white/95 backdrop-blur-2xl shadow-wb-drawer md:w-[420px]">
-          <div class="shrink-0 border-b border-zinc-100/80 px-4 py-2 md:px-5 md:py-3.5 bg-white/50">
-            <div class="flex items-center justify-between gap-3">
-              <h2 class="text-base md:text-lg font-semibold text-zinc-900 tracking-tight flex items-center gap-2">
-                <Settings class="w-4 h-4 md:w-5 md:h-5 text-zinc-700"/> 设置
-              </h2>
-              <Button size="icon" variant="ghost" class="!hidden md:!inline-flex text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900 rounded-full h-8 w-8 transition-colors" @click="showStyle = false">
-                <X class="h-4 w-4" />
-              </Button>
-            </div>
-          </div>
-          <div class="min-h-0 flex-1 overflow-y-auto p-6 thin-scrollbar bg-white/40">
-            <section class="mb-8">
-              <div class="mb-3 flex items-center gap-1.5 relative group">
-                <h3 class="text-[14px] font-semibold text-zinc-900">简历语言</h3>
-                <Info class="h-4 w-4 text-zinc-400 cursor-help transition-colors group-hover:text-zinc-600" />
-                <div class="pointer-events-none absolute left-0 top-full mt-1.5 w-[280px] origin-top-left scale-95 rounded-xl bg-zinc-800 p-3 text-[13px] leading-relaxed text-zinc-100 opacity-0 shadow-wb-popup transition duration-100 group-hover:pointer-events-auto group-hover:scale-100 group-hover:opacity-100 z-popover">
-                  切换语言会更新默认模块标题、字段标签和导出语言；已填写正文、手动修改或 AI 生成的标题不会被覆盖。
-                </div>
-              </div>
-              <div class="grid grid-cols-2 gap-1 rounded-md bg-zinc-100 p-0.5">
-                <button
-                  class="h-8 rounded text-[13px] font-medium transition-colors"
-                  :class="normalizeResumeLanguage(resumeStore.currentResume.language) === 'zh-CN' ? 'bg-white text-zinc-900 ring-1 ring-zinc-200/70' : 'text-zinc-500 hover:text-zinc-900'"
-                  @click="setResumeLanguage('zh-CN')"
-                >
-                  简体中文
-                </button>
-                <button
-                  class="h-8 rounded text-[13px] font-medium transition-colors"
-                  :class="normalizeResumeLanguage(resumeStore.currentResume.language) === 'en' ? 'bg-white text-zinc-900 ring-1 ring-zinc-200/70' : 'text-zinc-500 hover:text-zinc-900'"
-                  @click="setResumeLanguage('en')"
-                >
-                  English
-                </button>
-              </div>
-            </section>
-            <StyleConfigPanel :config="resumeStore.templateConfig" @change="markChanged" @reset-default="resetStyleChanged" />
-          </div>
-        </aside>
-      </Transition>
+      <StyleSettingsDrawer
+        :open="showStyle"
+        :language="resumeStore.currentResume.language"
+        :config="resumeStore.templateConfig"
+        @close="showStyle = false"
+        @set-language="setResumeLanguage"
+        @change="markChanged"
+        @reset-default="resetStyleChanged"
+      />
 
       <Transition name="apply-success">
         <div v-if="applySuccess" class="pointer-events-none absolute inset-0 z-overlay flex items-center justify-center overflow-hidden">
@@ -1318,44 +1281,13 @@ async function sendInitialPrompt() {
       </Transition>
 
       <!-- Template Selection Side Panel (Consistent with Style Panel) -->
-      <Transition name="slide-panel">
-        <aside v-if="showTemplateModal" class="wb-anim-drawer-right absolute bottom-0 right-0 top-0 z-drawer flex w-full flex-col border-l border-zinc-200/80 bg-white/95 backdrop-blur-2xl shadow-wb-drawer md:w-[420px]">
-          <div class="shrink-0 border-b border-zinc-100/80 px-4 py-2 md:px-5 md:py-3.5 bg-white/50">
-            <div class="flex items-center justify-between gap-3">
-              <h2 class="text-base md:text-lg font-semibold text-zinc-900 tracking-tight flex items-center gap-2">
-                <LayoutTemplate class="w-4 h-4 md:w-5 md:h-5 text-zinc-700"/> 选择模板
-              </h2>
-              <Button size="icon" variant="ghost" class="!hidden md:!inline-flex text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900 rounded-full h-8 w-8 transition-colors" @click="showTemplateModal = false">
-                <X class="h-4 w-4" />
-              </Button>
-            </div>
-          </div>
-          <div class="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5 thin-scrollbar bg-white/40">
-            <div class="grid grid-cols-2 gap-3.5">
-              <article v-for="item in templates" :key="item.template_id" 
-                       class="group flex cursor-pointer flex-col rounded-xl border border-zinc-200/70 bg-white p-2.5 transition-colors hover:border-zinc-300 sm:p-3"
-                       @click="selectTemplate(item.template_id)">
-                <div class="relative aspect-[4/3] w-full overflow-hidden rounded-lg border border-zinc-100 bg-white">
-                  <div class="absolute inset-x-0 top-0">
-                    <TemplatePreview :html="item.preview_html" />
-                  </div>
-                  <div class="absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-white to-transparent pointer-events-none"></div>
-                </div>
-                <div class="mt-2.5 sm:mt-3 flex flex-col gap-0.5 sm:gap-1 flex-1">
-                  <h3 class="font-medium text-zinc-900 text-xs sm:text-sm truncate">{{ item.name }}</h3>
-                  <p class="text-[10px] sm:text-xs text-zinc-500">{{ item.category }}适用</p>
-                </div>
-                <div class="mt-2.5 sm:mt-3 pt-2 sm:pt-2.5 border-t border-zinc-100 flex items-center justify-between text-[11px] sm:text-xs font-semibold"
-                     :class="resumeStore.currentResume?.template_id === item.template_id ? 'text-zinc-400' : 'text-zinc-900'">
-                  <span>{{ resumeStore.currentResume?.template_id === item.template_id ? '当前使用' : '立即应用' }}</span>
-                  <CheckCircle2 v-if="resumeStore.currentResume?.template_id === item.template_id" class="h-3 sm:h-3.5 w-3 sm:w-3.5 shrink-0 text-zinc-400" />
-                  <ArrowRight v-else class="h-3 sm:h-3.5 w-3 sm:w-3.5 transition-transform group-hover:translate-x-1 shrink-0" />
-                </div>
-              </article>
-            </div>
-          </div>
-        </aside>
-      </Transition>
+      <TemplatePickerDrawer
+        :open="showTemplateModal"
+        :templates="templates"
+        :current-template-id="resumeStore.currentResume?.template_id"
+        @close="showTemplateModal = false"
+        @select="selectTemplate"
+      />
     </div>
 
     <!-- Toast Notification -->
@@ -1440,17 +1372,6 @@ async function sendInitialPrompt() {
 </template>
 
 <style scoped>
-.slide-form-enter-active,
-.slide-form-leave-active {
-  transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
-}
-.slide-form-enter-from,
-.slide-form-leave-to {
-  opacity: 0;
-  transform: translateX(-20px);
-  margin-left: -560px; /* Collapse space smoothly */
-}
-
 /* Slide Right Panel */
 .slide-panel-enter-active,
 .slide-panel-leave-active {
@@ -1475,41 +1396,6 @@ async function sendInitialPrompt() {
   mask-image: linear-gradient(to bottom, transparent, #000 50%, transparent);
 }
 
-.ai-launcher::before {
-  position: absolute;
-  inset: 0;
-  content: "";
-  background: linear-gradient(110deg, transparent 20%, rgba(255,255,255,0.75) 46%, transparent 68%);
-  transform: translateX(-140%);
-  transition: transform 0.7s ease;
-}
-.ai-launcher:hover::before { transform: translateX(140%); }
-.ai-launcher-orb::after {
-  position: absolute;
-  inset: -3px;
-  content: "";
-  border: 1px solid currentColor;
-  border-radius: 999px;
-  opacity: 0.16;
-  animation: ai-orbit 3s ease-in-out infinite;
-}
-
-.ai-core::before,
-.ai-core::after {
-  position: absolute;
-  inset: -6px;
-  content: "";
-  border: 1px solid rgba(99,102,241,0.28);
-  border-radius: 18px;
-  animation: ai-core-pulse 2.8s ease-out infinite;
-}
-.ai-core::after { animation-delay: 1.4s; }
-
-.ai-content-enter-active,
-.ai-content-leave-active { transition: opacity 0.2s ease, transform 0.28s cubic-bezier(0.16, 1, 0.3, 1); }
-.ai-content-enter-from { opacity: 0; transform: translateY(12px) scale(0.992); }
-.ai-content-leave-to { opacity: 0; transform: translateY(-6px) scale(0.992); }
-
 .apply-success-enter-active,
 .apply-success-leave-active { transition: opacity 0.28s ease; }
 .apply-success-enter-active > div:last-child { animation: success-pop 0.55s cubic-bezier(0.16, 1, 0.3, 1) both; }
@@ -1527,15 +1413,6 @@ async function sendInitialPrompt() {
   opacity: 0;
 }
 
-@keyframes ai-orbit {
-  0%, 100% { transform: scale(0.92); opacity: 0.1; }
-  50% { transform: scale(1.18); opacity: 0.3; }
-}
-@keyframes ai-core-pulse {
-  0% { transform: scale(0.78); opacity: 0; }
-  25% { opacity: 0.7; }
-  100% { transform: scale(1.4); opacity: 0; }
-}
 @keyframes success-pop {
   from { opacity: 0; transform: translateY(18px) scale(0.88); }
   to { opacity: 1; transform: translateY(0) scale(1); }
@@ -1545,16 +1422,8 @@ async function sendInitialPrompt() {
   to { opacity: 0; transform: scale(2.2); }
 }
 
-@media (max-width: 767px) {
-  .workspace-surface--ai { transform: scale(0.99); }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .workspace-surface,
-  .ai-launcher { transition-duration: 0.01ms !important; }
-  .ai-launcher-orb::after,
-  .ai-core::before,
-  .ai-core::after,
+  .workspace-surface { transition-duration: 0.01ms !important; }
   .apply-success-ring { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
 }
 </style>

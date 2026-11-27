@@ -15,6 +15,7 @@ import Label from "@/components/ui/label/Label.vue"
 import BrandLogo from "@/components/common/BrandLogo.vue"
 import { Check, X } from "lucide-vue-next"
 import { errorMessage } from "@/utils/errorText"
+import { sanitizeRichHtml } from "@/lib/sanitize"
 
 const router = useRouter()
 const route = useRoute()
@@ -367,7 +368,7 @@ async function handleResetPassword() {
             <X class="h-5 w-5" />
           </button>
         </div>
-        <div class="overflow-y-auto pr-2 py-2 flex-1 prose max-w-none text-sm text-zinc-600 leading-relaxed" v-html="userAgreementContent || '暂无协议内容'"></div>
+        <div class="overflow-y-auto pr-2 py-2 flex-1 prose max-w-none text-sm text-zinc-600 leading-relaxed" v-html="sanitizeRichHtml(userAgreementContent) || '暂无协议内容'"></div>
         <div class="border-t border-zinc-100 pt-4 mt-4 flex items-center justify-end shrink-0">
           <Button @click="showAgreementModal = false; agreed = true" class="px-6 py-2.5 rounded-xl">我已阅读并同意</Button>
         </div>

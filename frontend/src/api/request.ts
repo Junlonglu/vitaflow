@@ -46,6 +46,8 @@ request.interceptors.request.use((config) => {
   return config
 })
 
+let redirectingToLogin = false
+
 request.interceptors.response.use(
   (response) => {
     const contentType = String(response.headers["content-type"] || "")
@@ -62,7 +64,11 @@ request.interceptors.response.use(
     const status: number = error.response?.status ?? 0
     if (status === 401) {
       localStorage.removeItem("vitaflow_token")
-      window.location.href = "/login"
+      const pathname = window.location.pathname
+      if (!redirectingToLogin && pathname !== "/login" && pathname !== "/register") {
+        redirectingToLogin = true
+        window.location.href = "/login"
+      }
     }
     const data = error.response?.data
     let message = data?.message || error.message || "请求失败"

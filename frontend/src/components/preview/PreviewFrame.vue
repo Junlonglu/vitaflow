@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
-import { createResumePaginationScript } from "@/utils/resumePagination"
+import { settleResumePageBreaks } from "@/utils/resumePagination"
 
 const props = defineProps<{ html: string; scale: number }>()
 
@@ -74,9 +74,7 @@ function patchHtml(page?: PageSlice) {
       }
     </style>
   `
-  const script = createResumePaginationScript()
-  const withStyle = props.html.includes("</head>") ? props.html.replace("</head>", `${style}</head>`) : `${style}${props.html}`
-  return withStyle.includes("</body>") ? withStyle.replace("</body>", `${script}</body>`) : `${withStyle}${script}`
+  return props.html.includes("</head>") ? props.html.replace("</head>", `${style}</head>`) : `${style}${props.html}`
 }
 
 function pageViewportStyle(page: PageSlice) {
@@ -220,6 +218,7 @@ function updatePageCount() {
   const frame = measureFrame.value
   const doc = frame?.contentDocument
   if (!frame || !doc || !doc.body || !isScrollerVisible()) return
+  settleResumePageBreaks(doc)
   const pageHeight = pageHeightPx(doc)
   const page = doc.querySelector(".resume-page") as HTMLElement | null
   if (!pageHeight || !page) return
@@ -254,6 +253,7 @@ function onMeasureLoad() {
   cleanupFrameObservers()
   const doc = measureFrame.value?.contentDocument
   if (doc) {
+    settleResumePageBreaks(doc)
     frameResizeObserver = new ResizeObserver(() => scheduleUpdatePageCount([60, 240]))
     frameMutationObserver = new MutationObserver(() => scheduleUpdatePageCount([60, 240]))
     frameResizeObserver.observe(doc.documentElement)
@@ -266,6 +266,16 @@ function onMeasureLoad() {
     }
   }
   scheduleUpdatePageCount()
+}
+
+function onPageFrameLoad(event: Event) {
+  const frame = event.target as HTMLIFrameElement | null
+  const doc = frame?.contentDocument
+  if (!doc) return
+  window.requestAnimationFrame(() => {
+    settleResumePageBreaks(doc)
+    window.requestAnimationFrame(() => settleResumePageBreaks(doc))
+  })
 }
 
 function handleWheel(event: WheelEvent) {
@@ -372,6 +382,7 @@ onBeforeUnmount(() => {
       ref="measureFrame"
       class="pointer-events-none absolute h-[297mm] w-[210mm] opacity-0"
       scrolling="no"
+      sandbox="allow-same-origin"
       :srcdoc="patchHtml()"
       @load="onMeasureLoad"
     />
@@ -388,8 +399,10 @@ onBeforeUnmount(() => {
             <iframe
               class="pointer-events-none origin-top-left border-0 bg-white"
               scrolling="no"
+              sandbox="allow-same-origin"
               :srcdoc="patchHtml(page)"
               :style="{ width: '210mm', height: '297mm', transform: `scale(${scale})` }"
+              @load="onPageFrameLoad"
             />
           </div>
         </div>

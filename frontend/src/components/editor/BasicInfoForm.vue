@@ -142,6 +142,8 @@ function ensureConfig() {
   })
 }
 
+watch(() => props.basics, ensureConfig, { immediate: true })
+
 // —— 字段拖拽排序：4 个行组容器所见即所得，跨行拖拽自动重算 row/order ——
 interface FieldItem {
   uid: string
@@ -155,15 +157,15 @@ interface FieldItem {
 const ROW_KEYS = [1, 2, 3, 4] as const
 
 function fieldOrder(item: FieldItem): number {
-  const cfg = item.kind === "builtin" ? props.basics.field_config[item.key!] : props.basics.custom_fields[item.index!]
+  const cfg = item.kind === "builtin" ? props.basics.field_config?.[item.key!] : props.basics.custom_fields?.[item.index!]
   return Number(cfg?.order) || 0
 }
 
 const rowItems = computed<Record<number, FieldItem[]>>(() => {
-  ensureConfig()
+  const fieldConfig = props.basics.field_config || {}
   const items: FieldItem[] = []
   builtInFields.forEach((field) => {
-    const cfg = props.basics.field_config[field.key]
+    const cfg = fieldConfig[field.key] || { icon: field.icon, row: 1, order: 1 }
     items.push({ uid: `bi:${field.key}`, kind: "builtin", key: field.key, icon: cfg.icon || field.icon, label: field.label, value: props.basics[field.key] || "" })
   })
   ;(props.basics.custom_fields || []).forEach((field: any, index: number) => {
@@ -171,7 +173,7 @@ const rowItems = computed<Record<number, FieldItem[]>>(() => {
   })
   const byRow: Record<number, FieldItem[]> = { 1: [], 2: [], 3: [], 4: [] }
   items.forEach((item) => {
-    const cfg = item.kind === "builtin" ? props.basics.field_config[item.key!] : props.basics.custom_fields[item.index!]
+    const cfg = item.kind === "builtin" ? fieldConfig[item.key!] : props.basics.custom_fields?.[item.index!]
     const row = Math.min(4, Math.max(1, Math.round(Number(cfg?.row) || 1)))
     byRow[row].push(item)
   })

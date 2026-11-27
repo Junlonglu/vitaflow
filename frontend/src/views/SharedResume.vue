@@ -72,6 +72,8 @@ function updateFrameSize() {
   shellHeight.value = height * scale
 }
 
+let sizeTimer: number | undefined
+
 function handleFrameLoad() {
   frameResizeObserver?.disconnect()
   const doc = frame.value?.contentDocument
@@ -82,7 +84,8 @@ function handleFrameLoad() {
   if (doc.body) frameResizeObserver.observe(doc.body)
   doc.fonts?.ready.then(updateFrameSize).catch(() => undefined)
   doc.querySelectorAll("img").forEach((image) => image.addEventListener("load", updateFrameSize, { once: true }))
-  window.setTimeout(updateFrameSize, 250)
+  window.clearTimeout(sizeTimer)
+  sizeTimer = window.setTimeout(updateFrameSize, 250)
 }
 
 onMounted(async () => {
@@ -98,6 +101,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  window.clearTimeout(sizeTimer)
   window.removeEventListener("resize", updateFrameSize)
   frameResizeObserver?.disconnect()
 })
@@ -162,7 +166,7 @@ onBeforeUnmount(() => {
         <div class="flex flex-col items-center sm:items-start text-center sm:text-left">
           <span class="text-sm font-bold tracking-tight text-zinc-900">ResumeFlow 简历流</span>
         </div>
-        <a href="/" target="_blank" class="inline-flex h-10 items-center justify-center rounded-lg bg-wb-primary px-5 text-xs font-medium !text-white transition duration-100 hover:bg-wb-primary-hover active:scale-95">
+        <a href="/" target="_blank" rel="noopener noreferrer" class="inline-flex h-10 items-center justify-center rounded-lg bg-wb-primary px-5 text-xs font-medium !text-white transition duration-100 hover:bg-wb-primary-hover active:scale-95">
           免费制作同款简历 &rarr;
         </a>
       </div>

@@ -14,6 +14,7 @@ import { listTemplatesApi, type TemplateItem } from "@/api/template"
  */
 const router = useRouter()
 const templates = ref<TemplateItem[]>([])
+const loadError = ref("")
 const page = ref(1)
 const pageSize = 8
 
@@ -24,7 +25,11 @@ const pagedTemplates = computed(() => {
 })
 
 onMounted(async () => {
-  templates.value = await listTemplatesApi()
+  try {
+    templates.value = await listTemplatesApi()
+  } catch {
+    loadError.value = "模板加载失败，请刷新页面重试"
+  }
 })
 
 watch(totalPages, (value) => {
@@ -50,6 +55,14 @@ function startWithTemplate() {
           挑选一个符合你行业风格的极简模板，开启专业简历之旅。<br />
           所有模板均经过专业优化，排版精良，开箱即用。
         </p>
+      </div>
+
+      <div
+        v-if="loadError"
+        role="alert"
+        class="mt-8 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+      >
+        {{ loadError }}
       </div>
 
       <div class="mt-12 grid grid-cols-2 gap-3 sm:gap-8 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-4">

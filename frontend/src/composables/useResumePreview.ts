@@ -66,7 +66,12 @@ export function useResumePreview(options: ResumePreviewOptions) {
     previewPaneObserver.observe(el)
   })
 
+  let disposed = false
+
   function dispose() {
+    disposed = true
+    window.clearTimeout(previewRefreshTimer)
+    previewRefreshTimer = undefined
     previewPaneObserver?.disconnect()
     previewPaneObserver = null
   }
@@ -178,7 +183,8 @@ export function useResumePreview(options: ResumePreviewOptions) {
   }
 
   async function fetchPreviewHtmlLatest() {
-    if (!resumeStore.currentResume) return
+    if (disposed || !resumeStore.currentResume) return
+    const targetId = resumeStore.currentResume.id
     const requestSeq = ++previewRequestSeq
     previewRefreshing.value = true
     try {
@@ -193,11 +199,11 @@ export function useResumePreview(options: ResumePreviewOptions) {
           pendingReviewSections.value,
           reviewOverrides.value,
         )
-        html = await previewResumeDataApi(resumeStore.currentResume.id, merged)
+        html = await previewResumeDataApi(targetId, merged)
       } else {
-        html = await previewHtmlApi(resumeStore.currentResume.id)
+        html = await previewHtmlApi(targetId)
       }
-      if (requestSeq === previewRequestSeq) {
+      if (!disposed && requestSeq === previewRequestSeq && resumeStore.currentResume?.id === targetId) {
         resumeStore.previewHtml = html
       }
     } finally {
@@ -212,7 +218,7 @@ export function useResumePreview(options: ResumePreviewOptions) {
   let previewDirty = false
 
   async function refreshPreviewLatest() {
-    if (!resumeStore.currentResume) return
+    if (disposed || !resumeStore.currentResume) return
     if (!isPreviewVisible()) {
       previewDirty = true
       return
@@ -225,9 +231,11 @@ export function useResumePreview(options: ResumePreviewOptions) {
     previewDirty = false
     try {
       await fetchPreviewHtmlLatest()
+    } catch {
+      // 预览瞬时失败不转为未捕获 Promise rejection，保留旧预览待下次保存或重试刷新。
     } finally {
       previewRunning = false
-      if (previewQueued) {
+      if (!disposed && previewQueued) {
         previewQueued = false
         void refreshPreviewLatest()
       }

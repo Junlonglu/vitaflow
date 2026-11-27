@@ -10,10 +10,12 @@ const html = ref(serialize(props.modelValue))
 let updatingFromEditor = false
 
 function escapeHtml(value: string) {
-  if (/&[a-z]+;|&#[0-9]+;|&#x[0-9a-f]+;/i.test(value)) return value
-  const node = document.createElement("div")
-  node.textContent = value
-  return node.innerHTML
+  // 始终转义尖括号与引号，仅保留安全的命名/数字 HTML 实体（如 &nbsp;），避免含实体文本跳过 HTML 转义。
+  return value
+    .replace(/&(?!#?\w+;)/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
 }
 
 function serialize(items: string[] | undefined) {

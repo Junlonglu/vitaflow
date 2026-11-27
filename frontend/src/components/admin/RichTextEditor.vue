@@ -5,6 +5,7 @@ import { AlignCenter, AlignLeft, AlignRight, Bold, ImagePlus, Italic, Link, List
 import Select from "@/components/ui/select/Select.vue"
 import Button from "@/components/ui/button/Button.vue"
 import { uploadAiChatImageApi, uploadAnnouncementImageApi } from "@/api/file"
+import { sanitizeRichHtml } from "@/lib/sanitize"
 
 const props = withDefaults(defineProps<{
   modelValue: string
@@ -26,17 +27,6 @@ const imageError = ref("")
 const selectedImage = ref<HTMLImageElement | null>(null)
 let savedRange: Range | null = null
 
-const allowedTags = new Set(["P", "BR", "DIV", "SPAN", "FONT", "STRONG", "B", "EM", "I", "U", "S", "STRIKE", "DEL", "H1", "H2", "H3", "H4", "BLOCKQUOTE", "UL", "OL", "LI", "A", "HR"])
-const allowedAttributes: Record<string, Set<string>> = {
-  A: new Set(["href", "title", "target", "rel"]),
-  FONT: new Set(["color", "size"]),
-  IMG: new Set(["src", "alt", "title", "width", "height", "data-size"]),
-}
-
-function safeUrl(value: string) {
-  return /^(https?:|mailto:|\/)/i.test(value.trim())
-}
-
 function escapeText(value: string) {
   const node = document.createElement("div")
   node.textContent = value
@@ -44,31 +34,7 @@ function escapeText(value: string) {
 }
 
 function sanitizeEditorHtml(value: string) {
-  const cleanValue = (value || "").replace(/<!--[\s\S]*?-->/g, "").replace(/&lt;!--[\s\S]*?--&gt;/g, "").replace(/&amp;nbsp;/g, "&nbsp;")
-  const doc = new DOMParser().parseFromString(cleanValue, "text/html")
-  doc.body.querySelectorAll("script,style,iframe,object,embed").forEach((node) => node.remove())
-  Array.from(doc.body.querySelectorAll("*")).forEach((node) => {
-    const tag = node.tagName
-    if (!allowedTags.has(tag) && !(props.allowImages && tag === "IMG")) {
-      node.replaceWith(...Array.from(node.childNodes))
-      return
-    }
-    const attributes = allowedAttributes[tag] || new Set<string>()
-    Array.from(node.attributes).forEach((attribute) => {
-      const attrName = attribute.name.toLowerCase()
-      if (!attributes.has(attrName) && attrName !== "style" && attrName !== "align") node.removeAttribute(attribute.name)
-    })
-    if (tag === "A") {
-      const href = node.getAttribute("href") || ""
-      if (href && !safeUrl(href)) node.removeAttribute("href")
-      node.setAttribute("rel", "noopener noreferrer")
-    }
-    if (tag === "IMG") {
-      const src = node.getAttribute("src") || ""
-      if (!safeUrl(src)) node.remove()
-    }
-  })
-  return doc.body.innerHTML.replace(/<!--[\s\S]*?-->/g, "").replace(/&lt;!--[\s\S]*?--&gt;/g, "").replace(/&amp;nbsp;/g, "&nbsp;")
+  return sanitizeRichHtml(value, { allowImages: props.allowImages })
 }
 
 const blockTypeOptions = [
@@ -152,7 +118,7 @@ function command(name: string, value?: string) {
     }
   }
   
-  emit("update:modelValue", (editor.value?.innerHTML || "").replace(/<!--[\s\S]*?-->/g, "").replace(/&lt;!--[\s\S]*?--&gt;/g, "").replace(/&amp;nbsp;/g, "&nbsp;"))
+  emit("update:modelValue", sanitizeEditorHtml(editor.value?.innerHTML || ""))
   saveSelection()
 }
 
@@ -228,7 +194,7 @@ async function insertImage(event: Event) {
       editor.value?.appendChild(image)
     }
     selectImage(image)
-    emit("update:modelValue", (editor.value?.innerHTML || "").replace(/<!--[\s\S]*?-->/g, "").replace(/&lt;!--[\s\S]*?--&gt;/g, "").replace(/&amp;nbsp;/g, "&nbsp;"))
+    emit("update:modelValue", sanitizeEditorHtml(editor.value?.innerHTML || ""))
   } catch (error: unknown) {
     imageError.value = errorMessage(error, "图片上传失败")
   } finally {
@@ -249,7 +215,7 @@ function handleEditorClick(event: MouseEvent) {
 
 function handleEditorInput(event: Event) {
   if (selectedImage.value && !editor.value?.contains(selectedImage.value)) selectImage(null)
-  const content = (event.target as HTMLElement).innerHTML.replace(/<!--[\s\S]*?-->/g, "").replace(/&lt;!--[\s\S]*?--&gt;/g, "").replace(/&amp;nbsp;/g, "&nbsp;")
+  const content = sanitizeEditorHtml((event.target as HTMLElement).innerHTML || "")
   emit("update:modelValue", content)
 }
 
@@ -264,7 +230,7 @@ function handlePaste(event: ClipboardEvent) {
 function setImageSize(size: number) {
   if (!selectedImage.value) return
   selectedImage.value.dataset.size = String(size)
-  emit("update:modelValue", (editor.value?.innerHTML || "").replace(/<!--[\s\S]*?-->/g, "").replace(/&lt;!--[\s\S]*?--&gt;/g, "").replace(/&amp;nbsp;/g, "&nbsp;"))
+  emit("update:modelValue", sanitizeEditorHtml(editor.value?.innerHTML || ""))
 }
 
 watch(() => props.modelValue, () => nextTick(syncContent))

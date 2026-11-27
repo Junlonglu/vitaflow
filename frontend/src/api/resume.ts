@@ -1,5 +1,5 @@
 import request from "./request"
-import type { ResumeData, ResumeItem, TemplateConfig } from "@/types/resume"
+import type { ResumeData, ResumeItem, ResumeUpdatePayload, TemplateConfig } from "@/types/resume"
 
 export type ResumeSortKey = "updated" | "created" | "title"
 
@@ -67,7 +67,7 @@ export const listResumesApi = (params: ResumeListParams = {}) => request.get<Res
 export const createResumeApi = (data: Partial<ResumeItem> & { request_id?: string }) => request.post<any, ResumeItem>("/resumes", data)
 export const createResumeFromStarterApi = (data: { starter_id: string; level_id: string; template_id?: string }) => request.post<any, ResumeItem>("/resumes/from-starter", data)
 export const getResumeApi = (id: number) => request.get<ResumeItem, ResumeItem>(`/resumes/${id}`)
-export const updateResumeApi = (id: number, data: Partial<ResumeItem>) => request.put<any, ResumeItem>(`/resumes/${id}`, data)
+export const updateResumeApi = (id: number, data: ResumeUpdatePayload) => request.put<ResumeItem, ResumeItem>(`/resumes/${id}`, data)
 export const deleteResumeApi = (id: number) => request.delete(`/resumes/${id}`)
 export const duplicateResumeApi = (id: number, data?: { title?: string; request_id?: string }) => request.post<any, ResumeItem>(`/resumes/${id}/duplicate`, data)
 

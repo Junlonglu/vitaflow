@@ -5,6 +5,7 @@ import { Megaphone, History, Check } from "lucide-vue-next"
 import Button from "@/components/ui/button/Button.vue"
 import AppDialog from "@/components/ui/dialog/AppDialog.vue"
 import { dismissAnnouncementApi, type AnnouncementItem } from "@/api/announcement"
+import { sanitizeRichHtml } from "@/lib/sanitize"
 
 const props = defineProps<{ announcement: AnnouncementItem }>()
 const emit = defineEmits<{ close: [] }>()
@@ -52,7 +53,7 @@ function formatDate(value?: string) {
       <span class="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-white"><Megaphone class="h-4 w-4" /></span>
     </template>
 
-    <div v-html="announcement.content"></div>
+    <div v-html="sanitizeRichHtml(announcement.content)"></div>
 
     <template #footer>
       <label class="group flex cursor-pointer select-none items-center gap-2.5 text-sm font-medium text-zinc-600 transition-colors hover:text-zinc-900">

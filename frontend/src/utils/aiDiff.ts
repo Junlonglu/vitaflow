@@ -470,9 +470,21 @@ function setSectionValue(data: DataRecord, sectionKey: string, value: unknown) {
     data[sectionKey] = value
     return
   }
-  const customs = asArray(data.custom_sections)
-  const index = (customs || []).findIndex((item) => asRecord(item)?.id === sectionKey)
-  if (customs && index >= 0) customs[index] = value
+  const customs = asArray(data.custom_sections) || []
+  const index = customs.findIndex((item) => asRecord(item)?.id === sectionKey)
+  if (value === undefined) {
+    if (index >= 0) {
+      customs.splice(index, 1)
+      data.custom_sections = customs
+    }
+    return
+  }
+  if (index >= 0) {
+    customs[index] = value
+  } else {
+    customs.push(value)
+  }
+  data.custom_sections = customs
 }
 
 /**
@@ -526,21 +538,36 @@ export function buildSelectedResumeData<T>(
   })
 
   const nextLayout = layoutOf(next)
-  if (nextLayout) {
-    // 模块标题按勾选逐项合并（翻译/重命名标题可单独取消），其余 layout 字段整组合并
+  if (nextLayout && selected.size > 0) {
+    const currentLayout = layoutOf(result) || {}
+    // 模块标题按勾选逐项合并（翻译/重命名标题可单独取消）
     const titleChanges = sections
       .flatMap((section) => section.changes)
       .filter((change) => change.entryKey === SECTION_TITLE_ENTRY_KEY && selected.has(change.id))
-    const mergedTitles: DataRecord = { ...(asRecord(layoutOf(result)?.section_titles) || {}) }
+    const mergedTitles: DataRecord = { ...(asRecord(currentLayout.section_titles) || {}) }
     const nextTitles = asRecord(nextLayout.section_titles) || {}
     for (const change of titleChanges) {
       const override = overrides[change.id]
       const title = typeof override === "string" && override.trim() ? override.trim() : nextTitles[change.sectionKey]
       if (title !== undefined) mergedTitles[change.sectionKey] = title
     }
+    // 仅把实际被勾选新增的模块 ID 合并进 section_order，未勾选时不覆盖用户原有布局顺序。
+    const currentOrder = Array.isArray(currentLayout.section_order) ? [...(currentLayout.section_order as string[])] : []
+    const nextOrder = Array.isArray(nextLayout.section_order) ? (nextLayout.section_order as string[]) : []
+    const selectedSectionKeys = new Set(
+      sections
+        .filter((s) => s.changes.some((c) => selected.has(c.id)))
+        .map((s) => s.key),
+    )
+    const mergedOrder = [...currentOrder]
+    for (const key of nextOrder) {
+      if (selectedSectionKeys.has(key) && !mergedOrder.includes(key)) {
+        mergedOrder.push(key)
+      }
+    }
     result.layout = {
-      ...(layoutOf(result) || {}),
-      ...nextLayout,
+      ...currentLayout,
+      ...(mergedOrder.length ? { section_order: mergedOrder } : {}),
       section_titles: mergedTitles,
     }
   }

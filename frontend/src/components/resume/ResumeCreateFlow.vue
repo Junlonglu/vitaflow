@@ -395,6 +395,7 @@ async function generateResume(payload: any) {
       onDelta: (text) => (aiStreamText.value += text),
       signal: controller.signal,
     })
+    if (controller.signal.aborted) return
     if (payload.template_id) {
       result.template_id = payload.template_id
       result.template_config = result.template_config || {}
@@ -405,8 +406,10 @@ async function generateResume(payload: any) {
   } catch (error: unknown) {
     aiError.value = isSilentStreamError(error) || isAbortError(error) ? "" : errorMessage(error, "AI 生成失败")
   } finally {
-    if (generateController === controller) generateController = null
-    aiLoading.value = false
+    if (generateController === controller) {
+      generateController = null
+      aiLoading.value = false
+    }
     refreshPoints()
   }
 }

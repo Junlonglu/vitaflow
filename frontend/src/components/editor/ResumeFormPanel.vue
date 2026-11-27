@@ -114,7 +114,7 @@ function customFieldLabels() {
           </template>
           <template #append-description>
             <div class="flex items-center gap-1.5">
-              <label class="text-[12px] text-zinc-400 font-normal cursor-pointer select-none" @click="setSkillOption('description_inline', !!skillsOptions().description_inline)">换行</label>
+              <label class="text-[12px] text-zinc-400 font-normal cursor-pointer select-none" @click="setSkillOption('description_inline', !skillsOptions().description_inline)">换行</label>
               <Switch class="scale-[0.75] origin-right" :model-value="!skillsOptions().description_inline" @update:model-value="setSkillOption('description_inline', !$event)" />
             </div>
           </template>

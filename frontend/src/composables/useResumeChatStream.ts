@@ -196,26 +196,36 @@ export function useResumeChatStream(options: ResumeChatStreamOptions) {
     loaded.value = true
   }
 
+  let loadSeq = 0
+
   async function load() {
+    const seq = ++loadSeq
+    const targetResumeId = options.resumeId.value
     error.value = ""
     try {
-      if (!chatStore.isLoaded(options.resumeId.value)) await chatStore.fetchSessions(options.resumeId.value)
+      if (!chatStore.isLoaded(targetResumeId)) await chatStore.fetchSessions(targetResumeId)
+      if (seq !== loadSeq || options.resumeId.value !== targetResumeId) return
       const sessionId = activeSessionId.value
       // 还没建过会话（简历刚创建）时不发请求：GET 会在后端凭空建一个空会话，
       // 会话留给第一条消息去创建，标题才能拿到内容。
-      messages.value = sessionId
-        ? ((await getResumeChatMessagesApi(options.resumeId.value, sessionId)) as unknown as ChatMessage[])
+      const loadedMessages = sessionId
+        ? ((await getResumeChatMessagesApi(targetResumeId, sessionId)) as unknown as ChatMessage[])
         : []
+      if (seq !== loadSeq || options.resumeId.value !== targetResumeId) return
+      messages.value = loadedMessages
       loaded.value = true
       jdOptimizeArmed.value = false
     } catch (err: unknown) {
+      if (seq !== loadSeq || options.resumeId.value !== targetResumeId) return
       error.value = errorMessage(err, "对话记录加载失败")
     }
   }
 
   async function send(content: string, attachments: AiChatAttachment[] = []) {
     if (loading.value) return
+    const targetResumeId = options.resumeId.value
     if (!(await options.ensureReady())) return
+    if (options.resumeId.value !== targetResumeId) return
     if (attachments.length && !options.supportsImages.value) {
       error.value = `${IMAGE_UNSUPPORTED}发送。`
       return
@@ -226,10 +236,14 @@ export function useResumeChatStream(options: ResumeChatStreamOptions) {
     let sessionId = activeSessionId.value
     if (!sessionId) {
       try {
-        sessionId = (await chatStore.ensureSession(options.resumeId.value)).id
+        sessionId = (await chatStore.ensureSession(targetResumeId)).id
       } catch (err: unknown) {
         sessionSwitchLock.value = false
         error.value = errorMessage(err, "创建对话失败，请重试")
+        return
+      }
+      if (options.resumeId.value !== targetResumeId) {
+        sessionSwitchLock.value = false
         return
       }
     }
@@ -247,16 +261,18 @@ export function useResumeChatStream(options: ResumeChatStreamOptions) {
 
     try {
       await options.beforeRequest()
-      const response = await sendResumeChatMessageStreamApi(options.resumeId.value, {
+      if (controller.signal.aborted || options.resumeId.value !== targetResumeId) return
+      const response = await sendResumeChatMessageStreamApi(targetResumeId, {
         content,
         attachments,
         model_config_id: options.modelConfigId.value,
         user_model_id: options.userModelId.value,
         session_id: sessionId,
       }, { ...streamHandlers(assistantIndex), signal: controller.signal })
+      if (controller.signal.aborted || options.resumeId.value !== targetResumeId) return
       await settleTurn(response, messages.value[assistantIndex], "chat", stamp)
     } catch (err: unknown) {
-      if (isAbortError(err)) return
+      if (isAbortError(err) || options.resumeId.value !== targetResumeId) return
       const assistant = messages.value[assistantIndex]
       if (assistant) assistant.streaming = false
       // 一个字都没吐出来就失败：整条气泡撤掉，避免留下一个空白回复。
@@ -270,8 +286,8 @@ export function useResumeChatStream(options: ResumeChatStreamOptions) {
         sessionSwitchLock.value = false
         if (sessionId) {
           // 会话标题/预览/排序由后端维护（首条消息自动命名），回合结束后同步一次。
-          chatStore.touchSession(options.resumeId.value, sessionId)
-          chatStore.fetchSessions(options.resumeId.value, { force: true }).catch(() => undefined)
+          chatStore.touchSession(targetResumeId, sessionId)
+          chatStore.fetchSessions(targetResumeId, { force: true }).catch(() => undefined)
         }
         options.onTurnEnd(sessionId)
       }
@@ -315,7 +331,9 @@ export function useResumeChatStream(options: ResumeChatStreamOptions) {
       return
     }
 
+    const targetResumeId = options.resumeId.value
     options.flushHistory()
+    sessionSwitchLock.value = true
     loading.value = true
     error.value = ""
     const controller = beginTurn()
@@ -328,19 +346,22 @@ export function useResumeChatStream(options: ResumeChatStreamOptions) {
     const pendingAssistant = createAssistant("regenerate", startedAt)
     messages.value.push(pendingAssistant)
     const assistantIndex = messages.value.length - 1
+    const targetSessionId = activeSessionId.value
 
     try {
       await options.beforeRequest()
-      const response = await regenerateResumeChatMessageStreamApi(options.resumeId.value, numericId, {
+      if (controller.signal.aborted || options.resumeId.value !== targetResumeId) return
+      const response = await regenerateResumeChatMessageStreamApi(targetResumeId, numericId, {
         content: content || "请结合我上传的图片分析简历。",
         attachments,
         model_config_id: options.modelConfigId.value,
         user_model_id: options.userModelId.value,
-        session_id: activeSessionId.value,
+        session_id: targetSessionId,
       }, { ...streamHandlers(assistantIndex), signal: controller.signal })
+      if (controller.signal.aborted || options.resumeId.value !== targetResumeId) return
       await settleTurn(response, messages.value[assistantIndex], "regenerate", startedAt)
     } catch (err: unknown) {
-      if (isAbortError(err)) return
+      if (isAbortError(err) || options.resumeId.value !== targetResumeId) return
       // 重新生成会截断后续气泡，本地状态已不可信，直接以服务端为准重载。
       await load().catch(() => undefined)
       error.value = isSilentStreamError(err) ? "" : errorMessage(err, "重新发送失败")
@@ -348,16 +369,18 @@ export function useResumeChatStream(options: ResumeChatStreamOptions) {
       if (activeTurn === controller) {
         activeTurn = null
         loading.value = false
-        if (activeSessionId.value) {
-          chatStore.fetchSessions(options.resumeId.value, { force: true }).catch(() => undefined)
+        sessionSwitchLock.value = false
+        if (targetSessionId) {
+          chatStore.fetchSessions(targetResumeId, { force: true }).catch(() => undefined)
         }
-        options.onTurnEnd(activeSessionId.value)
+        options.onTurnEnd(targetSessionId)
       }
     }
   }
 
   async function decide(message: ChatMessage, action: "apply" | "reject", mergedResumeData?: any) {
     if (!message?.id || decisionLoadingId.value !== null) return
+    const targetResumeId = options.resumeId.value
     if (action === "apply") options.flushHistory()
     // 主按钮的语义是「全部采纳」，但基准必须是**当前**简历而不是提案时的快照：
     // 显式传入（审阅台逐条勾选）优先，否则现场算合并结果。
@@ -371,14 +394,16 @@ export function useResumeChatStream(options: ResumeChatStreamOptions) {
     error.value = ""
     try {
       const response: any = await decideResumeChatChangeApi(
-        options.resumeId.value,
+        targetResumeId,
         Number(message.id),
         action,
         merged,
         action === "apply" ? options.currentRevision?.() : undefined,
       )
+      if (options.resumeId.value !== targetResumeId) return
       if (response?.assistant_message) Object.assign(message, response.assistant_message)
       if (action === "apply" && response?.resume_data) await options.applyResumeSnapshot()
+      if (options.resumeId.value !== targetResumeId) return
       options.onDecisionApplied?.(message, action, response)
     } catch (err: unknown) {
       message.action_status = previousStatus

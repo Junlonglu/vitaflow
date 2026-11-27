@@ -8,6 +8,7 @@ import FlowPointIcon from "@/components/ui/FlowPointIcon.vue"
 import Input from "@/components/ui/input/Input.vue"
 import Select from "@/components/ui/select/Select.vue"
 import { showGlobalToast } from "@/utils/toast"
+import { sanitizeRichHtml } from "@/lib/sanitize"
 import {
   getFlowPointSummaryApi,
   getFlowPointTransactionsApi,
@@ -353,7 +354,7 @@ onMounted(() => refresh())
             <div class="min-w-0 flex-1">
               <p class="text-sm font-medium text-zinc-500">当前余额</p>
               <p class="mt-3 text-5xl font-semibold tracking-tight text-zinc-950">{{ balance }}</p>
-              <div class="ai-records-hint mt-2 text-sm text-zinc-700 break-words whitespace-pre-wrap" v-html="summary?.hint || '1 元约等于 100 Flow Points，具体扣点以后台规则为准。'"></div>
+              <div class="ai-records-hint mt-2 text-sm text-zinc-700 break-words whitespace-pre-wrap" v-html="sanitizeRichHtml(summary?.hint) || '1 元约等于 100 Flow Points，具体扣点以后台规则为准。'"></div>
             </div>
             <span class="relative flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-white text-blue-600 border border-zinc-100 ring-1 ring-blue-600/10 hover:scale-[1.02] transition duration-100 group">
               <FlowPointIcon class="relative h-7 w-7 text-blue-600 transform group-hover:rotate-3 transition-transform duration-100" />

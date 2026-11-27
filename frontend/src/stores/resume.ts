@@ -119,22 +119,23 @@ export function normalizeResumeData(input: any, language: unknown = "zh-CN"): Re
   return data as ResumeData
 }
 
+export const TEMPLATE_DEFAULTS: Record<string, { theme_color: string; bg_color: string; icon_color: string; line_height?: number }> = {
+  classic: { theme_color: "#2563eb", bg_color: "#ffffff", icon_color: "#2563eb" },
+  tech: { theme_color: "#2563eb", bg_color: "#ffffff", icon_color: "#2563eb" },
+  modern: { theme_color: "#0f766e", bg_color: "#ffffff", icon_color: "#ffffff" },
+  blue_timeline: { theme_color: "#4673f4", bg_color: "#ffffff", icon_color: "#ffffff" },
+  minimal_light: { theme_color: "#333333", bg_color: "#ffffff", icon_color: "#333333" },
+  minimal_mono: { theme_color: "#000000", bg_color: "#ffffff", icon_color: "#6b7280" },
+  modern_clean: { theme_color: "#0f766e", bg_color: "#ffffff", icon_color: "#0f766e" },
+  elegant_line: { theme_color: "#111827", bg_color: "#ffffff", icon_color: "#111827" },
+  editorial_serif: { theme_color: "#8f2d3b", bg_color: "#ffffff", icon_color: "#8f2d3b" },
+  executive_panel: { theme_color: "#1f3a5f", bg_color: "#ffffff", icon_color: "#ffffff" },
+  portfolio_cards: { theme_color: "#2f855a", bg_color: "#ffffff", icon_color: "#2f855a" },
+  compact_matrix: { theme_color: "#475569", bg_color: "#ffffff", icon_color: "#475569", line_height: 1.45 },
+}
+
 export function normalizeTemplateConfig(input: any, templateId = "tech"): TemplateConfig {
-  const templateDefaults: Record<string, { theme_color: string; bg_color: string; icon_color: string; line_height?: number }> = {
-    classic: { theme_color: "#2563eb", bg_color: "#ffffff", icon_color: "#2563eb" },
-    tech: { theme_color: "#2563eb", bg_color: "#ffffff", icon_color: "#2563eb" },
-    modern: { theme_color: "#0f766e", bg_color: "#ffffff", icon_color: "#ffffff" },
-    blue_timeline: { theme_color: "#4673f4", bg_color: "#ffffff", icon_color: "#ffffff" },
-    minimal_light: { theme_color: "#333333", bg_color: "#ffffff", icon_color: "#333333" },
-    minimal_mono: { theme_color: "#000000", bg_color: "#ffffff", icon_color: "#6b7280" },
-    modern_clean: { theme_color: "#0f766e", bg_color: "#ffffff", icon_color: "#0f766e" },
-    elegant_line: { theme_color: "#111827", bg_color: "#ffffff", icon_color: "#111827" },
-    editorial_serif: { theme_color: "#8f2d3b", bg_color: "#ffffff", icon_color: "#8f2d3b" },
-    executive_panel: { theme_color: "#1f3a5f", bg_color: "#ffffff", icon_color: "#ffffff" },
-    portfolio_cards: { theme_color: "#2f855a", bg_color: "#ffffff", icon_color: "#2f855a" },
-    compact_matrix: { theme_color: "#475569", bg_color: "#ffffff", icon_color: "#475569", line_height: 1.45 },
-  }
-  const defaults = templateDefaults[templateId] || templateDefaults.tech
+  const defaults = TEMPLATE_DEFAULTS[templateId] || TEMPLATE_DEFAULTS.tech
   const pageMarginTop = input?.page_margin_top ?? 14
   const pageMarginBottom = input?.page_margin_bottom ?? 14
   return {
@@ -166,6 +167,8 @@ export function normalizeTemplateConfig(input: any, templateId = "tech"): Templa
   }
 }
 
+let detailRequestSeq = 0
+
 export const useResumeStore = defineStore("resume", {
   state: () => ({
     resumeList: [] as ResumeItem[],
@@ -191,12 +194,15 @@ export const useResumeStore = defineStore("resume", {
       this.resumeListTotal = result.total
     },
     async fetchResumeDetail(id: number) {
-      this.currentResume = await getResumeApi(id)
-      if (this.currentResume) {
-        this.currentResume.language = resolveResumeLanguage(this.currentResume.language, this.currentResume.resume_data)
-        this.currentResume.resume_data = normalizeResumeData(this.currentResume.resume_data, this.currentResume.language)
-        this.currentResume.template_config = normalizeTemplateConfig(this.currentResume.template_config, this.currentResume.template_id)
+      const seq = ++detailRequestSeq
+      const fetched = await getResumeApi(id)
+      if (seq !== detailRequestSeq) return
+      if (fetched) {
+        fetched.language = resolveResumeLanguage(fetched.language, fetched.resume_data)
+        fetched.resume_data = normalizeResumeData(fetched.resume_data, fetched.language)
+        fetched.template_config = normalizeTemplateConfig(fetched.template_config, fetched.template_id)
       }
+      this.currentResume = fetched
       await this.refreshPreviewHtml()
     },
     async createResume(templateId = "tech", requestId?: string) {
@@ -304,11 +310,19 @@ export const useResumeStore = defineStore("resume", {
     },
     async refreshPreviewHtml() {
       if (!this.currentResume) return
-      this.previewHtml = await previewHtmlApi(this.currentResume.id)
+      const targetId = this.currentResume.id
+      const html = await previewHtmlApi(targetId)
+      if (this.currentResume?.id === targetId) {
+        this.previewHtml = html
+      }
     },
     async refreshPreviewPdf() {
       if (!this.currentResume) return
-      this.previewPdfBlob = await previewPdfApi(this.currentResume.id)
+      const targetId = this.currentResume.id
+      const blob = await previewPdfApi(targetId)
+      if (this.currentResume?.id === targetId) {
+        this.previewPdfBlob = blob
+      }
     },
   },
 })

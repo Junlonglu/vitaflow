@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from "vue"
+import { nextTick, onBeforeUnmount, ref, watch } from "vue"
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, ChevronsUp, Maximize2, X } from "lucide-vue-next"
 
 /**
@@ -57,20 +57,30 @@ watch(expanded, (now) => {
 })
 
 // ── 全屏遮罩阅读 ──
-const fullscreen = ref(false)
+const fullscreenOpen = ref(false)
 const overlayBodyRef = ref<HTMLElement | null>(null)
 const overlayControls = ref(true)
 let controlsTimer: ReturnType<typeof setTimeout> | undefined
 
 function openFullscreen() {
-  fullscreen.value = true
+  fullscreenOpen.value = true
   overlayControls.value = true
 }
 
 function closeFullscreen() {
-  fullscreen.value = false
-  if (controlsTimer) clearTimeout(controlsTimer)
+  fullscreenOpen.value = false
+  if (controlsTimer) {
+    clearTimeout(controlsTimer)
+    controlsTimer = undefined
+  }
 }
+
+onBeforeUnmount(() => {
+  if (controlsTimer) {
+    clearTimeout(controlsTimer)
+    controlsTimer = undefined
+  }
+})
 
 function flashOverlayControls() {
   overlayControls.value = true
@@ -101,7 +111,7 @@ function overlayToBottom() {
         <slot name="header" />
       </button>
       <button
-        v-if="fullscreen !== false"
+        v-if="props.fullscreen !== false"
         type="button"
         class="mr-1.5 shrink-0 rounded-md p-1.5 text-zinc-400 transition-colors hover:bg-zinc-200/60 hover:text-zinc-700"
         title="全屏查看"
@@ -141,7 +151,7 @@ function overlayToBottom() {
 
     <Teleport to="body">
       <div
-        v-if="fullscreen"
+        v-if="fullscreenOpen"
         class="fixed inset-0 z-modal flex items-center justify-center bg-black/60 p-4 md:p-8"
         @click.self="closeFullscreen"
       >

@@ -43,15 +43,80 @@ export interface TemplateConfig {
   avatar_position: "left" | "center" | "right"
 }
 
+export interface ResumeFieldConfigItem {
+  label: string
+  icon?: string
+  row?: number
+  order?: number
+  visible?: boolean
+}
+
+export interface ResumeCustomField {
+  label: string
+  value: string
+  icon?: string
+  row?: number
+  order?: number
+}
+
+export interface ResumeBasics {
+  name?: string
+  title?: string
+  phone?: string
+  email?: string
+  location?: string
+  status?: string
+  highest_degree?: string
+  website?: string
+  github?: string
+  expected_salary?: string
+  avatar?: string
+  custom_fields?: ResumeCustomField[]
+  field_config?: Record<string, ResumeFieldConfigItem>
+  [key: string]: any
+}
+
+export interface ResumeSectionEntry {
+  id?: string
+  title?: string
+  name?: string
+  company?: string
+  school?: string
+  role?: string
+  position?: string
+  major?: string
+  degree?: string
+  category?: string
+  start_date?: string
+  end_date?: string
+  date?: string
+  location?: string
+  tech_stack?: string
+  keywords?: string[]
+  description?: string
+  highlights?: string[]
+  [key: string]: any
+}
+
+export interface ResumeCustomSection {
+  id: string
+  title: string
+  type?: string
+  items?: ResumeSectionEntry[]
+  content?: string
+  [key: string]: any
+}
+
 export interface ResumeData {
-  basics: Record<string, any>
+  schema_version?: string
+  basics: ResumeBasics
   summary: { content: string }
-  education: any[]
-  skills: any[]
-  work: any[]
-  projects: any[]
-  awards: any[]
-  custom_sections: any[]
+  education: ResumeSectionEntry[]
+  skills: ResumeSectionEntry[]
+  work: ResumeSectionEntry[]
+  projects: ResumeSectionEntry[]
+  awards: ResumeSectionEntry[]
+  custom_sections: ResumeCustomSection[]
   layout: {
     section_order: string[]
     hidden_sections: string[]
@@ -63,4 +128,8 @@ export interface ResumeData {
       description_inline: boolean
     }
   }
+}
+
+export type ResumeUpdatePayload = Partial<ResumeItem> & {
+  expect_revision?: number
 }

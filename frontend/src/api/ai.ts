@@ -200,7 +200,10 @@ async function postAiStream<T = any>(path: string, data: any, callbacks: StreamC
 
   if (response.status === 401) {
     localStorage.removeItem("vitaflow_token")
-    window.location.href = "/login"
+    const pathname = window.location.pathname
+    if (pathname !== "/login" && pathname !== "/register") {
+      window.location.href = "/login"
+    }
     throw new Error("登录已过期，请重新登录")
   }
   if (!response.ok || !response.body) {
@@ -230,7 +233,12 @@ async function postAiStream<T = any>(path: string, data: any, callbacks: StreamC
 
   const handleLine = (line: string) => {
     if (!line.trim()) return false
-    const event = JSON.parse(line)
+    let event: any
+    try {
+      event = JSON.parse(line)
+    } catch {
+      throw new Error("AI 响应流解析中断，请重试")
+    }
     if (event.type === "start") callbacks.onStart?.()
     if (event.type === "delta") callbacks.onDelta?.(String(event.text || ""))
     if (event.type === "phase") callbacks.onPhase?.(String(event.phase || ""), String(event.text || ""))
@@ -245,26 +253,33 @@ async function postAiStream<T = any>(path: string, data: any, callbacks: StreamC
     return false
   }
 
-  while (true) {
-    const { value, done } = await reader.read()
-    if (done) break
-    buffer += decoder.decode(value, { stream: true })
-    const lines = buffer.split("\n")
-    buffer = lines.pop() || ""
-    for (const line of lines) {
-      if (handleLine(line)) {
-        await reader.cancel().catch(() => null)
-        return finalResult as T
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split("\n")
+      buffer = lines.pop() || ""
+      for (const line of lines) {
+        if (handleLine(line)) {
+          return finalResult as T
+        }
       }
     }
-  }
-  buffer += decoder.decode()
-  if (buffer.trim() && handleLine(buffer)) {
+    buffer += decoder.decode()
+    if (buffer.trim() && handleLine(buffer)) {
+      return finalResult as T
+    }
+    if (!finalResult) throw new Error("AI 未返回有效结果")
+    return finalResult
+  } finally {
     await reader.cancel().catch(() => null)
-    return finalResult as T
+    try {
+      reader.releaseLock()
+    } catch {
+      // reader already released
+    }
   }
-  if (!finalResult) throw new Error("AI 未返回有效结果")
-  return finalResult
 }
 
 export const generateResumeStreamApi = (data: any, callbacks?: StreamCallbacks) => postAiStream("/ai/generate-resume/stream", data, callbacks)

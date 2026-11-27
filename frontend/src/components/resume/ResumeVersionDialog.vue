@@ -333,6 +333,7 @@ watch(
         <iframe
           v-if="previewHtml"
           :srcdoc="previewHtml"
+          sandbox=""
           aria-label="版本预览"
           class="mt-3 h-72 w-full rounded-lg border border-zinc-200 bg-white"
         ></iframe>

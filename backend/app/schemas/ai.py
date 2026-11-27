@@ -1,4 +1,4 @@
-from typing import Any, Literal, Optional
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -17,27 +17,3 @@ class GenerateResumeRequest(BaseModel):
     expected_salary: str = ""
     status: str = ""
     style: str = "技术型"
-
-
-class OptimizeSectionRequest(BaseModel):
-    resume_id: Optional[int] = None
-    section_type: str
-    section_title: str
-    section_content: Any
-    full_resume_data: dict[str, Any] = Field(default_factory=dict)
-    target_position: str = ""
-    job_description: str = ""
-    optimize_style: str = "更专业"
-
-
-class JdOptimizeRequest(BaseModel):
-    resume_id: Optional[int] = None
-    resume_data: dict[str, Any]
-    job_description: str
-
-
-class TranslateResumeRequest(BaseModel):
-    resume_id: Optional[int] = None
-    resume_data: dict[str, Any]
-    current_language: str = "zh-CN"
-    target_language: Literal["zh-CN", "en"]

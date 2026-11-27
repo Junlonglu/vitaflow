@@ -9,6 +9,7 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 from uuid import uuid4
+from weakref import WeakSet
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -36,37 +37,52 @@ def builtin_industry_options() -> list[dict[str, Any]]:
     return options
 
 
+_synced_industry_binds: WeakSet[Any] = WeakSet()
+_synced_starter_binds: WeakSet[Any] = WeakSet()
+
+
+def _db_bind(db: Session | None) -> Any:
+    if db is None:
+        return None
+    getter = getattr(db, "get_bind", None)
+    return getter() if callable(getter) else None
+
+
 def _sync_builtin_industry_template_configs(db: Session) -> list[ResumeStarterIndustryTemplate]:
-    existing = db.scalars(select(ResumeStarterIndustryTemplate)).all()
-    by_industry = {row.industry_id: row for row in existing}
-    changed = False
-    for item in builtin_industry_options():
-        row = by_industry.get(item["industry_id"])
-        if row:
-            updates = {
-                "industry_name": item["industry_name"],
-                "industry_description": item["industry_description"],
-                "sort_order": item["sort_order"],
-            }
-            for key, value in updates.items():
-                if getattr(row, key) != value:
-                    setattr(row, key, value)
-                    changed = True
-            continue
-        row = ResumeStarterIndustryTemplate(
-            industry_id=item["industry_id"],
-            industry_name=item["industry_name"],
-            industry_description=item["industry_description"],
-            default_template_id=item["recommended_template_id"],
-            note="系统推荐默认模板",
-            sort_order=item["sort_order"],
-            is_active=1,
-        )
-        db.add(row)
-        by_industry[item["industry_id"]] = row
-        changed = True
-    if changed:
-        db.commit()
+    bind = _db_bind(db)
+    if bind is None or bind not in _synced_industry_binds:
+        existing = db.scalars(select(ResumeStarterIndustryTemplate)).all()
+        by_industry = {row.industry_id: row for row in existing}
+        changed = False
+        for item in builtin_industry_options():
+            row = by_industry.get(item["industry_id"])
+            if row:
+                updates = {
+                    "industry_name": item["industry_name"],
+                    "industry_description": item["industry_description"],
+                    "sort_order": item["sort_order"],
+                }
+                for key, value in updates.items():
+                    if getattr(row, key) != value:
+                        setattr(row, key, value)
+                        changed = True
+                continue
+            row = ResumeStarterIndustryTemplate(
+                industry_id=item["industry_id"],
+                industry_name=item["industry_name"],
+                industry_description=item["industry_description"],
+                default_template_id=item["recommended_template_id"],
+                note="系统推荐默认模板",
+                sort_order=item["sort_order"],
+                is_active=1,
+            )
+            db.add(row)
+            by_industry[item["industry_id"]] = row
+            changed = True
+        if changed:
+            db.commit()
+        if bind is not None:
+            _synced_industry_binds.add(bind)
     return db.scalars(select(ResumeStarterIndustryTemplate).order_by(ResumeStarterIndustryTemplate.sort_order.asc(), ResumeStarterIndustryTemplate.id.asc())).all()
 
 
@@ -329,43 +345,47 @@ def delete_admin_resume_starter(db: Session, starter_id: str) -> None:
 
 
 def _sync_builtin_resume_starters(db: Session) -> list[ResumeStarter]:
-    existing = db.scalars(select(ResumeStarter)).all()
-    by_starter_id = {row.starter_id: row for row in existing}
-    changed = False
-    sort_order = 1
-    for industry in BUILTIN_STARTERS:
-        for role in industry["roles"]:
-            role = _ensure_content_defaults(industry, role)
-            row = by_starter_id.get(role["starter_id"])
-            if row:
-                if not getattr(row, "default_template_id", ""):
-                    row.default_template_id = role.get("default_template_id") or INDUSTRY_DEFAULT_TEMPLATES.get(industry["industry_id"], "tech")
-                    changed = True
-                content = deepcopy(row.content or {})
-                if _ensure_level_variants(row, content):
-                    row.content = content
-                    changed = True
+    bind = _db_bind(db)
+    if bind is None or bind not in _synced_starter_binds:
+        existing = db.scalars(select(ResumeStarter)).all()
+        by_starter_id = {row.starter_id: row for row in existing}
+        changed = False
+        sort_order = 1
+        for industry in BUILTIN_STARTERS:
+            for role in industry["roles"]:
+                role = _ensure_content_defaults(industry, role)
+                row = by_starter_id.get(role["starter_id"])
+                if row:
+                    if not getattr(row, "default_template_id", ""):
+                        row.default_template_id = role.get("default_template_id") or INDUSTRY_DEFAULT_TEMPLATES.get(industry["industry_id"], "tech")
+                        changed = True
+                    content = deepcopy(row.content or {})
+                    if _ensure_level_variants(row, content):
+                        row.content = content
+                        changed = True
+                    sort_order += 1
+                    continue
+                row = ResumeStarter(
+                    starter_id=role["starter_id"],
+                    industry_id=industry["industry_id"],
+                    industry_name=industry["industry_name"],
+                    industry_description=industry["industry_description"],
+                    role_title=role["role_title"],
+                    role_subtitle=role.get("role_subtitle") or "",
+                    default_template_id=role.get("default_template_id") or INDUSTRY_DEFAULT_TEMPLATES.get(industry["industry_id"], "tech"),
+                    keywords=role.get("keywords") or [],
+                    focus=role.get("focus") or [],
+                    content=role.get("content") or {},
+                    sort_order=sort_order,
+                    is_visible=1,
+                )
+                db.add(row)
+                changed = True
                 sort_order += 1
-                continue
-            row = ResumeStarter(
-                starter_id=role["starter_id"],
-                industry_id=industry["industry_id"],
-                industry_name=industry["industry_name"],
-                industry_description=industry["industry_description"],
-                role_title=role["role_title"],
-                role_subtitle=role.get("role_subtitle") or "",
-                default_template_id=role.get("default_template_id") or INDUSTRY_DEFAULT_TEMPLATES.get(industry["industry_id"], "tech"),
-                keywords=role.get("keywords") or [],
-                focus=role.get("focus") or [],
-                content=role.get("content") or {},
-                sort_order=sort_order,
-                is_visible=1,
-            )
-            db.add(row)
-            changed = True
-            sort_order += 1
-    if changed:
-        db.commit()
+        if changed:
+            db.commit()
+        if bind is not None:
+            _synced_starter_binds.add(bind)
     return db.scalars(select(ResumeStarter).order_by(ResumeStarter.sort_order.asc(), ResumeStarter.id.asc())).all()
 
 

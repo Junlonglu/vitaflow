@@ -1,9 +1,9 @@
-"""HTTP-level tests for the update_basics_field tool callback endpoint.
+"""HTTP-level tests for basics updates via the unified update-resume tool callback endpoint.
 
-The AI service calls this endpoint when its update_basics_field tool fires. It
-must reject unauthenticated calls (service token), load the resume + history from
-MySQL, run the numeric anti-hallucination guard, and return the pending payload —
-without persisting anything (stream_ai_service_chat writes the row).
+The AI service calls POST /api/ai/service/tool/update-resume when its update_resume tool
+fires. It must reject unauthenticated calls (service token + turn ticket), load the resume
++ history from MySQL, run the numeric anti-hallucination guard, and return the pending
+payload — without persisting anything (stream_ai_service_chat writes the row).
 
 The DB is stubbed so this runs without MySQL/SQLite (the local venv cannot load
 _sqlite3). get_db is overridden and get_resume/list_chat_messages are patched.
@@ -66,16 +66,26 @@ class UpdateBasicsFieldEndpointTest(unittest.TestCase):
     def test_rejects_request_without_service_token(self):
         client = _make_client()
         resp = client.post(
-            "/api/ai/service/tool/update-basics-field",
-            json={"user_id": 1, "resume_id": 2, "basics": {"location": "深圳"}},
+            "/api/ai/service/tool/update-resume",
+            json={
+                "user_id": 1,
+                "resume_id": 2,
+                "session_id": 1,
+                "updates": [{"section": "basics", "proposed": {"location": "深圳"}}],
+            },
         )
         self.assertEqual(resp.status_code, 401)
 
     def test_rejects_tampered_supplied_token(self):
         client = _make_client()
         resp = client.post(
-            "/api/ai/service/tool/update-basics-field",
-            json={"user_id": 1, "resume_id": 2, "basics": {"location": "深圳"}},
+            "/api/ai/service/tool/update-resume",
+            json={
+                "user_id": 1,
+                "resume_id": 2,
+                "session_id": 1,
+                "updates": [{"section": "basics", "proposed": {"location": "深圳"}}],
+            },
             headers={"X-AI-Service-Token": "wrong"},
         )
         self.assertEqual(resp.status_code, 401)
@@ -84,8 +94,13 @@ class UpdateBasicsFieldEndpointTest(unittest.TestCase):
         with self._patch_data()[0], self._patch_data()[1]:
             client = _make_client()
             resp = client.post(
-                "/api/ai/service/tool/update-basics-field",
-                json={"user_id": 1, "resume_id": 2, "basics": {"location": "深圳"}},
+                "/api/ai/service/tool/update-resume",
+                json={
+                    "user_id": 1,
+                    "resume_id": 2,
+                    "session_id": 1,
+                    "updates": [{"section": "basics", "proposed": {"location": "深圳"}}],
+                },
                 headers=service_headers(1, 2),
             )
         self.assertEqual(resp.status_code, 200)
@@ -100,8 +115,13 @@ class UpdateBasicsFieldEndpointTest(unittest.TestCase):
         with self._patch_data()[0], self._patch_data()[1]:
             client = _make_client()
             resp = client.post(
-                "/api/ai/service/tool/update-basics-field",
-                json={"user_id": 1, "resume_id": 2, "basics": {"phone": "13999999999"}},
+                "/api/ai/service/tool/update-resume",
+                json={
+                    "user_id": 1,
+                    "resume_id": 2,
+                    "session_id": 1,
+                    "updates": [{"section": "basics", "proposed": {"phone": "13999999999"}}],
+                },
                 headers=service_headers(1, 2),
             )
         self.assertEqual(resp.status_code, 200)

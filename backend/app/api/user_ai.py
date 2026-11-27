@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import anyio
 from fastapi import APIRouter, Depends, File, Request, UploadFile
 from sqlalchemy.orm import Session
 
@@ -114,20 +115,26 @@ async def _run_probe(
 ):
     api_key = (payload.api_key or "").strip()
     stored = svc.get_credential(db, user_id, credential_id)
+    stored_id = stored.id if stored else None
+    stored_base_url = stored.base_url if stored else None
+    stored_model = stored.model if stored else None
     if not api_key:
         api_key = decrypt_secret(stored.api_key_encrypted) if stored else ""
     if not api_key:
         raise AppException("请先填写 API Key", 400)
 
+    # 探活最长耗时 15s：在网络等待前释放连接池连接。
+    db.rollback()
     ok, detail, models = await svc.probe_credential(
         payload.base_url,
         api_key,
         payload.model,
         timeout=settings.byok_probe_timeout_seconds,
     )
-    if ok and stored and stored.base_url == payload.base_url.rstrip("/") and stored.model == payload.model:
-        svc.mark_verified(db, stored)
-    _audit(db, user_id, "credential.test", stored, detail=f"ok={ok}; {detail}")
+    refreshed = svc.get_credential(db, user_id, stored_id) if stored_id else None
+    if ok and refreshed and stored_base_url == payload.base_url.rstrip("/") and stored_model == payload.model:
+        svc.mark_verified(db, refreshed)
+    _audit(db, user_id, "credential.test", refreshed, detail=f"ok={ok}; {detail}")
     return success({"ok": ok, "detail": detail, "models": models})
 
 
@@ -138,7 +145,6 @@ async def _run_probe(
 
 @router.get("/security")
 def security_info(
-    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """让设置页展示「当前部署实际怎么存密钥」，而不是一句空泛的承诺。"""
@@ -288,8 +294,8 @@ def list_remote_models(
     try:
         result = call_catalog(
             "POST",
-            "/v1/catalog/remote-models",
-            {"base_url": payload.base_url, "api_key": api_key, "provider_key": ""},
+            "/v1/byok/remote-models",
+            {"base_url": payload.base_url, "api_key": api_key},
         )
     except AppException as exc:
         # ai-service 的报错已经是中文，但会带上内部前缀，前端只想要一句话
@@ -395,6 +401,7 @@ async def import_skill_package(
     form = await request.form()
     zip_bytes: bytes | None = None
     entries: list[tuple[str, bytes]] = []
+    total_entry_bytes = 0
     for key, value in form.multi_items():
         filename = getattr(value, "filename", None)
         read = getattr(value, "read", None)
@@ -405,14 +412,27 @@ async def import_skill_package(
             if filename.lower().endswith(".zip"):
                 zip_bytes = data
             else:
+                if len(entries) >= svc.MAX_PACKAGE_ENTRIES:
+                    raise AppException(f"技能文件夹最多包含 {svc.MAX_PACKAGE_ENTRIES} 个文件", 400)
+                total_entry_bytes += len(data)
+                if total_entry_bytes > svc.MAX_PACKAGE_UNCOMPRESSED_BYTES:
+                    raise AppException("技能文件夹内容过大（上限 2 MB）", 400)
                 # 单文件也允许走批量端点，统一按文本技能处理。
                 entries.append((filename, data))
         elif key == "files":
-            entries.append((filename, await read(svc.MAX_PACKAGE_SINGLE_FILE_BYTES + 1)))
+            if len(entries) >= svc.MAX_PACKAGE_ENTRIES:
+                raise AppException(f"技能文件夹最多包含 {svc.MAX_PACKAGE_ENTRIES} 个文件", 400)
+            data = await read(svc.MAX_PACKAGE_SINGLE_FILE_BYTES + 1)
+            total_entry_bytes += len(data)
+            if total_entry_bytes > svc.MAX_PACKAGE_UNCOMPRESSED_BYTES:
+                raise AppException("技能文件夹内容过大（上限 2 MB）", 400)
+            entries.append((filename, data))
     if zip_bytes is not None and len(zip_bytes) > svc.MAX_PACKAGE_COMPRESSED_BYTES:
         raise AppException("技能包压缩文件不能超过 5 MB", 400)
 
-    result = _import_package(db, current_user.id, zip_bytes=zip_bytes, entries=entries)
+    result = await anyio.to_thread.run_sync(
+        lambda: _import_package(db, current_user.id, zip_bytes=zip_bytes, entries=entries)
+    )
     label = f"已导入 {result['total']} 个技能" if result["total"] != 1 else "技能已导入"
     return success(result, label)
 
@@ -427,7 +447,9 @@ async def import_skill(
     suffix = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
     raw = await file.read(max(_MAX_SKILL_FILE_BYTES, svc.MAX_PACKAGE_COMPRESSED_BYTES) + 1)
     if suffix in _ALLOWED_PACKAGE_SUFFIXES:
-        result = _import_package(db, current_user.id, zip_bytes=raw, entries=[])
+        result = await anyio.to_thread.run_sync(
+            lambda: _import_package(db, current_user.id, zip_bytes=raw, entries=[])
+        )
         return success(result, f"已导入 {result['total']} 个技能")
     if suffix not in _ALLOWED_SKILL_SUFFIXES:
         raise AppException("只支持 .md / .markdown / .txt / .zip 技能文件", 400)
@@ -435,7 +457,9 @@ async def import_skill(
         raise AppException("技能文件不能超过 64 KB", 400)
     content = svc._decode_text(raw)
     payload = svc.parse_skill_file(content, filename)
-    skill = svc.create_skill(db, current_user.id, payload, source="upload")
+    skill = await anyio.to_thread.run_sync(
+        lambda: svc.create_skill(db, current_user.id, payload, source="upload")
+    )
     return success(_skill_dict(skill), "技能已导入")
 
 

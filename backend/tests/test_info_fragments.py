@@ -557,9 +557,9 @@ class FragmentApiTest(unittest.TestCase):
         with patch("app.api.ai.settings") as settings_mock:
             settings_mock.ai_service_token = "test-token"
             payload = self.client.post(
-                "/api/ai/service/tool/info-fragments/import",
-                headers=service_headers(1),
-                json={"user_id": 1, "resume_id": resume.id, "fragment_ids": [row.id]},
+                "/api/ai/service/tool/update-resume",
+                headers=service_headers(1, resume.id),
+                json={"user_id": 1, "resume_id": resume.id, "session_id": 1, "from_library": [row.id]},
             ).json()["data"]
         self.assertTrue(payload["ok"])
         self.assertEqual(payload["optimized_resume_data"]["awards"][-1]["name"], "优秀员工")

@@ -1,9 +1,9 @@
-"""HTTP-level tests for the section tool-callback endpoints (ticket 04).
+"""HTTP-level tests for section & multi-section updates via /api/ai/service/tool/update-resume.
 
-The AI service calls these when its get_resume_context / update_section tools fire.
-Both must reject unauthenticated calls (service token), read the resume + history from
-MySQL, and return either the requested section(s) or a validated pending payload — without
-persisting anything. The DB is stubbed so this runs without MySQL/SQLite.
+The AI service calls POST /api/ai/service/tool/update-resume for single-section,
+removal, and atomic multi-section changes. It must reject unauthenticated calls,
+read the resume + history from MySQL, and return a validated pending payload —
+without persisting anything. The DB is stubbed so this runs without MySQL/SQLite.
 """
 import unittest
 from types import SimpleNamespace
@@ -68,8 +68,13 @@ class SectionToolEndpointTest(unittest.TestCase):
     def test_update_section_rejects_missing_token(self):
         client = _make_client()
         resp = client.post(
-            "/api/ai/service/tool/update-section",
-            json={"user_id": 1, "resume_id": 2, "section": "work", "proposed": [{"id": "work_1", "position": "实习"}]},
+            "/api/ai/service/tool/update-resume",
+            json={
+                "user_id": 1,
+                "resume_id": 2,
+                "session_id": 1,
+                "updates": [{"section": "work", "proposed": [{"id": "work_1", "position": "实习"}]}],
+            },
         )
         self.assertEqual(resp.status_code, 401)
 
@@ -78,8 +83,13 @@ class SectionToolEndpointTest(unittest.TestCase):
         with patched[0], patched[1]:
             client = _make_client()
             resp = client.post(
-                "/api/ai/service/tool/update-section",
-                json={"user_id": 1, "resume_id": 2, "section": "work", "proposed": [{"id": "work_1", "position": "实习"}]},
+                "/api/ai/service/tool/update-resume",
+                json={
+                    "user_id": 1,
+                    "resume_id": 2,
+                    "session_id": 1,
+                    "updates": [{"section": "work", "proposed": [{"id": "work_1", "position": "实习"}]}],
+                },
                 headers=self._auth_headers(),
             )
         self.assertEqual(resp.status_code, 200)
@@ -95,12 +105,17 @@ class SectionToolEndpointTest(unittest.TestCase):
         with patched[0], patched[1]:
             client = _make_client()
             resp = client.post(
-                "/api/ai/service/tool/update-section",
+                "/api/ai/service/tool/update-resume",
                 json={
                     "user_id": 1,
                     "resume_id": 2,
-                    "section": "work",
-                    "proposed": [{"id": "work_1", "start_date": "2030-2031"}],
+                    "session_id": 1,
+                    "updates": [
+                        {
+                            "section": "work",
+                            "proposed": [{"id": "work_1", "start_date": "2030-2031"}],
+                        }
+                    ],
                 },
                 headers=self._auth_headers(),
             )
@@ -114,13 +129,18 @@ class SectionToolEndpointTest(unittest.TestCase):
         with patched[0], patched[1]:
             client = _make_client()
             resp = client.post(
-                "/api/ai/service/tool/update-section",
+                "/api/ai/service/tool/update-resume",
                 json={
                     "user_id": 1,
                     "resume_id": 2,
-                    "section": "work",
-                    "proposed": [],
-                    "removed_ids": ["work_1"],
+                    "session_id": 1,
+                    "updates": [
+                        {
+                            "section": "work",
+                            "proposed": [],
+                            "removed_ids": ["work_1"],
+                        }
+                    ],
                 },
                 headers=self._auth_headers(),
             )
@@ -129,38 +149,16 @@ class SectionToolEndpointTest(unittest.TestCase):
         self.assertTrue(body["data"]["ok"])
         self.assertEqual([item["id"] for item in body["data"]["optimized_resume_data"]["work"]], ["work_2"])
 
-    def test_get_resume_context_reads_requested_section(self):
-        patched = _patch_data()
-        with patched[0], patched[1]:
-            client = _make_client()
-            resp = client.get(
-                "/api/ai/service/tool/get-resume-context",
-                params={"user_id": 1, "resume_id": 2, "sections": "work"},
-                headers=self._auth_headers(),
-            )
-        self.assertEqual(resp.status_code, 200)
-        body = resp.json()
-        self.assertTrue(body["data"]["ok"])
-        self.assertEqual(body["data"]["sections"]["work"], _RESUME_DATA["work"])
-        self.assertNotIn("basics", body["data"]["sections"])
-
-    def test_get_resume_context_rejects_missing_token(self):
-        client = _make_client()
-        resp = client.get(
-            "/api/ai/service/tool/get-resume-context",
-            params={"user_id": 1, "resume_id": 2, "sections": "work"},
-        )
-        self.assertEqual(resp.status_code, 401)
-
     def test_propose_change_applies_multiple_sections_atomically(self):
         patched = _patch_data()
         with patched[0], patched[1]:
             client = _make_client()
             resp = client.post(
-                "/api/ai/service/tool/propose-change",
+                "/api/ai/service/tool/update-resume",
                 json={
                     "user_id": 1,
                     "resume_id": 2,
+                    "session_id": 1,
                     "updates": [
                         {"section": "work", "proposed": [{"id": "work_1", "position": "实习"}]},
                         {"section": "basics", "proposed": {"location": "深圳"}},
@@ -181,10 +179,11 @@ class SectionToolEndpointTest(unittest.TestCase):
         with patched[0], patched[1]:
             client = _make_client()
             resp = client.post(
-                "/api/ai/service/tool/propose-change",
+                "/api/ai/service/tool/update-resume",
                 json={
                     "user_id": 1,
                     "resume_id": 2,
+                    "session_id": 1,
                     "updates": [{"section": "work", "proposed": [{"id": "work_1", "start_date": "2030-2032"}]}],
                 },
                 headers=self._auth_headers(),

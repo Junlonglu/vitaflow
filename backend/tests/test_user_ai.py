@@ -648,10 +648,10 @@ class UserAiEndpointTest(unittest.TestCase):
         body = resp.json()
         self.assertEqual(body["code"], 200)
         self.assertEqual(body["data"]["models"][0]["context_window"], 1048576)
-        # 用的是解密后的已存密钥，且没有 provider_key：交给 ai-service 按域名猜 models.dev
+        # 用的是解密后的已存密钥，走专用 BYOK 端点（不展开 $ENV、强制 SSRF/禁重定向）
         self.assertEqual(catalog.call_args.args[2]["api_key"], "sk-test-abcdefgh-1234")
-        self.assertEqual(catalog.call_args.args[2]["provider_key"], "")
-        self.assertEqual(catalog.call_args.args[1], "/v1/catalog/remote-models")
+        self.assertNotIn("provider_key", catalog.call_args.args[2])
+        self.assertEqual(catalog.call_args.args[1], "/v1/byok/remote-models")
 
     def test_remote_model_list_requires_key_and_blocks_private_host(self):
         client = _client(self.db)

@@ -10,6 +10,29 @@ from app.services.resume_locale import normalize_resume_language
 
 SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".txt", ".md", ".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+MAX_RESUME_UPLOAD_BYTES = 10 * 1024 * 1024
+MAX_JSON_IMPORT_BYTES = 2 * 1024 * 1024
+MAX_IMPORT_IMAGES = 10
+MAX_OCR_IMAGE_PIXELS = 25_000_000
+_UPLOAD_CHUNK_SIZE = 64 * 1024
+
+
+def read_limited_upload(file: UploadFile, max_bytes: int, message: str) -> bytes:
+    """分块读取上传内容，防止大文件在校验前打爆进程内存。"""
+    declared = getattr(file, "size", None)
+    if isinstance(declared, int) and declared > max_bytes:
+        raise AppException(message, 400)
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = file.file.read(_UPLOAD_CHUNK_SIZE)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise AppException(message, 400)
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 def derive_imported_resume_title(resume_data: dict, filename: str = "", language: str = "zh-CN") -> str:
@@ -76,7 +99,11 @@ def _extract_image(data: bytes) -> str:
 
     try:
         image = Image.open(BytesIO(data))
+        if image.width * image.height > MAX_OCR_IMAGE_PIXELS:
+            raise AppException("图片像素尺寸过大（上限 2500 万像素），请缩放后重试", 400)
         image.load()
+    except AppException:
+        raise
     except Exception as exc:
         raise AppException("图片文件读取失败，请确认文件未损坏或改用 PDF/Word 导入", 400) from exc
 
@@ -122,7 +149,7 @@ def extract_resume_text_from_upload(file: UploadFile) -> str:
     if suffix not in SUPPORTED_EXTENSIONS:
         raise AppException("仅支持 PDF、Word(.docx)、图片、TXT/Markdown，或 ResumeFlow 导出的 .json 简历导入", 400)
 
-    data = file.file.read()
+    data = read_limited_upload(file, MAX_RESUME_UPLOAD_BYTES, "单个导入文件不能超过 10 MB")
     if not data:
         raise AppException("上传文件为空", 400)
 
@@ -149,13 +176,16 @@ def extract_resume_text_from_uploads(files: list[UploadFile]) -> str:
     if len(actual_files) == 1:
         return extract_resume_text_from_upload(actual_files[0])
 
+    if len(actual_files) > MAX_IMPORT_IMAGES:
+        raise AppException(f"一次最多同时导入 {MAX_IMPORT_IMAGES} 张图片简历", 400)
+
     invalid_files = [file.filename or "未知文件" for file in actual_files if _file_suffix(file) not in IMAGE_EXTENSIONS]
     if invalid_files:
         raise AppException("多文件导入仅支持多张图片。PDF、Word、TXT/Markdown 请单独上传", 400)
 
     parts: list[str] = []
     for index, file in enumerate(actual_files, start=1):
-        data = file.file.read()
+        data = read_limited_upload(file, MAX_RESUME_UPLOAD_BYTES, "单张图片不能超过 10 MB")
         if not data:
             continue
         text = _clean_text(_extract_image(data))

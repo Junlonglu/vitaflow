@@ -3,12 +3,14 @@ from __future__ import annotations
 import json
 import logging
 from typing import Any, Optional
+from weakref import WeakSet
 
 from redis.exceptions import RedisError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.database import engine as _app_engine
 from app.core.redis import redis_client
 from app.models.template import ResumeTemplate
 from app.schemas.resume import default_resume_data, default_template_config
@@ -237,41 +239,55 @@ def invalidate_template_cache() -> None:
         logger.warning("Failed to invalidate template cache", exc_info=True)
 
 
+_synced_template_binds: WeakSet[Any] = WeakSet()
+
+
+def _db_bind(db: Session | None) -> Any:
+    if db is None:
+        return None
+    getter = getattr(db, "get_bind", None)
+    return getter() if callable(getter) else None
+
+
 def _sync_builtin_templates(db: Session) -> list[ResumeTemplate]:
-    rows = db.scalars(select(ResumeTemplate)).all()
-    row_by_id = {row.template_id: row for row in rows}
-    changed = False
-    for index, item in enumerate(TEMPLATES, start=1):
-        row = row_by_id.get(item["template_id"])
-        if not row:
-            row = ResumeTemplate(
-                template_id=item["template_id"],
-                name=item["name"],
-                category=item["category"],
-                preview_image=item.get("preview_image") or "",
-                config_schema=item.get("config_schema") or {},
-                is_pro=1 if item.get("is_pro") else 0,
-                sort_order=index,
-                is_visible=1,
-            )
-            db.add(row)
-            row_by_id[item["template_id"]] = row
-            changed = True
-            continue
-        if not row.sort_order:
-            row.sort_order = index
-            changed = True
-        for attr in ("name", "category", "preview_image", "config_schema"):
-            next_value = item.get(attr) or ({} if attr == "config_schema" else "")
-            if getattr(row, attr) != next_value:
-                setattr(row, attr, next_value)
+    bind = _db_bind(db)
+    if bind is None or bind not in _synced_template_binds:
+        rows = db.scalars(select(ResumeTemplate)).all()
+        row_by_id = {row.template_id: row for row in rows}
+        changed = False
+        for index, item in enumerate(TEMPLATES, start=1):
+            row = row_by_id.get(item["template_id"])
+            if not row:
+                row = ResumeTemplate(
+                    template_id=item["template_id"],
+                    name=item["name"],
+                    category=item["category"],
+                    preview_image=item.get("preview_image") or "",
+                    config_schema=item.get("config_schema") or {},
+                    is_pro=1 if item.get("is_pro") else 0,
+                    sort_order=index,
+                    is_visible=1,
+                )
+                db.add(row)
+                row_by_id[item["template_id"]] = row
                 changed = True
-        next_is_pro = 1 if item.get("is_pro") else 0
-        if row.is_pro != next_is_pro:
-            row.is_pro = next_is_pro
-            changed = True
-    if changed:
-        db.commit()
+                continue
+            if not row.sort_order:
+                row.sort_order = index
+                changed = True
+            for attr in ("name", "category", "preview_image", "config_schema"):
+                next_value = item.get(attr) or ({} if attr == "config_schema" else "")
+                if getattr(row, attr) != next_value:
+                    setattr(row, attr, next_value)
+                    changed = True
+            next_is_pro = 1 if item.get("is_pro") else 0
+            if row.is_pro != next_is_pro:
+                row.is_pro = next_is_pro
+                changed = True
+        if changed:
+            db.commit()
+        if bind is not None:
+            _synced_template_binds.add(bind)
     return db.scalars(
         select(ResumeTemplate)
         .where(ResumeTemplate.template_id.in_([item["template_id"] for item in TEMPLATES]))
@@ -298,29 +314,36 @@ def ordered_template_records(db: Session, include_hidden: bool = False) -> list[
 
 
 def list_templates(db: Session | None = None) -> list[dict[str, Any]]:
+    use_cache = db is None or _db_bind(db) is _app_engine
+    if use_cache:
+        cached = _read_cache(TEMPLATE_LIST_CACHE_KEY)
+        if isinstance(cached, list):
+            return cached
     if db is not None:
-        return [_with_preview(item) for item in ordered_template_records(db)]
-    cached = _read_cache(TEMPLATE_LIST_CACHE_KEY)
-    if isinstance(cached, list):
-        return cached
-    items = [_with_preview(item) for item in TEMPLATES]
-    _write_cache(TEMPLATE_LIST_CACHE_KEY, items)
+        items = [_with_preview(item) for item in ordered_template_records(db)]
+    else:
+        items = [_with_preview(item) for item in TEMPLATES]
+    if use_cache:
+        _write_cache(TEMPLATE_LIST_CACHE_KEY, items)
     return items
 
 
 def get_template(template_id: str, db: Session | None = None) -> Optional[dict[str, Any]]:
+    use_cache = db is None or _db_bind(db) is _app_engine
+    cache_key = f"{TEMPLATE_DETAIL_CACHE_PREFIX}:{template_id}"
+    if use_cache:
+        cached = _read_cache(cache_key)
+        if isinstance(cached, dict):
+            return cached
     if db is not None:
         template = next((item for item in ordered_template_records(db) if item["template_id"] == template_id), None)
-        return _with_preview(template) if template else None
-    cache_key = f"{TEMPLATE_DETAIL_CACHE_PREFIX}:{template_id}"
-    cached = _read_cache(cache_key)
-    if isinstance(cached, dict):
-        return cached
-    template = next((item for item in TEMPLATES if item["template_id"] == template_id), None)
+    else:
+        template = next((item for item in TEMPLATES if item["template_id"] == template_id), None)
     if not template:
         return None
     item = _with_preview(template)
-    _write_cache(cache_key, item)
+    if use_cache:
+        _write_cache(cache_key, item)
     return item
 
 

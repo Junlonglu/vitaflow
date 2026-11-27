@@ -72,9 +72,3 @@ class ServiceProposeFragmentsRequest(BaseModel):
     user_id: int
     resume_id: Optional[int] = None
     fragments: list[InfoFragmentProposalIn] = Field(default_factory=list)
-
-
-class ServiceImportFragmentsRequest(BaseModel):
-    user_id: int
-    resume_id: int
-    fragment_ids: list[int] = Field(default_factory=list)

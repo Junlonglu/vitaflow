@@ -26,7 +26,8 @@ from datetime import datetime, timedelta
 from typing import Any, Callable
 
 from redis.exceptions import RedisError
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -126,21 +127,30 @@ def close_orphan_turns(db: Session, *, now: datetime | None = None) -> int:
             .limit(ORPHAN_TURN_SCAN_LIMIT)
         )
     )
+    if not candidates:
+        return 0
+    candidate_ids = [int(msg.id) for msg in candidates]
+    session_ids = {int(msg.session_id) for msg in candidates}
+    max_reply_by_session = {
+        int(sid): int(max_id)
+        for sid, max_id in db.execute(
+            select(AiChatMessage.session_id, func.max(AiChatMessage.id))
+            .where(
+                AiChatMessage.session_id.in_(session_ids),
+                AiChatMessage.role == "assistant",
+            )
+            .group_by(AiChatMessage.session_id)
+        ).all()
+        if max_id is not None
+    }
+    charged_turns = set(
+        db.scalars(select(AiTask.turn_id).where(AiTask.turn_id.in_(candidate_ids))).all()
+    )
     closed = 0
     for message in candidates:
-        replied = db.scalar(
-            select(AiChatMessage.id)
-            .where(
-                AiChatMessage.session_id == message.session_id,
-                AiChatMessage.role == "assistant",
-                AiChatMessage.id > message.id,
-            )
-            .limit(1)
-        )
-        if replied is not None:
+        if max_reply_by_session.get(int(message.session_id), -1) > int(message.id):
             continue
-        charged = db.scalar(select(AiTask.id).where(AiTask.turn_id == message.id).limit(1))
-        if charged is not None:
+        if int(message.id) in charged_turns:
             continue
         db.add(
             AiTask(
@@ -155,8 +165,11 @@ def close_orphan_turns(db: Session, *, now: datetime | None = None) -> int:
                 input_data={"source": "maintenance", "reason": "orphan_turn"},
             )
         )
-        db.commit()
-        closed += 1
+        try:
+            db.commit()
+            closed += 1
+        except IntegrityError:
+            db.rollback()
     return closed
 
 

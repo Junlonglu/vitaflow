@@ -17,7 +17,7 @@ import re
 from datetime import datetime
 from typing import Any, Iterable, Optional
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import String, cast, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppException
@@ -253,8 +253,20 @@ def list_fragments(
         filters.append(InfoFragment.search_text.like(f"%{_escape_like(text)}%", escape="\\"))
     clean_tag = str(tag or "").strip()[:MAX_TAG_LENGTH]
     if clean_tag:
-        # 标签量很少（每人 ≤8 个/条），用文本包含匹配即可，避免 JSON 查询的方言差异
-        filters.append(or_(InfoFragment.search_text.like(f"%{_escape_like(clean_tag)}%", escape="\\")))
+        # 只匹配 tags JSON 列里的精确标签元素，避免把正文/标题里偶然出现的词误判为标签命中；
+        # 同时兼容 MySQL UTF-8 原文存储与 SQLite JSON 的 \uXXXX 转义存储。
+        tag_utf8 = _escape_like(json.dumps(clean_tag, ensure_ascii=False))
+        tag_ascii = _escape_like(json.dumps(clean_tag, ensure_ascii=True))
+        tags_text = cast(InfoFragment.tags, String)
+        if tag_utf8 == tag_ascii:
+            filters.append(tags_text.like(f"%{tag_utf8}%", escape="\\"))
+        else:
+            filters.append(
+                or_(
+                    tags_text.like(f"%{tag_utf8}%", escape="\\"),
+                    tags_text.like(f"%{tag_ascii}%", escape="\\"),
+                )
+            )
 
     safe_page = max(1, int(page or 1))
     safe_size = max(1, min(int(page_size or DEFAULT_PAGE_SIZE), MAX_PAGE_SIZE))
@@ -329,6 +341,7 @@ def _upsert(
     values: dict[str, Any],
     source: str,
     dedupe: bool = True,
+    commit: bool = True,
 ) -> tuple[InfoFragment, bool]:
     existing = None
     if dedupe:
@@ -371,8 +384,11 @@ def _upsert(
                 existing.kind, existing.title, existing.summary, existing.tags or [], existing.payload or {}
             )
             db.add(existing)
-            db.commit()
-            db.refresh(existing)
+            if commit:
+                db.commit()
+                db.refresh(existing)
+            else:
+                db.flush()
         return existing, False
 
     total = db.scalar(select(func.count()).select_from(InfoFragment).where(InfoFragment.user_id == user_id)) or 0
@@ -383,8 +399,11 @@ def _upsert(
     if values["kind"] == "basic" and resolve_default_basic(db, user_id) is None:
         row.is_default = True
     db.add(row)
-    db.commit()
-    db.refresh(row)
+    if commit:
+        db.commit()
+        db.refresh(row)
+    else:
+        db.flush()
     return row, True
 
 
@@ -397,9 +416,10 @@ def create_fragment(
     tags: Iterable[Any] | None = None,
     source: str = "manual",
     dedupe: bool = True,
+    commit: bool = True,
 ) -> tuple[InfoFragment, bool]:
     values = _build_row_values(kind, payload, title, tags)
-    return _upsert(db, user_id, values, source, dedupe=dedupe)
+    return _upsert(db, user_id, values, source, dedupe=dedupe, commit=commit)
 
 
 def update_fragment(
@@ -410,6 +430,7 @@ def update_fragment(
     payload: Any | None = None,
     title: str | None = None,
     tags: Iterable[Any] | None = None,
+    commit: bool = True,
 ) -> InfoFragment:
     row = _user_row(db, user_id, fragment_id)
     values = _build_row_values(
@@ -424,8 +445,11 @@ def update_fragment(
         setattr(row, key, value)
     row.source = "manual"
     db.add(row)
-    db.commit()
-    db.refresh(row)
+    if commit:
+        db.commit()
+        db.refresh(row)
+    else:
+        db.flush()
     return row
 
 
@@ -723,9 +747,21 @@ def import_fragments(
     if len(ids) > 20:
         raise AppException("一次最多导入 20 条信息", 400)
 
+    fetched = {
+        row.id: row
+        for row in db.scalars(
+            select(InfoFragment).where(
+                InfoFragment.user_id == user_id,
+                InfoFragment.id.in_(ids),
+            )
+        ).all()
+    }
     rows: list[InfoFragment] = []
     for fragment_id in ids:
-        rows.append(_user_row(db, user_id, fragment_id))
+        row = fetched.get(fragment_id)
+        if not row:
+            raise AppException("信息不存在", 404)
+        rows.append(row)
 
     merged, added = merge_fragments_into_resume(
         base_data or resume.resume_data, rows, overwrite_placeholders=overwrite_placeholders
@@ -820,6 +856,26 @@ def validate_proposals(db: Session, user_id: int, proposals: list[Any]) -> tuple
     issues: list[str] = []
     seen: set[str] = set()
     proposals = (proposals or [])[:10]
+    candidate_ids: set[int] = set()
+    for item in proposals:
+        if not isinstance(item, dict):
+            continue
+        raw_id = item.get("id") or item.get("fragment_id")
+        if raw_id is not None:
+            try:
+                candidate_ids.add(int(raw_id))
+            except (TypeError, ValueError):
+                pass
+    owned_ids: set[int] = set()
+    if candidate_ids:
+        owned_ids = set(
+            db.scalars(
+                select(InfoFragment.id).where(
+                    InfoFragment.user_id == user_id,
+                    InfoFragment.id.in_(candidate_ids),
+                )
+            ).all()
+        )
     for index, item in enumerate(proposals or [], start=1):
         if not isinstance(item, dict):
             issues.append(f"第 {index} 条不是有效的信息对象")
@@ -846,11 +902,9 @@ def validate_proposals(db: Session, user_id: int, proposals: list[Any]) -> tuple
                 target_id = int(existing_id)
             except (TypeError, ValueError):
                 target_id = None
-            if target_id is not None:
-                row = db.get(InfoFragment, target_id)
-                if not row or row.user_id != user_id:
-                    issues.append(f"第 {index} 条要更新的信息不存在")
-                    continue
+            if target_id is not None and target_id not in owned_ids:
+                issues.append(f"第 {index} 条要更新的信息不存在")
+                continue
         pending.append(
             {
                 "id": target_id,
@@ -866,7 +920,9 @@ def validate_proposals(db: Session, user_id: int, proposals: list[Any]) -> tuple
     return pending, issues
 
 
-def apply_proposals(db: Session, user_id: int, pending: list[dict[str, Any]]) -> dict[str, int]:
+def apply_proposals(
+    db: Session, user_id: int, pending: list[dict[str, Any]], *, commit: bool = True
+) -> dict[str, int]:
     created = 0
     updated = 0
     for item in pending:
@@ -879,6 +935,7 @@ def apply_proposals(db: Session, user_id: int, pending: list[dict[str, Any]]) ->
                 payload=item.get("payload"),
                 title=item.get("title"),
                 tags=item.get("tags"),
+                commit=commit,
             )
             updated += 1
             continue
@@ -890,6 +947,7 @@ def apply_proposals(db: Session, user_id: int, pending: list[dict[str, Any]]) ->
             title=item.get("title"),
             tags=item.get("tags"),
             source="chat",
+            commit=commit,
         )
         if is_new:
             created += 1

@@ -302,35 +302,43 @@ def _apply_balance_delta(
     delta: Decimal,
     *,
     allow_overdraft_to_zero: bool,
-) -> Decimal | None:
-    """把余额变更交给数据库，返回变更后的真实余额；余额不足时返回 None。
+) -> tuple[Decimal, Decimal] | None:
+    """把余额变更交给数据库，返回 (实际生效差额, 变更后真实余额)；余额不足时返回 None。
 
-    「读余额 → 加减 → 写回」在两个并发回合里会互相覆盖：两边都读到 100，各扣 5，
-    最后只扣了一次。这里改成一条以 DB 当前值为基准的条件 UPDATE——扣费不足时
-    ``rowcount`` 为 0，由调用方决定怎么报错。
-
-    注意调用方**不要**再把结果赋回 ``user.flow_points``：那会在 flush 时用旧值
-    覆盖掉并发事务在这之后写入的余额。
+    - 普通扣费走条件原子 UPDATE（``flow_points + delta >= 0``），防并发覆盖；
+    - 透支到 0 走 ``SELECT ... FOR UPDATE`` 锁行后计算实际扣除额，确保流水
+      ``SUM(points_delta)`` 与 ``users.flow_points`` 永远严格相等，且退款不会放大。
     """
     if delta == 0:
-        return point_amount(db.scalar(select(User.flow_points).where(User.id == user_id)))
+        current = point_amount(db.scalar(select(User.flow_points).where(User.id == user_id)))
+        return POINT_ZERO, current
+
+    if allow_overdraft_to_zero:
+        before_raw = db.scalar(select(User.flow_points).where(User.id == user_id).with_for_update())
+        if before_raw is None:
+            return None
+        before = point_amount(before_raw)
+        after = max(POINT_ZERO, point_amount(before + delta))
+        actual_delta = point_amount(after - before)
+        db.execute(
+            update(User)
+            .where(User.id == user_id)
+            .values(flow_points=after)
+            .execution_options(synchronize_session=False)
+        )
+        return actual_delta, after
 
     raw_new_value = User.flow_points + delta
-    if allow_overdraft_to_zero:
-        # 允许透支到 0：不设 WHERE 条件，余额负数时钳到 0。
-        stmt = update(User).where(User.id == user_id).values(
-            flow_points=case((raw_new_value < 0, POINT_ZERO), else_=raw_new_value)
-        )
-    else:
-        stmt = (
-            update(User)
-            .where(User.id == user_id, raw_new_value >= 0)
-            .values(flow_points=raw_new_value)
-        )
+    stmt = (
+        update(User)
+        .where(User.id == user_id, raw_new_value >= 0)
+        .values(flow_points=raw_new_value)
+    )
     result = db.execute(stmt.execution_options(synchronize_session=False))
     if result.rowcount == 0:
         return None
-    return point_amount(db.scalar(select(User.flow_points).where(User.id == user_id)))
+    after = point_amount(db.scalar(select(User.flow_points).where(User.id == user_id)))
+    return delta, after
 
 
 def add_point_transaction(
@@ -344,18 +352,23 @@ def add_point_transaction(
     allow_overdraft_to_zero: bool = False,
 ) -> FlowPointTransaction:
     points_delta = point_amount(points_delta)
-    balance_after = _apply_balance_delta(
+    applied = _apply_balance_delta(
         db,
         user.id,
         points_delta,
         allow_overdraft_to_zero=allow_overdraft_to_zero,
     )
-    if balance_after is None:
+    if applied is None:
         current_balance = point_amount(db.scalar(select(User.flow_points).where(User.id == user.id)))
         raise AppException(
             f"Flow Points 不足：本次至少需要 {_point_text(abs(points_delta))} 点，当前余额 {_point_text(current_balance)} 点。请先兑换或联系管理员充值。",
             402,
         )
+    actual_delta, balance_after = applied
+    final_description = description
+    if actual_delta != points_delta:
+        shortfall = point_amount(abs(points_delta - actual_delta))
+        final_description = f"{description}（实扣 {_point_text(abs(actual_delta))}，余额不足免除 {_point_text(shortfall)}）"
     # 内存对象里的余额已经过期：重新读一次，别让 flush 把它写回旧值。
     state = sa_inspect(user, raiseerr=False)
     if state is not None and state.persistent:
@@ -364,14 +377,14 @@ def add_point_transaction(
         user_id=user.id,
         task_id=task.id if task else None,
         feature_type=feature_type,
-        points_delta=points_delta,
+        points_delta=actual_delta,
         balance_after=balance_after,
         tokens_used=tokens_used,
-        description=description,
+        description=final_description[:255],
     )
     db.add(txn)
     if task:
-        _set_task_usage_from_net_points(db, task, points_delta)
+        _set_task_usage_from_net_points(db, task, actual_delta)
         task.tokens_used = tokens_used
         db.add(task)
     db.flush()
@@ -499,15 +512,30 @@ def _normalize_redeem_code(raw: str) -> str:
     return code
 
 
+_REDEEM_ATTEMPT_LUA = """
+local count = redis.call('INCR', KEYS[1])
+if count == 1 then
+    redis.call('EXPIRE', KEYS[1], ARGV[1])
+end
+return count
+"""
+
+
 def _increase_redeem_attempt(db: Session, user_id: int) -> None:
     limit = get_int_setting(db, "redeem_daily_attempt_limit", 10)
     if limit <= 0:
         return
     key = f"{REDEEM_ATTEMPT_CACHE_PREFIX}:{user_id}:{datetime.now():%Y%m%d}"
     try:
-        attempts = int(redis_client.incr(key) or 0)
-        if attempts == 1:
-            redis_client.expire(key, 60 * 60 * 26)
+        eval_fn = getattr(redis_client, "eval", None)
+        if callable(eval_fn):
+            attempts = int(eval_fn(_REDEEM_ATTEMPT_LUA, 1, key, 60 * 60 * 26) or 0)
+        else:
+            with redis_client.pipeline(transaction=True) as pipe:
+                pipe.incr(key)
+                pipe.expire(key, 60 * 60 * 26)
+                raw_count, _ = pipe.execute()
+            attempts = int(raw_count or 0)
     except RedisError:
         logger.warning("Failed to update redeem attempt cache", exc_info=True)
         return

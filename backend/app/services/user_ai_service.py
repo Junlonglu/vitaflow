@@ -18,6 +18,7 @@ from typing import Any, Optional
 
 import httpx
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.crypto import (
@@ -48,6 +49,7 @@ MAX_PACKAGE_UNCOMPRESSED_BYTES = 2 * 1024 * 1024
 MAX_PACKAGE_SINGLE_FILE_BYTES = 128 * 1024
 MAX_PACKAGE_ENTRIES = 200
 MAX_PACKAGE_SKILLS = 20
+MAX_SKILLS_PER_USER = 50
 TEXT_SUFFIXES = {".md", ".markdown", ".txt"}
 
 logger = logging.getLogger(__name__)
@@ -171,9 +173,8 @@ def update_credential(db: Session, user_id: int, credential_id: int, payload: Us
         )
         if candidate:
             candidate.is_default = True
-    db.commit()
-    db.refresh(row)
-    _ensure_default(db, user_id)
+        else:
+            _ensure_default(db, user_id)
     db.commit()
     db.refresh(row)
     return row
@@ -197,7 +198,7 @@ def delete_credential(db: Session, user_id: int, credential_id: int | None = Non
     if not row:
         return False
     db.delete(row)
-    db.commit()
+    db.flush()
     _ensure_default(db, user_id)
     db.commit()
     return True
@@ -355,20 +356,29 @@ def get_skill(db: Session, user_id: int, skill_id: int) -> UserSkill:
 
 
 def create_skill(db: Session, user_id: int, payload: UserSkillIn, source: str = "manual") -> UserSkill:
-    slug = _unique_slug(db, user_id, _slugify(payload.name))
-    skill = UserSkill(
-        user_id=user_id,
-        slug=slug,
-        name=payload.name,
-        description=payload.description.strip(),
-        instructions=payload.instructions,
-        enabled=payload.enabled,
-        source=source,
-    )
-    db.add(skill)
-    db.commit()
-    db.refresh(skill)
-    return skill
+    total = db.scalar(select(func.count()).select_from(UserSkill).where(UserSkill.user_id == user_id)) or 0
+    if total >= MAX_SKILLS_PER_USER:
+        raise AppException(f"每个用户最多保存 {MAX_SKILLS_PER_USER} 个自定义技能", 400)
+    base_slug = _slugify(payload.name)
+    for _ in range(3):
+        slug = _unique_slug(db, user_id, base_slug)
+        skill = UserSkill(
+            user_id=user_id,
+            slug=slug,
+            name=payload.name,
+            description=payload.description.strip(),
+            instructions=payload.instructions,
+            enabled=payload.enabled,
+            source=source,
+        )
+        db.add(skill)
+        try:
+            db.commit()
+            db.refresh(skill)
+            return skill
+        except IntegrityError:
+            db.rollback()
+    raise AppException("技能名称冲突，请稍后重试", 409)
 
 
 def update_skill(db: Session, user_id: int, skill_id: int, payload: UserSkillUpdateIn) -> UserSkill:
@@ -530,13 +540,30 @@ def collect_zip_files(raw: bytes) -> tuple[list[SkillPackageFile], list[str]]:
                 skipped.append(f"{path}（单文件超过 128 KB）")
                 continue
             try:
-                data = archive.read(info)
+                # 边解压边计实际字节数，防止伪造 header file_size 的 zip bomb 打爆内存。
+                chunks: list[bytes] = []
+                entry_len = 0
+                oversized_single = False
+                with archive.open(info, "r") as stream:
+                    while True:
+                        chunk = stream.read(16 * 1024)
+                        if not chunk:
+                            break
+                        entry_len += len(chunk)
+                        if entry_len > MAX_PACKAGE_SINGLE_FILE_BYTES:
+                            oversized_single = True
+                            break
+                        total += len(chunk)
+                        if total > MAX_PACKAGE_UNCOMPRESSED_BYTES:
+                            raise AppException("技能包解压后内容过大（上限 2 MB）", 400)
+                        chunks.append(chunk)
+                if oversized_single:
+                    skipped.append(f"{path}（单文件超过 128 KB）")
+                    continue
+                data = b"".join(chunks)
             except (RuntimeError, zipfile.BadZipFile):
                 skipped.append(f"{path}（读取失败）")
                 continue
-            total += len(data)
-            if total > MAX_PACKAGE_UNCOMPRESSED_BYTES:
-                raise AppException("技能包解压后内容过大（上限 2 MB）", 400)
             files.append(SkillPackageFile(path=path, content=_decode_text(data)))
     return files, skipped
 

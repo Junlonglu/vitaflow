@@ -18,6 +18,7 @@ from app.core.database import SessionLocal
 from app.core.exceptions import AppException
 from app.core.resume_schema import normalize_resume_document, schema_compact
 from app.models.ai_chat import AiChatMessage, AiChatSession
+from app.models.ai_task import AiTask
 from app.models.resume import Resume
 from app.models.user import User
 from app.schemas.ai_chat import AiChatMessageOut
@@ -639,15 +640,25 @@ async def _compact_chat_context(session_id: int, context_limit: int, model_ref: 
             model_name=model_ref or None,
             input_data={"model": model_ref or "", "messages": len(payload_messages)},
         )
+        task_id = task.id
+        previous_summary = session.context_summary or ""
+        # 释放 DB 连接：避免摘要压缩等待 LLM 期间占用连接池。
+        db.rollback()
         try:
             data, usage = await ai_service_task_result(
                 "chat_summary",
-                {"previous_summary": session.context_summary or "", "messages": payload_messages},
+                {"previous_summary": previous_summary, "messages": payload_messages},
                 model_ref=model_ref,
             )
         except Exception as exc:
             logger.warning("chat summary compaction failed: %s", exc)
-            finish_ai_task(db, task, "failed", error_message=str(exc)[:4000])
+            refreshed_task = (db.get(AiTask, task_id) if task_id is not None else None) or task
+            finish_ai_task(db, refreshed_task, "failed", error_message=str(exc)[:4000])
+            return
+
+        session = db.get(AiChatSession, session_id) or session
+        task = (db.get(AiTask, task_id) if task_id is not None else None) or task
+        if not session or not task:
             return
 
         token_usage = build_token_usage(
@@ -711,8 +722,11 @@ def _release_background_task(task: asyncio.Task) -> None:
 
 
 def _resolve_turn_model_config(db: Session, user: User, model_config_id: int | None):
-    try:
+    if model_config_id is not None:
+        # 显式指定模型 ID 时绝不吞异常：否则非法/不可选 ID 会回落 None 跳过计费与多模态守卫。
         return resolve_chat_ai_config(db, user, model_config_id)
+    try:
+        return resolve_chat_ai_config(db, user, None)
     except AppException:
         return None
 
@@ -766,14 +780,14 @@ def _precheck_turn_points(db: Session, user: User, model_config, *, byok_active:
     # empty balance fails the turn before any model call; the exact token-based
     # charge settles later via the /service/usage callback.
     # BYOK turns consume the user's own quota: never gate them on platform points.
-    if byok_active or not model_config:
+    if byok_active:
         return
     precheck_flow_points(
         db,
         user,
         "ai_chat",
         input_tokens=0,
-        pricing_override=model_config.chat_billing_override(),
+        pricing_override=model_config.chat_billing_override() if model_config else None,
     )
 
 
@@ -817,22 +831,27 @@ async def _stream_ai_service_reply(
         if isinstance(item.get("object_name"), str) and item["object_name"]
     ]
     allowed_attachment_names = owned_object_names(db, user.id, attachment_names)
+    model_ref_str = model_config.model_ref if model_config else None
+    turn_id = getattr(user_message, "id", None)
+    session_id_val = getattr(session, "id", None)
+    user_content = user_message.content or ""
+    user_attachments = list(user_message.attachments or [])
+    # 关键（连接池防自死锁）：在进入 30-300s LLM 流之前立即回滚空事务、把连接还回连接池，
+    # 否则并发流耗尽连接池并导致 ai-service 反向回调 FastAPI 时死锁。
+    if db is not None:
+        db.rollback()
     events = ai_service_chat_events(
-        user_message.content or "",
+        user_content,
         context=context,
         user_id=user.id,
         resume_id=resume.id,
-        attachments=user_message.attachments or [],
+        attachments=user_attachments,
         allowed_attachment_names=allowed_attachment_names,
-        model_ref=model_config.model_ref if model_config else None,
+        model_ref=model_ref_str,
         model_override=model_override,
         skills=skills,
-        # 轨迹关联键（docs/ai/ai-trajectory.md）：被回复的用户消息 id + 会话 id，
-        # 让 ai-service 落盘的回合能和消息表对上；trigger 区分重新生成。
-        # 用 getattr 而非直取：轨迹是"锦上添花"的旁路，不能因为一个缺字段的
-        # 会话对象把整个回复打挂。
-        turn_id=getattr(user_message, "id", None),
-        session_id=getattr(session, "id", None),
+        turn_id=turn_id,
+        session_id=session_id_val,
         trigger=trigger,
     )
     try:
@@ -917,8 +936,8 @@ async def _stream_ai_service_reply(
 
 
 async def stream_ai_service_chat(
-    user: User,
-    resume: Resume,
+    user: User | int,
+    resume: Resume | int,
     content: str,
     attachments: list[dict[str, Any]] | None = None,
     model_config_id: int | None = None,
@@ -929,24 +948,19 @@ async def stream_ai_service_chat(
 ) -> AsyncIterator[dict[str, Any]]:
     """Stream a chat turn backed by the Node AI service.
 
-    The chat model config (selected or default) drives the multimodal guard,
-    the model mapping sent to the Node service (``model_ref``) and the
-    points_per_call precheck (ticket 07). It is resolved tolerantly: with no
-    model configured at all (pure faux demo) the turn still runs, unmapped and
-    unbilled.
-
-    ``session_id`` picks the conversation; omitting it keeps the legacy
-    "latest session of this resume" behaviour.
-
-    会话由生成器自己持有：FastAPI 的 ``Depends(get_db)`` 在响应体开始发送前就
-    会 close，把那个请求级会话带进流里等于在已关闭的 Session 上 add/commit。
-    所以这里只接收 ``db_factory``，在流结束时关闭；客户端中途断开时
-    ``already-committed`` 的消息保留，未提交的部分随 close 回滚。
+    生产入口传原始 ``user_id`` / ``resume_id``，在生成器自持的会话里现查最新实体，
+    避免请求级 ``Depends(get_db)`` 关闭后遗留 detached ORM 对象；同时兼容单测直接传
+    SimpleNamespace/ORM 对象。
     """
     db = db_factory()
     try:
+        resolved_user = db.get(User, user) if isinstance(user, int) else user
+        resolved_resume = db.get(Resume, resume) if isinstance(resume, int) else resume
+        if resolved_user is None or resolved_resume is None:
+            yield {"type": "error", "message": "用户或简历不存在"}
+            return
         async for event in _stream_chat_turn(
-            db, user, resume, content, attachments, model_config_id, session_id, user_model_id
+            db, resolved_user, resolved_resume, content, attachments, model_config_id, session_id, user_model_id
         ):
             yield event
     except Exception:
@@ -1020,8 +1034,8 @@ async def _stream_chat_turn(
 
 
 async def stream_ai_service_regenerate(
-    user: User,
-    resume: Resume,
+    user: User | int,
+    resume: Resume | int,
     message_id: int,
     override_content: str | None = None,
     override_attachments: list[dict[str, Any]] | None = None,
@@ -1031,24 +1045,18 @@ async def stream_ai_service_regenerate(
     *,
     db_factory: Callable[[], Session] = SessionLocal,
 ) -> AsyncIterator[dict[str, Any]]:
-    """Regenerate the reply to a user message via the Node AI service (ticket 09).
-
-    Keeps the legacy semantics: the target must be the caller's own user
-    message, every later message in the session is dropped, optional
-    content/attachment overrides are applied in place, then the turn re-runs
-    through the same relay as a fresh send.
-
-    The drop stays inside the message's own session, so regenerating in one
-    conversation can never truncate another one.
-
-    与 ``stream_ai_service_chat`` 一样，会话由生成器自持而不是复用请求级依赖。
-    """
+    """Regenerate the reply to a user message via the Node AI service (ticket 09)."""
     db = db_factory()
     try:
+        resolved_user = db.get(User, user) if isinstance(user, int) else user
+        resolved_resume = db.get(Resume, resume) if isinstance(resume, int) else resume
+        if resolved_user is None or resolved_resume is None:
+            yield {"type": "error", "message": "用户或简历不存在"}
+            return
         async for event in _regenerate_turn(
             db,
-            user,
-            resume,
+            resolved_user,
+            resolved_resume,
             message_id,
             override_content,
             override_attachments,
@@ -1145,21 +1153,6 @@ async def _regenerate_turn(
         db, user, resume, session, user_message, model_config, model_override, skills, trigger="regenerate"
     ):
         yield event
-
-
-
-def _latest_pending_change(db: Session, user_id: int, resume_id: int) -> AiChatMessage | None:
-    return db.scalar(
-        select(AiChatMessage)
-        .where(
-            AiChatMessage.user_id == user_id,
-            AiChatMessage.resume_id == resume_id,
-            AiChatMessage.role == "assistant",
-            AiChatMessage.action_status == "pending",
-            AiChatMessage.optimized_resume_data.is_not(None),
-        )
-        .order_by(AiChatMessage.id.desc())
-    )
 
 
 def _merge_confirmed_resume_data(
@@ -1809,17 +1802,13 @@ def resolve_chat_change(
     resume_data: dict[str, Any] | None = None
     try:
         if action == "apply":
-            # 信息库提案和简历修改可以同时存在（Agent 一轮里既整理信息又改简历）：
-            # 先入库，再写简历；两者都没有才是非法确认。
+            # 信息库提案与简历修改纳入同一事务：若简历写入撞 409，信息库写入一并回滚，
+            # 绝不留下「信息已入库但提案仍 pending」的分裂状态。
             pending_fragments = getattr(message, "pending_info_fragments", None)
             had_fragments = bool(pending_fragments)
             if had_fragments:
-                apply_proposals(db, user.id, pending_fragments)
+                apply_proposals(db, user.id, pending_fragments, commit=False)
             if message.optimized_resume_data:
-                # 审阅模式部分采纳：前端把勾选的变更合并到「当前」简历数据后提交；
-                # 缺省走整包快照（整包替换会冲掉提案之后的手动编辑）。
-                # 标题属于内容（翻译/重命名后与简历 language 列无关），规范化后必须原样保留，
-                # 否则已知默认标题（Basic Information 等）会被本地化重置回简历原语言。
                 if merged_resume_data is not None:
                     if not isinstance(merged_resume_data, dict) or not merged_resume_data:
                         raise AppException("提交的修改数据无效", 400)
@@ -1836,7 +1825,23 @@ def resolve_chat_change(
                     VERSION_REASON_AI,
                     expect_revision=expect_revision,
                 )
-            elif not had_fragments:
+                # 同一简历的其他会话若有旧 pending 简历提案，联动标为 superseded 避免过时覆写。
+                db.execute(
+                    update(AiChatMessage)
+                    .where(
+                        AiChatMessage.resume_id == resume.id,
+                        AiChatMessage.user_id == user.id,
+                        AiChatMessage.id != message.id,
+                        AiChatMessage.action_status == ACTION_PENDING,
+                        AiChatMessage.optimized_resume_data.is_not(None),
+                    )
+                    .values(action_status=ACTION_SUPERSEDED, update_time=datetime.now())
+                    .execution_options(synchronize_session=False)
+                )
+                db.commit()
+            elif had_fragments:
+                db.commit()
+            else:
                 raise AppException("这次对话没有可写入的修改", 400)
             final_status = ACTION_APPLIED
         elif action == "reject":
@@ -1844,8 +1849,8 @@ def resolve_chat_change(
         else:
             raise AppException("不支持的确认操作", 400)
     except Exception:
-        # 写简历撞 409 这类失败是「可以重试」的：把状态退回 pending，
-        # 否则用户处理完冲突后这条提案就永远应用不了了。
+        # 必须先回滚事务再释放 applying 锁，防止把未提交的 fragments/version 脏数据误提交。
+        db.rollback()
         _release_claim(db, message.id, ACTION_PENDING)
         raise
 

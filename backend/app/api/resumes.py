@@ -5,8 +5,10 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.exceptions import AppException
 from app.core.response import success
@@ -42,11 +44,17 @@ from app.services.ai_task_service import (
     TASK_PENDING,
     TASK_SUCCESS,
     finish_ai_task,
+    settle_task_billing,
     task_lease_deadline,
 )
 from app.services.preview_service import render_resume_html
 from app.services.pdf_export_service import ResumeRenderSource, get_pdf_path
-from app.services.resume_import_service import derive_imported_resume_title, extract_resume_text_from_uploads
+from app.services.resume_import_service import (
+    MAX_JSON_IMPORT_BYTES,
+    derive_imported_resume_title,
+    extract_resume_text_from_uploads,
+    read_limited_upload,
+)
 from app.services.resume_json_export import import_resume_from_json
 from app.services.resume_locale import detect_resume_language, normalize_resume_language
 from app.services.resume_service import (
@@ -143,10 +151,11 @@ def import_resume_file(
         # 导出的 JSON 本身已是结构化简历，直接回填：不走 AI 解析、不预检积分、不建 AiTask。
         single = upload_files[0] if len(upload_files) == 1 else None
         if single is not None and Path(single.filename or "").suffix.lower() == ".json":
+            raw_json = read_limited_upload(single, MAX_JSON_IMPORT_BYTES, "JSON 简历文件不能超过 2 MB")
             resume, warnings = import_resume_from_json(
                 db,
                 current_user.id,
-                single.file.read(),
+                raw_json,
                 single.filename or "导入简历",
                 template_id,
             )
@@ -187,7 +196,10 @@ def import_resume_file(
         )
         db.add(task)
         db.commit()
-        db.refresh(task)
+        task_id = task.id
+        model_ref = ai_config.model_ref
+        # 释放连接池连接：避免 60-180s AI 导入期间占住数据库连接造成池耗尽。
+        db.rollback()
 
         # One-shot task via the Node AI service (ticket 09): the service parses
         # the model JSON and echoes real token usage on the result, so the task
@@ -195,8 +207,9 @@ def import_resume_file(
         result, usage_entries = ai_service_task_result_sync(
             "import_resume",
             payload,
-            model_ref=ai_config.model_ref,
+            model_ref=model_ref,
         )
+        task = db.get(AiTask, task_id) or task
         if not isinstance(result.get("resume_data"), dict):
             raise AppException("AI 返回的导入结果缺少 resume_data", 502)
         result["resume_data"] = normalize_resume_data(result["resume_data"], payload)
@@ -231,19 +244,19 @@ def import_resume_file(
         db.add(task)
         db.commit()
         db.refresh(task)
-        settle_task_flow_points(db, task, description="导入简历生成结构化内容")
-        task.billing_status = BILLING_BILLED
-        db.add(task)
-        db.commit()
+        # 简历已落库交付：走容错结算 settle_task_billing，结算失败只记 BILLING_FAILED，
+        # 不向前端抛错以免用户重试制造重复简历。
+        settle_task_billing(db, task)
         db.refresh(resume)
         return success(ResumeOut.model_validate(resume).model_dump(), "导入成功")
     except AppException as exc:
         _mark_import_task_failed(db, task, exc.message)
         raise
     except Exception as exc:
-        message = str(exc).strip() or "请稍后重试"
-        _mark_import_task_failed(db, task, message)
-        raise AppException(f"简历导入失败：{message}", 400) from exc
+        raw_message = str(exc).strip() or "请稍后重试"
+        _mark_import_task_failed(db, task, raw_message)
+        public_message = "请稍后重试" if settings.is_production else raw_message
+        raise AppException(f"简历导入失败：{public_message}", 400) from exc
 
 
 @router.get("/{resume_id}")
@@ -418,7 +431,11 @@ def update_share_settings(
     resume.share_mask_sensitive = payload.mask_sensitive
     resume.share_expire_time = expire_time if payload.enabled else resume.share_expire_time
     db.add(resume)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise AppException("该自定义分享链接已被占用，请更换后重试", 409) from exc
     db.refresh(resume)
     return success(_share_data(resume), "分享设置已更新")
 

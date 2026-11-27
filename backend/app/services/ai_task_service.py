@@ -137,22 +137,20 @@ def finish_ai_task(
         if refreshed is None:
             return
         task = refreshed
-    task.status = status
-    task.error_message = error_message[:4000] if error_message else None
-    task.output_data = output_data or {}
-    if token_usage:
-        task.input_data = merge_token_usage(task.input_data or {}, token_usage)
-        task.tokens_used = int(task.input_data["token_usage"]["total_tokens"] or 0)
-        transactions = db.scalars(
-            select(FlowPointTransaction).where(FlowPointTransaction.task_id == task.id)
-        ).all()
-        for transaction in transactions:
-            transaction.tokens_used = task.tokens_used
-            db.add(transaction)
-    task.update_time = datetime.now()
+    now = datetime.now()
+    next_error = error_message[:4000] if error_message else None
+    next_output = output_data or {}
+    next_input = merge_token_usage(task.input_data or {}, token_usage) if token_usage else task.input_data
+    next_tokens = int(next_input["token_usage"]["total_tokens"] or 0) if token_usage else task.tokens_used
 
     if status == TASK_PENDING:
         # 非终态保持租约，留给清扫器收尾。
+        task.status = status
+        task.error_message = next_error
+        task.output_data = next_output
+        task.input_data = next_input
+        task.tokens_used = next_tokens
+        task.update_time = now
         task.billing_status = BILLING_UNBILLED
         task.expires_at = task.expires_at or task_lease_deadline()
         db.add(task)
@@ -160,31 +158,80 @@ def finish_ai_task(
         _log_finish(task)
         return
 
-    # 终态：租约完成使命，清空避免清扫器再捞到（终态判断仍以 status 为准）。
-    task.expires_at = None
-
     if status == TASK_FAILED:
+        # 必须先原子抢占 pending -> failed（在修改内存 ORM 属性触发 autoflush 之前），
+        # 确保与 expire_stale_pending_tasks 并发时只有唯一胜出方执行退款。
+        with db.no_autoflush:
+            claimed = db.execute(
+                update(AiTask)
+                .where(AiTask.id == task.id, AiTask.status == TASK_PENDING)
+                .values(
+                    status=TASK_FAILED,
+                    expires_at=None,
+                    error_message=next_error,
+                    output_data=next_output,
+                    input_data=next_input,
+                    tokens_used=next_tokens,
+                    update_time=now,
+                )
+                .execution_options(synchronize_session=False)
+            )
+        if claimed.rowcount == 0:
+            db.rollback()
+            return
+        db.expire(task)
+        task = db.get(AiTask, task.id) or task
+        if token_usage:
+            transactions = db.scalars(
+                select(FlowPointTransaction).where(FlowPointTransaction.task_id == task.id)
+            ).all()
+            for transaction in transactions:
+                transaction.tokens_used = task.tokens_used
+                db.add(transaction)
         _refund_failed_task_points(db, task)
-        # 退款本身是幂等的（净额 >= 0 直接跳过），清扫器重复调用不会退两次。
         task.billing_status = BILLING_REFUNDED
         db.add(task)
         db.commit()
         _log_finish(task)
         return
 
+    # 非失败终态（success）同样必须从 pending 抢占，防止已过期退款的任务被复活。
+    with db.no_autoflush:
+        claimed = db.execute(
+            update(AiTask)
+            .where(AiTask.id == task.id, AiTask.status == TASK_PENDING)
+            .values(
+                status=status,
+                expires_at=None,
+                error_message=next_error,
+                output_data=next_output,
+                input_data=next_input,
+                tokens_used=next_tokens,
+                billing_status=BILLING_NONE if not settle else BILLING_UNBILLED,
+                update_time=now,
+            )
+            .execution_options(synchronize_session=False)
+        )
+    if claimed.rowcount == 0:
+        db.rollback()
+        return
+    if token_usage:
+        transactions = db.scalars(
+            select(FlowPointTransaction).where(FlowPointTransaction.task_id == task.id)
+        ).all()
+        for transaction in transactions:
+            transaction.tokens_used = next_tokens
+            db.add(transaction)
+    db.commit()
+    db.expire(task)
+    task = db.get(AiTask, task.id) or task
+
     if not settle:
-        # 用户自带模型：平台不扣点，billing_status 必须显式写 none，
-        # 否则会被误判成「已交付未结算」，由清扫器补扣用户的钱。
-        task.billing_status = BILLING_NONE
-        db.add(task)
-        db.commit()
         _log_finish(task)
         return
 
     # 交付结果与结算分两个事务落地：结算抛错时不能把 status 改回 failed——
     # 内容已经给到用户了，看板的成功率不该因此变差（RF-017）。
-    db.add(task)
-    db.commit()
     settle_task_billing(db, task)
     _log_finish(task)
 
@@ -192,9 +239,25 @@ def finish_ai_task(
 def settle_task_billing(db: Session, task: AiTask) -> bool:
     """按实际用量结清任务，只改 billing_status。返回是否结清。
 
-    失败的结算不抛给调用方：交付已经完成，这里唯一的后果是账目待核，
-    记 failed 让看板与清扫器看得见即可。
+    通过原子抢占 ``billing_status IN ('unbilled', 'failed') -> 'settling'``，
+    确保定时清扫器、后台手动 sweep 与主流程并发时绝不重复扣款。
     """
+    claimed = db.execute(
+        update(AiTask)
+        .where(
+            AiTask.id == task.id,
+            AiTask.billing_status.in_((BILLING_UNBILLED, BILLING_FAILED)),
+        )
+        .values(billing_status="settling", update_time=datetime.now())
+        .execution_options(synchronize_session=False)
+    )
+    db.commit()
+    if claimed.rowcount == 0:
+        db.expire(task)
+        refreshed = db.get(AiTask, task.id)
+        return bool(refreshed and refreshed.billing_status == BILLING_BILLED)
+    db.expire(task)
+    task = db.get(AiTask, task.id) or task
     try:
         settle_task_flow_points(db, task)
         task.billing_status = BILLING_BILLED

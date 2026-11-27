@@ -210,9 +210,8 @@ class StreamAiServicePendingPersistTest(unittest.TestCase):
         resume = SimpleNamespace(id=3, title="后端简历", resume_data={"basics": {}})
 
         with (
-            # No model configured at all (pure faux demo): the turn runs unmapped
-            # and unbilled — the tolerant resolve path (ticket 07).
             patch.object(ai_chat_service, "resolve_chat_ai_config", side_effect=AppException("未配置大模型 API KEY")),
+            patch.object(ai_chat_service, "precheck_flow_points"),
             _caps_patch(),
             patch.object(ai_chat_service, "get_or_create_chat_session", return_value=session),
             patch.object(ai_chat_service, "build_ai_service_context", return_value={"resume": {}, "history": [], "pending_change": {}}),

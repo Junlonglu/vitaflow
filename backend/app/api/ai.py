@@ -37,7 +37,7 @@ from app.schemas.ai_chat import (
     AiChatSessionPinRequest,
     AiChatSessionRenameRequest,
 )
-from app.schemas.info_fragment import ServiceImportFragmentsRequest, ServiceProposeFragmentsRequest
+from app.schemas.info_fragment import ServiceProposeFragmentsRequest
 from app.services.ai.token_usage import build_token_usage, normalize_token_usage
 from app.services.ai_chat_service import (
     chat_session_data,
@@ -53,11 +53,8 @@ from app.services.ai_chat_service import (
     stream_ai_service_chat,
     stream_ai_service_regenerate,
     resolve_chat_change,
-    validate_basics_field_update,
-    validate_section_update,
     validate_propose_change,
     tool_issue_category,
-    get_section_context,
     known_basics_for_user,
 )
 from app.services.ai_config_service import (
@@ -70,6 +67,7 @@ from app.services.ai_config_service import (
 )
 from app.services.ai_service_client import ai_service_task_events
 from app.services.ai_task_service import (
+    BILLING_BILLED,
     ai_task_usage_payload,
     create_ai_task,
     finish_ai_task,
@@ -103,32 +101,6 @@ logger = logging.getLogger(__name__)
 
 class FlowPointRedeemRequest(BaseModel):
     code: str
-
-
-class UpdateBasicsFieldRequest(BaseModel):
-    """Field-level basics change proposed by the AI service's update_basics_field tool."""
-
-    user_id: int
-    resume_id: int
-    basics: dict[str, Any]
-
-
-class UpdateSectionRequest(BaseModel):
-    """Section-level change proposed by the AI service's update_section tool."""
-
-    user_id: int
-    resume_id: int
-    section: str
-    proposed: Any = None
-    removed_ids: list[str] | None = None
-
-
-class ProposeChangeRequest(BaseModel):
-    """Atomic multi-section change proposed by the AI service's propose_change tool."""
-
-    user_id: int
-    resume_id: int
-    updates: list[dict[str, Any]]
 
 
 class UpdateResumeRequest(BaseModel):
@@ -297,24 +269,13 @@ def require_ai_service_token(request: Request) -> None:
 
 
 async def _claimed_scope(request: Request) -> tuple[int | None, int | None]:
-    """从请求里取出 Node 声称的身份：query 优先，其次 JSON body。
+    """从请求里取出 Node 声称的身份。
 
-    回调端点分两种写法（GET 用 query、POST 用 body），这里统一收口，免得每加
-    一个回调就要记得再写一次校验——「新端点忘了加检查」正是这类问题的复发方式。
+    GET 回调取 query；POST/PUT/PATCH 回调**必须以 JSON body 为准**（FastAPI 路由参数
+    来自 body），绝不能因为 URL 附带了 query ``?user_id=...`` 就跳过 body 解析，
+    否则可借 query/body 参数走私绕过票据作用域校验。若 query 与 body 同时出现且
+    值不一致，直接拒绝。
     """
-    raw_user = request.query_params.get("user_id")
-    raw_resume = request.query_params.get("resume_id")
-    if raw_user is None and request.method in {"POST", "PUT", "PATCH"}:
-        body = await request.body()
-        if body:
-            try:
-                parsed = json.loads(body)
-            except (ValueError, UnicodeDecodeError):
-                parsed = None
-            if isinstance(parsed, dict):
-                raw_user = parsed.get("user_id", raw_user)
-                raw_resume = parsed.get("resume_id", raw_resume)
-
     def _int(value: object) -> int | None:
         if value is None or isinstance(value, bool):
             return None
@@ -323,7 +284,32 @@ async def _claimed_scope(request: Request) -> tuple[int | None, int | None]:
         except (TypeError, ValueError):
             return None
 
-    return _int(raw_user), _int(raw_resume)
+    query_user = _int(request.query_params.get("user_id"))
+    query_resume = _int(request.query_params.get("resume_id"))
+    if request.method not in {"POST", "PUT", "PATCH"}:
+        return query_user, query_resume
+
+    body_user: int | None = None
+    body_resume: int | None = None
+    body = await request.body()
+    if body:
+        try:
+            parsed = json.loads(body)
+        except (ValueError, UnicodeDecodeError):
+            parsed = None
+        if isinstance(parsed, dict):
+            body_user = _int(parsed.get("user_id"))
+            body_resume = _int(parsed.get("resume_id"))
+
+    if query_user is not None and body_user is not None and query_user != body_user:
+        raise AppException("越权：请求参数与消息体中的 user_id 不一致", 403)
+    if query_resume is not None and body_resume is not None and query_resume != body_resume:
+        raise AppException("越权：请求参数与消息体中的 resume_id 不一致", 403)
+
+    return (
+        body_user if body_user is not None else query_user,
+        body_resume if body_resume is not None else query_resume,
+    )
 
 
 async def require_turn_ticket(request: Request) -> TurnTicket:
@@ -354,10 +340,17 @@ def guard_turn_scope(
     *,
     user_id: int | None,
     resume_id: int | None = None,
+    turn_id: int | None = None,
+    require_turn_id: bool = False,
     request: Request | None = None,
 ) -> None:
     """票据作用域与请求体不一致就 403。"""
-    problem = ticket.scope_problems(user_id=user_id, resume_id=resume_id)
+    problem = ticket.scope_problems(
+        user_id=user_id,
+        resume_id=resume_id,
+        turn_id=turn_id,
+        require_turn_id=require_turn_id,
+    )
     if problem:
         # 403 而不是 401：令牌和票据本身都有效，是「拿 A 的票据办 B 的事」。
         logger.warning(
@@ -424,15 +417,23 @@ def new_task(db: Session, user: User, task_type: str, payload: Any, resume_id: i
         model_name=config.model_ref or config.name,
     )
     if not charge_on_finish:
-        consume_flow_points(
-            db,
-            user,
-            task_type,
-            task=task,
-            tokens_used=request_tokens,
-            input_tokens=request_tokens,
-            description=f"{ai_feature_label(task_type)}调用扣减",
-        )
+        try:
+            consume_flow_points(
+                db,
+                user,
+                task_type,
+                task=task,
+                tokens_used=request_tokens,
+                input_tokens=request_tokens,
+                description=f"{ai_feature_label(task_type)}调用扣减",
+            )
+        except Exception as exc:
+            # 预扣失败（如并发余额不足 402）时立即把刚建的任务标 failed，避免遗留 15 分钟孤儿 pending。
+            db.rollback()
+            refreshed = db.get(AiTask, task.id)
+            if refreshed is not None:
+                finish_ai_task(db, refreshed, "failed", error_message=str(exc)[:4000])
+            raise
     return task
 
 
@@ -473,8 +474,8 @@ def _ndjson_stream_response(iterator) -> StreamingResponse:
 
 
 def _ai_service_stream_response(
-    user: User,
-    resume: Resume,
+    user_id: int,
+    resume_id: int,
     content: str,
     attachments: list[dict[str, Any]] | None = None,
     model_config_id: int | None = None,
@@ -483,15 +484,11 @@ def _ai_service_stream_response(
 ) -> StreamingResponse:
     """Proxy a chat turn to the AI service, persisting messages in MySQL.
 
-    The AI service stream is transparent to the client except that the
-    ``result`` event's ``assistant_message`` is the DB-backed row (MySQL is the
-    single source of truth for the UI message list).
-
-    这里刻意不接请求级的 ``db``：流式响应开始发送时依赖已经清理，会话早被
-    close。会话由 ``stream_ai_service_chat`` 在生成器内自建自关。
+    只传原始 ``user_id`` / ``resume_id``，绝不把请求级 ``Depends(get_db)`` 产生的
+    ORM 实例带进长生命周期流式生成器（避免 detached 状态与过期快照）。
     """
     events = stream_ai_service_chat(
-        user, resume, content, attachments, model_config_id, session_id, user_model_id
+        user_id, resume_id, content, attachments, model_config_id, session_id, user_model_id
     )
 
     async def iterator():
@@ -537,11 +534,14 @@ def _ai_service_task_stream_response(
             db.close()
             yield json.dumps({"type": "error", "message": "AI 任务不存在或已被删除"}, ensure_ascii=False) + "\n"
             return
+        # 释放连接池连接：避免 60-300s 生成流期间长期占用数据库连接。
+        db.rollback()
         finished = False
         try:
             async for event in events:
                 event_type = event.get("type")
                 if event_type == "result":
+                    task = db.get(AiTask, task_id) or task
                     result_data = event.get("data") or {}
                     usage_entries = event.get("usage") or []
                     if not isinstance(result_data.get("resume_data"), dict):
@@ -893,7 +893,7 @@ def resume_chat_send_stream(
         return _ndjson_stream_response(empty_message())
     attachments = [item.model_dump() for item in payload.attachments]
     return _ai_service_stream_response(
-        current_user, resume, content, attachments,
+        current_user.id, resume.id, content, attachments,
         payload.model_config_id, payload.session_id, payload.user_model_id,
     )
 
@@ -908,8 +908,8 @@ def resume_chat_regenerate_stream(
 ):
     resume = get_resume(db, current_user.id, resume_id)
     events = stream_ai_service_regenerate(
-        current_user,
-        resume,
+        current_user.id,
+        resume.id,
         message_id,
         override_content=payload.content if payload and payload.content is not None else None,
         override_attachments=[item.model_dump() for item in payload.attachments]
@@ -969,116 +969,6 @@ def resume_chat_clear(
     get_resume(db, current_user.id, resume_id)
     clear_chat_messages(db, current_user.id, resume_id, session_id)
     return success(True)
-
-
-@router.post("/service/tool/update-basics-field")
-def service_update_basics_field(
-    payload: UpdateBasicsFieldRequest,
-    db: Session = Depends(get_db),
-    _: TurnTicket = Depends(require_turn_ticket),
-):
-    """Internal tool callback: validate the agent's field-level basics change.
-
-    The Node AI service calls this when its ``update_basics_field`` tool fires. It
-    loads the resume and recent conversation from MySQL (source of truth), runs the
-    numeric anti-hallucination guard, and returns the validated pending-change
-    payload. It does NOT persist here — ``stream_ai_service_chat`` writes the
-    pending-change row when the agent produces its ``result`` event, keeping MySQL
-    the single mutation point.
-    """
-    resume = get_resume(db, payload.user_id, payload.resume_id)
-    history = [
-        {"role": item.role, "content": item.content}
-        for item in list_chat_messages(db, payload.user_id, payload.resume_id, limit=40)
-    ]
-    user_message = next(
-        (item["content"] for item in reversed(history) if item.get("role") == "user"),
-        "",
-    )
-    optimized_data, suggestions, issue = validate_basics_field_update(
-        resume.resume_data,
-        payload.basics,
-        history,
-        user_message,
-        search_evidence=get_recent_search_evidence(payload.user_id, payload.resume_id),
-        known_basics=known_basics_for_user(db, payload.user_id),
-    )
-    if issue:
-        return success({"ok": False, "category": tool_issue_category(issue), "retryable": False, "reason": issue})
-    return success({"ok": True, "optimized_resume_data": optimized_data, "suggestions": suggestions})
-
-
-@router.post("/service/tool/update-section")
-def service_update_section(
-    payload: UpdateSectionRequest,
-    db: Session = Depends(get_db),
-    _: TurnTicket = Depends(require_turn_ticket),
-):
-    """Internal tool callback: validate a section-level change.
-
-    Called by the Node AI service's ``update_section`` tool. Loads the resume and
-    recent conversation from MySQL, merges the proposed section change by item id
-    (so only named entries change), runs the numeric anti-hallucination guard, and
-    returns the validated pending payload. It does NOT persist here — the
-    ``stream_ai_service_chat`` result event writes the pending-change row, keeping
-    MySQL the single mutation point.
-    """
-    resume = get_resume(db, payload.user_id, payload.resume_id)
-    history = [
-        {"role": item.role, "content": item.content}
-        for item in list_chat_messages(db, payload.user_id, payload.resume_id, limit=40)
-    ]
-    user_message = next(
-        (item["content"] for item in reversed(history) if item.get("role") == "user"),
-        "",
-    )
-    optimized_data, suggestions, issue = validate_section_update(
-        resume.resume_data,
-        payload.section,
-        payload.proposed,
-        history,
-        user_message,
-        payload.removed_ids,
-        search_evidence=get_recent_search_evidence(payload.user_id, payload.resume_id),
-        known_basics=known_basics_for_user(db, payload.user_id),
-    )
-    if issue:
-        return success({"ok": False, "category": tool_issue_category(issue), "retryable": False, "reason": issue})
-    return success({"ok": True, "optimized_resume_data": optimized_data, "suggestions": suggestions})
-
-
-@router.post("/service/tool/propose-change")
-def service_propose_change(
-    payload: ProposeChangeRequest,
-    db: Session = Depends(get_db),
-    _: TurnTicket = Depends(require_turn_ticket),
-):
-    """Internal tool callback: validate an atomic change spanning several sections.
-
-    Called by the Node AI service's ``propose_change`` tool. Applies all section
-    updates to one snapshot (id-bounded merge), runs a single numeric anti-hallucination
-    guard, and returns the staged pending payload — without persisting here.
-    """
-    resume = get_resume(db, payload.user_id, payload.resume_id)
-    history = [
-        {"role": item.role, "content": item.content}
-        for item in list_chat_messages(db, payload.user_id, payload.resume_id, limit=40)
-    ]
-    user_message = next(
-        (item["content"] for item in reversed(history) if item.get("role") == "user"),
-        "",
-    )
-    optimized_data, suggestions, issue = validate_propose_change(
-        resume.resume_data,
-        payload.updates,
-        history,
-        user_message,
-        search_evidence=get_recent_search_evidence(payload.user_id, payload.resume_id),
-        known_basics=known_basics_for_user(db, payload.user_id),
-    )
-    if issue:
-        return success({"ok": False, "category": tool_issue_category(issue), "retryable": False, "reason": issue})
-    return success({"ok": True, "optimized_resume_data": optimized_data, "suggestions": suggestions})
 
 
 @router.post("/service/tool/update-resume")
@@ -1144,25 +1034,6 @@ def service_update_resume(
     return success({"ok": True, "optimized_resume_data": data, "suggestions": labels})
 
 
-@router.get("/service/tool/get-resume-context")
-def service_get_resume_context(
-    user_id: int,
-    resume_id: int,
-    sections: str,
-    db: Session = Depends(get_db),
-    _: TurnTicket = Depends(require_turn_ticket),
-):
-    """Internal tool callback: read the requested section(s) on demand.
-
-    The Node AI service calls this when its ``get_resume_context`` tool fires, so the
-    agent can pull exactly the section it needs instead of shipping the whole resume.
-    Reads-only, never mutates.
-    """
-    resume = get_resume(db, user_id, resume_id)
-    ctx = get_section_context(resume.resume_data, sections)
-    return success({"ok": True, "sections": ctx})
-
-
 @router.post("/service/tool/search-evidence")
 def service_search_evidence(
     payload: SearchEvidenceRequest,
@@ -1218,29 +1089,6 @@ def service_search_info_fragments(
     kind_list = [item.strip() for item in str(kinds or "").split(",") if item.strip()]
     rows = search_for_agent(db, user_id, query, kind_list, limit)
     return success({"ok": True, "items": [_fragment_card(row) for row in rows], "total": len(rows)})
-
-
-@router.post("/service/tool/info-fragments/import")
-def service_import_info_fragments(
-    payload: ServiceImportFragmentsRequest,
-    db: Session = Depends(get_db),
-    _: TurnTicket = Depends(require_turn_ticket),
-):
-    """内部工具回调：把选中的信息条目合并成一份待确认的简历修改。
-
-    只生成 pending payload，不落库——真正写入仍由用户在前端点确认后，
-    经 ``/resume-chat/{id}/messages/{message_id}/decision`` 完成。
-    """
-    resume = get_resume(db, payload.user_id, payload.resume_id)
-    merged, added, _rows = import_info_fragments(db, payload.user_id, resume, payload.fragment_ids)
-    return success(
-        {
-            "ok": True,
-            "optimized_resume_data": merged,
-            "suggestions": [f"导入信息库内容：{label}" for label in added],
-            "added": added,
-        }
-    )
 
 
 @router.post("/service/tool/info-fragments/propose")
@@ -1328,6 +1176,8 @@ def report_ai_service_usage(
         _verify_service_ticket(request),
         user_id=payload.user_id,
         resume_id=payload.resume_id,
+        turn_id=payload.turn_id,
+        require_turn_id=True,
         request=request,
     )
     user = db.get(User, payload.user_id)
@@ -1343,12 +1193,18 @@ def report_ai_service_usage(
     tool_quality = [step.model_dump(exclude_none=True) for step in payload.tool_quality]
     turn_timing = payload.turn_timing.model_dump(exclude_none=True) if payload.turn_timing else None
 
-    # 回合幂等：这个 turn_id 已经结算过就把当时的结果原样返回，不再建任务、
-    # 不再扣点。Node 的重试与「已 commit 但响应丢了」都走这条路。
+    # 按槽位幂等：若本回合所有槽位均已落库（或已记失败行），原样返回重放结果；
+    # 若多模型回合上次仅落库了前几个槽位，重试时跳过已存在的槽位、补齐剩余槽位。
+    existing_by_slot: dict[int, AiTask] = {}
     if payload.turn_id:
-        replayed = _replay_turn_usage(db, payload.turn_id, user.id)
-        if replayed is not None:
-            return success({"entries": replayed, "replayed": True})
+        existing_tasks = turn_tasks(db, payload.turn_id)
+        if existing_tasks:
+            if {task.user_id for task in existing_tasks} != {user.id}:
+                raise AppException("回合不属于该用户", 409)
+            if payload.status == "failed" or len(existing_tasks) >= len(payload.usage):
+                replayed = [_usage_entry_payload(task) for task in existing_tasks if (task.input_data or {}).get("model")]
+                return success({"entries": replayed, "replayed": True})
+            existing_by_slot = {int(task.turn_slot or 0): task for task in existing_tasks}
 
     # 失败回合：不结算任何积分，只落一条 failed 任务行，让成功率统计反映真实失败。
     if payload.status == "failed":
@@ -1381,6 +1237,9 @@ def report_ai_service_usage(
 
     entries: list[dict[str, Any]] = []
     for slot, item in enumerate(payload.usage):
+        if slot in existing_by_slot:
+            entries.append(_usage_entry_payload(existing_by_slot[slot]))
+            continue
         ref = f"{item.provider.strip()}/{item.model.strip()}"
         # 用户自带模型（BYOK）：仍记一条 AI 记录用于成功率/功能统计，但不消耗
         # 平台 Flow Points —— 预扣已在对话入口跳过，这里也不能再结算。
@@ -1434,14 +1293,19 @@ def report_ai_service_usage(
                 raise AppException("回合计费冲突，请重试", 409) from None
             return success({"entries": replayed, "replayed": True})
         try:
-            finish_ai_task(db, task, "success", output_data={"source": "ai_service_usage"}, token_usage=token_usage, settle=billing_mode == "platform")
+            finish_ai_task(
+                db,
+                task,
+                "success",
+                output_data={"source": "ai_service_usage"},
+                token_usage=token_usage,
+                settle=billing_mode == "platform",
+            )
             if billing_mode == "byok":
                 task.points_used = 0
                 db.add(task)
                 db.commit()
         except AppException as exc:
-            # 结算不足（402）等失败：按旧链路口径把任务落成 failed（退还预扣），
-            # 不能让已建任务永远悬挂在 pending。
             finish_ai_task(db, task, "failed", error_message=exc.message)
             entries.append(
                 {
@@ -1456,15 +1320,19 @@ def report_ai_service_usage(
                 }
             )
             continue
+        refreshed_task = db.get(AiTask, task.id) if isinstance(task, AiTask) else task
+        if not isinstance(refreshed_task, AiTask):
+            refreshed_task = task
+        task_billing_status = getattr(refreshed_task, "billing_status", BILLING_BILLED)
         entries.append(
             {
                 "pi_model_ref": ref,
                 "mapped": config is not None,
                 "model_config_id": config.id if config else None,
-                "points_used": point_number(task.points_used),
-                "tokens_used": int(task.tokens_used or 0),
+                "points_used": point_number(refreshed_task.points_used),
+                "tokens_used": int(refreshed_task.tokens_used or 0),
                 "requests": item.requests,
-                "billed": billing_mode == "platform",
+                "billed": billing_mode == "platform" and task_billing_status == BILLING_BILLED,
                 "billing_mode": billing_mode,
             }
         )
@@ -1489,7 +1357,9 @@ def report_agent_trace(
     guard_turn_scope(
         _verify_service_ticket(request),
         user_id=payload.user_id,
-        resume_id=None,
+        resume_id=payload.resume_id,
+        turn_id=payload.turn_id,
+        require_turn_id=True,
         request=request,
     )
 
@@ -1508,6 +1378,9 @@ def report_agent_trace(
 
     existing = db.scalar(select(AiAgentTrace).where(AiAgentTrace.trace_id == payload.trace_id))
     if existing:
+        existing_uid = getattr(existing, "user_id", None)
+        if existing_uid is not None and payload.user_id is not None and int(existing_uid) != int(payload.user_id):
+            raise AppException("越权：轨迹不属于当前用户", 403)
         for key, value in values.items():
             setattr(existing, key, value)
         db.add(existing)

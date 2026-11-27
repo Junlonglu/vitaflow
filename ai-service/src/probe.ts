@@ -10,10 +10,12 @@
  * a value starting with `$NAME` reads process.env.NAME at call time.
  */
 import type { CatalogProvider } from "./catalog.js";
+import { assertPublicTarget } from "./ssrf.js";
 
 const HTTP_TIMEOUT_MS = 15_000;
 /** Small enough to be free, big enough that thinking-mode models accept it. */
 const PROBE_MAX_TOKENS = 16;
+const API_KEY_ENV_RE = /^[A-Z][A-Z0-9_]*_API_KEY$/;
 
 export class ProviderHttpError extends Error {
   constructor(
@@ -24,13 +26,17 @@ export class ProviderHttpError extends Error {
   }
 }
 
-/** Resolve a `$ENV` apiKey reference (or pass literals through). */
-export function resolveApiKey(apiKey: string | undefined): string | null {
+/** Resolve a `$XXX_API_KEY` env reference (or pass literals through). */
+export function resolveApiKey(
+  apiKey: string | undefined,
+  options: { allowEnv?: boolean } = {},
+): string | null {
   const trimmed = (apiKey || "").trim();
   if (!trimmed) return null;
+  if (options.allowEnv === false) return trimmed;
   if (!trimmed.startsWith("$")) return trimmed;
   const name = trimmed.slice(1).trim();
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return null;
+  if (!API_KEY_ENV_RE.test(name)) return null;
   return process.env[name]?.trim() || null;
 }
 
@@ -71,21 +77,39 @@ export interface RemoteModel {
   input?: string[] | null;
 }
 
+export interface FetchRemoteModelsOptions {
+  allowEnv?: boolean;
+  requirePublicTarget?: boolean;
+  redactErrorBody?: boolean;
+}
+
 /** Read the provider's model list (OpenAI-compatible GET /models). */
-export async function fetchRemoteModels(provider: CatalogProvider): Promise<RemoteModel[]> {
-  const apiKey = resolveApiKey(provider.apiKey);
+export async function fetchRemoteModels(
+  provider: CatalogProvider,
+  options: FetchRemoteModelsOptions = {},
+): Promise<RemoteModel[]> {
+  const apiKey = resolveApiKey(provider.apiKey, { allowEnv: options.allowEnv });
   if (!apiKey) throw new ProviderHttpError("该服务商还没有可用的 API Key，请先在编辑中配置");
   const baseUrl = (provider.baseUrl || "").trim();
   if (!/^https?:\/\//i.test(baseUrl)) throw new ProviderHttpError("服务商 BaseURL 无效");
+  if (options.requirePublicTarget) {
+    const target = await assertPublicTarget(baseUrl);
+    if (!target.ok) {
+      throw new ProviderHttpError(target.error ?? "接入地址不可用", 400);
+    }
+  }
 
   let lastError: ProviderHttpError | null = null;
   for (const url of modelListCandidates(baseUrl)) {
-    const res = await authedFetch(url, apiKey);
+    const res = await authedFetch(url, apiKey, options.requirePublicTarget ? { redirect: "error" } : {});
     if (res.status === 404) {
       lastError = new ProviderHttpError(`请求返回 404：${url}`, 404);
       continue;
     }
     if (!res.ok) {
+      if (options.redactErrorBody) {
+        throw new ProviderHttpError(`获取模型列表失败（HTTP ${res.status}）`, res.status);
+      }
       const body = (await res.text().catch(() => "")).slice(0, 300);
       throw new ProviderHttpError(`获取模型列表失败（HTTP ${res.status}）：${body || res.statusText}`, res.status);
     }

@@ -20,6 +20,9 @@ import { assertPublicTarget } from "./ssrf.js";
 export interface RealRuntime {
   kind: "real";
   modelRuntime: ModelRuntime;
+  /** Per-runtime BYOK LRU + active-turn refcount so rebuildRuntime resets cleanly and in-flight turns cannot be evicted. */
+  byokRegistry?: Map<string, string>;
+  byokActive?: Map<string, number>;
 }
 
 export interface ResolvedRealModel {
@@ -53,7 +56,7 @@ export function resolveRealModel(runtime: RealRuntime, modelRef: string | undefi
 
 export async function createRealRuntime(agentDir: string): Promise<RealRuntime> {
   const modelRuntime = await ModelRuntime.create({ modelsPath: join(agentDir, "models.json") });
-  return { kind: "real", modelRuntime };
+  return { kind: "real", modelRuntime, byokRegistry: new Map(), byokActive: new Map() };
 }
 
 /**
@@ -126,11 +129,43 @@ export function parseByokOverride(value: unknown): ByokOverride | undefined {
 }
 
 const MAX_CACHED_BYOK_PROVIDERS = 200;
-const byokRegistry = new Map<string, string>();
+
+function byokMaps(runtime: RealRuntime): { registry: Map<string, string>; active: Map<string, number> } {
+  if (!runtime.byokRegistry) runtime.byokRegistry = new Map();
+  if (!runtime.byokActive) runtime.byokActive = new Map();
+  return { registry: runtime.byokRegistry, active: runtime.byokActive };
+}
+
+/** Acquire/release a BYOK provider lease around an in-flight turn so eviction skips active providers. */
+export function acquireByokLease(runtime: RealRuntime, modelRef: string | undefined): () => void {
+  if (!modelRef) return () => {};
+  const providerId = modelRef.slice(0, modelRef.indexOf("/"));
+  const { registry, active } = byokMaps(runtime);
+  if (!providerId || !registry.has(providerId)) return () => {};
+  active.set(providerId, (active.get(providerId) ?? 0) + 1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const next = (active.get(providerId) ?? 1) - 1;
+    if (next <= 0) active.delete(providerId);
+    else active.set(providerId, next);
+  };
+}
 
 function clampInt(value: unknown, fallback: number, min: number, max: number): number {
   const num = Number(value);
   return Number.isFinite(num) ? Math.min(max, Math.max(min, Math.trunc(num))) : fallback;
+}
+
+/**
+ * Escape a user-supplied BYOK API key so `pi-coding-agent`'s config value
+ * resolver treats it strictly as a literal string: never `!command` shell
+ * execution and never `$ENV` / `${ENV}` interpolation.
+ */
+export function escapeConfigLiteral(raw: string): string {
+  const escapedDollar = raw.replace(/\$/g, () => "$$");
+  return escapedDollar.startsWith("!") ? `$${escapedDollar}` : escapedDollar;
 }
 
 export async function registerByokModel(
@@ -157,38 +192,46 @@ export async function registerByokModel(
   const owner = String(override.provider ?? "byok-user").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 40) || "byok-user";
   const effort = normalizeReasoningEffort(override.reasoning_effort);
   const reasoning = REASONING_LEVELS.includes(effort);
-  // Effort changes the registered model shape (reasoning flag + compat), so it
-  // belongs in the signature: switching strength never races an in-flight turn
-  // that still uses the previously registered provider id.
-  const signature = `${baseUrl}|${model}|${apiKey}|${effort}`;
+  const contextWindow = clampInt(override.context_window, 32_000, 1_024, 2_000_000);
+  const maxTokens = clampInt(override.max_tokens, 4_096, 256, 65_536);
+  const supportsImage = override.supports_image === true;
+  // Capability params & effort all change the registered model shape, so they
+  // belong in the signature: editing supports_image/window/effort registers a
+  // fresh providerId instead of serving a stale cached shape or racing turns.
+  const signature = `${baseUrl}|${model}|${apiKey}|${effort}|${supportsImage ? 1 : 0}|${contextWindow}|${maxTokens}`;
   const digest = createHash("sha256").update(signature).digest("hex").slice(0, 10);
   const providerId = `${owner}-${digest}`;
+  const { registry, active } = byokMaps(runtime);
 
-  if (!runtime.modelRuntime.getProvider(providerId)) {
-    // Keep the registry bounded: evict the oldest registration so a long-lived
-    // process cannot accumulate one provider per user config change forever.
-    if (byokRegistry.size >= MAX_CACHED_BYOK_PROVIDERS) {
-      const oldest = byokRegistry.keys().next().value;
-      if (oldest) {
-        runtime.modelRuntime.unregisterProvider(oldest);
-        byokRegistry.delete(oldest);
+  if (runtime.modelRuntime.getProvider(providerId)) {
+    // Refresh LRU order on cache hit.
+    registry.delete(providerId);
+    registry.set(providerId, signature);
+  } else {
+    // Evict the least-recently-used idle registration (never evict an in-flight turn).
+    if (registry.size >= MAX_CACHED_BYOK_PROVIDERS) {
+      for (const candidate of registry.keys()) {
+        if ((active.get(candidate) ?? 0) > 0) continue;
+        runtime.modelRuntime.unregisterProvider(candidate);
+        registry.delete(candidate);
+        break;
       }
     }
     try {
       runtime.modelRuntime.registerProvider(providerId, {
         name: String(override.name ?? "用户自定义模型").slice(0, 60),
         baseUrl,
-        apiKey,
+        apiKey: escapeConfigLiteral(apiKey),
         api: "openai-completions",
         models: [
           {
             id: model,
             name: model,
             reasoning,
-            input: override.supports_image ? ["text", "image"] : ["text"],
+            input: supportsImage ? ["text", "image"] : ["text"],
             cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-            contextWindow: clampInt(override.context_window, 32_000, 1_024, 2_000_000),
-            maxTokens: clampInt(override.max_tokens, 4_096, 256, 65_536),
+            contextWindow,
+            maxTokens,
             // Explicitly opt in: pi-ai would otherwise auto-detect support from
             // the base URL and silently drop reasoning_effort for custom hosts.
             ...(reasoning
@@ -197,7 +240,7 @@ export async function registerByokModel(
           },
         ],
       });
-      byokRegistry.set(providerId, signature);
+      registry.set(providerId, signature);
     } catch (err) {
       return { error: `自定义模型注册失败：${(err as Error).message}` };
     }

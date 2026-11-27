@@ -161,10 +161,30 @@ test("the redirect guard rewrites only guarded hosts", () => {
   assert.equal(redirectGuardInit(new URL("https://guarded.example.com/v1"))?.redirect, "error");
   // 别的域名照旧：平台 provider 要走正常重定向。
   assert.equal(redirectGuardInit("https://api.openai.com/v1"), undefined);
-  // 调用方显式指定过 redirect 就不覆盖。
-  assert.equal(redirectGuardInit("https://guarded.example.com/v1", { redirect: "follow" })?.redirect, "follow");
+  // 受保护的 BYOK 主机即使调用方显式传 follow 也必须被覆盖为 error，防 302 跳转内网。
+  assert.equal(redirectGuardInit("https://guarded.example.com/v1", { redirect: "follow" })?.redirect, "error");
   // 不是合法 URL 时不改变行为，让 fetch 自己报错。
   assert.equal(redirectGuardInit("not a url"), undefined);
 
   resetGuardedHosts();
+});
+
+test("isPrivateAddress blocks IPv4-mapped IPv6 hex normalization, NAT64, 6to4 and Alibaba metadata", () => {
+  for (const addr of [
+    "::ffff:7f00:1",
+    "::ffff:a9fe:a9fe",
+    "[::ffff:7f00:1]",
+    "::ffff:127.0.0.1",
+    "::7f00:1",
+    "64:ff9b::7f00:1",
+    "2002:7f00:0001::1",
+    "2001:0000::1",
+    "ff02::1",
+    "100.100.100.200",
+    "198.18.0.1",
+  ]) {
+    assert.equal(isPrivateAddress(addr), true, `${addr} must be treated as private`);
+  }
+  assert.equal(isPrivateAddress("93.184.216.34"), false);
+  assert.equal(isPrivateAddress("2606:2800:220:1:248:1893:25c8:1946"), false);
 });

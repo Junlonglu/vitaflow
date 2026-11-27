@@ -29,25 +29,94 @@ const guardedHosts = new Set<string>();
 
 const IPV4_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
 
+function isPrivateIpv4Octets(a: number, b: number, c: number, d: number): boolean {
+  if ([a, b, c, d].some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT / 阿里云元数据 100.100.100.200
+  if (a === 169 && b === 254) return true; // link-local，含云元数据 169.254.169.254
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true; // benchmark 198.18.0.0/15
+  if (a === 198 && b === 51 && c === 100) return true;
+  if (a === 203 && b === 0 && c === 113) return true;
+  if (a >= 224) return true; // 组播 + 保留
+  return false;
+}
+
+/** 将 IPv6 文本规范解析为 8 个 16-bit hextet；不合法返回 null。 */
+function parseIpv6Groups(raw: string): number[] | null {
+  const withoutZone = raw.split("%", 1)[0];
+  let input = withoutZone;
+  // 处理末尾嵌入式点分 IPv4（如 ::ffff:127.0.0.1）
+  const lastColon = input.lastIndexOf(":");
+  if (lastColon >= 0 && input.slice(lastColon + 1).includes(".")) {
+    const v4Part = input.slice(lastColon + 1);
+    if (!IPV4_RE.test(v4Part)) return null;
+    const octets = v4Part.split(".").map((part) => Number(part));
+    if (octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+    const hi = ((octets[0] << 8) | octets[1]).toString(16);
+    const lo = ((octets[2] << 8) | octets[3]).toString(16);
+    input = `${input.slice(0, lastColon + 1)}${hi}:${lo}`;
+  }
+  const halves = input.split("::");
+  if (halves.length > 2) return null;
+  const parseSide = (side: string): number[] | null => {
+    if (!side) return [];
+    const parts = side.split(":");
+    const nums: number[] = [];
+    for (const part of parts) {
+      if (!/^[0-9a-f]{1,4}$/.test(part)) return null;
+      nums.push(Number.parseInt(part, 16));
+    }
+    return nums;
+  };
+  const left = parseSide(halves[0]);
+  if (!left) return null;
+  if (halves.length === 1) {
+    return left.length === 8 ? left : null;
+  }
+  const right = parseSide(halves[1]);
+  if (!right) return null;
+  const missing = 8 - left.length - right.length;
+  if (missing < 1) return null;
+  return [...left, ...new Array<number>(missing).fill(0), ...right];
+}
+
 /** 私有 / 保留 / 元数据地址。只判「不能去的」，不判「能去的」。 */
 export function isPrivateAddress(address: string): boolean {
   const raw = (address || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
   if (!raw) return true;
   if (IPV4_RE.test(raw)) {
-    const [a, b] = raw.split(".").map((part) => Number(part));
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 169 && b === 254) return true; // link-local，含云元数据 169.254.169.254
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
-    if (a >= 224) return true; // 组播 + 保留
-    return false;
+    const [a, b, c, d] = raw.split(".").map((part) => Number(part));
+    return isPrivateIpv4Octets(a, b, c, d);
   }
-  // IPv6：回环 ::1、链路本地 fe80::/10、唯一本地 fc00::/7、IPv4 映射 ::ffff:a.b.c.d
-  if (raw === "::" || raw === "::1") return true;
-  if (raw.startsWith("fe8") || raw.startsWith("fe9") || raw.startsWith("fea") || raw.startsWith("feb")) return true;
-  if (raw.startsWith("fc") || raw.startsWith("fd")) return true;
-  if (raw.startsWith("::ffff:")) return isPrivateAddress(raw.slice(7));
+  const groups = parseIpv6Groups(raw);
+  if (!groups) return true; // 无法解析的地址按不安全拒绝（fail-closed）
+  const [g0, g1, g2, g3, g4, g5, g6, g7] = groups;
+  const allZeroHead = g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0;
+  // ::/128 (unspecified) 与 ::1/128 (loopback)
+  if (allZeroHead && g5 === 0 && g6 === 0 && (g7 === 0 || g7 === 1)) return true;
+  // IPv4-mapped (::ffff:0:0/96) 与 deprecated IPv4-compatible (::/96)
+  if (allZeroHead && (g5 === 0xffff || g5 === 0)) {
+    return isPrivateIpv4Octets(g6 >> 8, g6 & 0xff, g7 >> 8, g7 & 0xff);
+  }
+  // NAT64 well-known prefix 64:ff9b::/96
+  if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
+    return isPrivateIpv4Octets(g6 >> 8, g6 & 0xff, g7 >> 8, g7 & 0xff);
+  }
+  // 6to4 (2002::/16) — 内嵌 IPv4 在 g1, g2
+  if (g0 === 0x2002) {
+    return isPrivateIpv4Octets(g1 >> 8, g1 & 0xff, g2 >> 8, g2 & 0xff);
+  }
+  // Teredo (2001:0000::/32)、Discard-Only (0100::/64)、Documentation (2001:db8::/32)
+  if (g0 === 0x2001 && (g1 === 0x0000 || g1 === 0x0db8)) return true;
+  if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) return true;
+  // ULA (fc00::/7)、Link-local (fe80::/10)、Site-local (fec0::/10)、Multicast (ff00::/8)
+  if ((g0 & 0xfe00) === 0xfc00) return true;
+  if ((g0 & 0xffc0) === 0xfe80) return true;
+  if ((g0 & 0xffc0) === 0xfec0) return true;
+  if ((g0 & 0xff00) === 0xff00) return true;
   return false;
 }
 
@@ -59,9 +128,17 @@ export class BlockedTargetError extends Error {
   }
 }
 
+const MAX_GUARDED_HOSTS = 2000;
+
 export function guardHost(hostname: string): void {
   const name = (hostname || "").trim().toLowerCase();
-  if (name) guardedHosts.add(name);
+  if (!name) return;
+  if (guardedHosts.has(name)) return;
+  if (guardedHosts.size >= MAX_GUARDED_HOSTS) {
+    const oldest = guardedHosts.values().next().value;
+    if (oldest) guardedHosts.delete(oldest);
+  }
+  guardedHosts.add(name);
 }
 
 export function isGuardedHost(hostname: string): boolean {
@@ -160,7 +237,8 @@ export function redirectGuardInit(input: unknown, init?: RequestInit): RequestIn
     const raw =
       typeof input === "string" ? input : input instanceof URL ? input.toString() : (input as { url?: string })?.url ?? "";
     const host = new URL(raw).hostname.replace(/^\[|\]$/g, "").toLowerCase();
-    if (guardedHosts.has(host) && (!init || init.redirect === undefined)) {
+    // 对已登记的 BYOK 主机无条件强制 redirect: "error"，即使调用方显式传了 follow。
+    if (guardedHosts.has(host)) {
       return { ...(init ?? {}), redirect: "error" };
     }
   } catch {

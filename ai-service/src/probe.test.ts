@@ -14,16 +14,22 @@ const provider: CatalogProvider = {
   models: [],
 };
 
-test("resolveApiKey passes literals through and expands $ENV references", () => {
-  process.env.__PROBE_TEST_KEY__ = "sk-from-env";
+test("resolveApiKey passes literals through and expands only *_API_KEY $ENV references", () => {
+  process.env.PROBE_TEST_API_KEY = "sk-from-env";
+  process.env.AI_SERVICE_TOKEN = "super-secret-internal-token";
   try {
     assert.equal(resolveApiKey("sk-literal"), "sk-literal");
-    assert.equal(resolveApiKey("$__PROBE_TEST_KEY__"), "sk-from-env");
-    assert.equal(resolveApiKey("$MISSING_VAR_NAME"), null);
+    assert.equal(resolveApiKey("$PROBE_TEST_API_KEY"), "sk-from-env");
+    // 禁止展开非 *_API_KEY 环境变量（如 AI_SERVICE_TOKEN）
+    assert.equal(resolveApiKey("$AI_SERVICE_TOKEN"), null);
+    // allowEnv=false（BYOK 模式）原样透传字面量，绝不展开任何环境变量
+    assert.equal(resolveApiKey("$PROBE_TEST_API_KEY", { allowEnv: false }), "$PROBE_TEST_API_KEY");
+    assert.equal(resolveApiKey("$MISSING_API_KEY"), null);
     assert.equal(resolveApiKey(undefined), null);
     assert.equal(resolveApiKey("   "), null);
   } finally {
-    delete process.env.__PROBE_TEST_KEY__;
+    delete process.env.PROBE_TEST_API_KEY;
+    delete process.env.AI_SERVICE_TOKEN;
   }
 });
 

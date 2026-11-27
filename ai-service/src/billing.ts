@@ -57,11 +57,13 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** Exponential backoff with jitter; a server-provided Retry-After wins. */
+const MAX_RETRY_AFTER_MS = 10_000;
+
+/** Exponential backoff with jitter; a server-provided Retry-After wins (capped). */
 function backoffMs(attempt: number, retryAfterHeader: string | null): number {
   const retryAfterSeconds = retryAfterHeader ? Number(retryAfterHeader) : NaN;
   if (Number.isFinite(retryAfterSeconds) && retryAfterSeconds >= 0) {
-    return retryAfterSeconds * 1000;
+    return Math.min(retryAfterSeconds * 1000, MAX_RETRY_AFTER_MS);
   }
   return BASE_BACKOFF_MS * 2 ** attempt + Math.floor(Math.random() * 150);
 }

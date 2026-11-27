@@ -50,7 +50,7 @@ interface BalanceSource {
   currencyPath?: string;
 }
 
-const BUILTIN_SOURCES: Array<{ hosts: string[]; source: (host: string) => BalanceSource | null; retired?: string }> = [
+const BUILTIN_SOURCES: Array<{ hosts: string[]; source: (host: string) => BalanceSource | null }> = [
   {
     hosts: ["api.deepseek.com"],
     source: () => ({
@@ -213,7 +213,7 @@ function readPath(body: unknown, path: string): unknown {
       current = current[index];
       continue;
     }
-    if (current && typeof current === "object" && raw in (current as Record<string, unknown>)) {
+    if (current && typeof current === "object" && Object.hasOwn(current as Record<string, unknown>, raw)) {
       current = (current as Record<string, unknown>)[raw];
       continue;
     }
@@ -307,6 +307,16 @@ export function currencySymbol(currency: string): string {
   return currency === "USD" ? "$" : "¥";
 }
 
+function redactSecret(text: string, secret: string): string {
+  if (!secret || !text) return text;
+  let out = text.split(secret).join("***");
+  const encoded = encodeURIComponent(secret);
+  if (encoded && encoded !== secret) {
+    out = out.split(encoded).join("***");
+  }
+  return out;
+}
+
 async function readUpstream(provider: CatalogProvider, source: BalanceSource, apiKey: string, fetchImpl: typeof fetch): Promise<{ body: unknown; currency: string }> {
   const headers: Record<string, string> = { Authorization: `Bearer ${apiKey}`, Accept: "application/json" };
   let res: Response;
@@ -318,15 +328,15 @@ async function readUpstream(provider: CatalogProvider, source: BalanceSource, ap
       signal: AbortSignal.timeout(10_000),
     });
   } catch (err) {
-    const reason = (err as Error).name === "TimeoutError" ? "请求超时" : (err as Error).message;
-    throw new BalanceError(`无法连接余额接口：${reason}`);
+    const rawReason = (err as Error).name === "TimeoutError" ? "请求超时" : (err as Error).message;
+    throw new BalanceError(`无法连接余额接口：${redactSecret(rawReason, apiKey)}`);
   }
   const text = (await res.text().catch(() => "")).slice(0, 1_000_000);
   if (/siliconflow/i.test(source.url) && (res.status === 410 || text.includes("20092"))) {
     throw new BalanceError(SILICONFLOW_RETIRED_HINT);
   }
   if (!res.ok) {
-    throw new BalanceError(`余额接口返回 HTTP ${res.status}：${text.slice(0, 200) || res.statusText}`);
+    throw new BalanceError(`余额接口返回 HTTP ${res.status}：${redactSecret(text.slice(0, 200) || res.statusText, apiKey)}`);
   }
   let body: unknown;
   try {
@@ -358,7 +368,8 @@ export async function queryProviderBalance(
   fetchImpl: typeof fetch = globalThis.fetch,
   nowFn: () => number = Date.now,
 ): Promise<BalanceSnapshot> {
-  const cached = balanceCache.get(providerKey);
+  const cacheKey = `${providerKey}|${provider.baseUrl ?? ""}|${provider.apiKey ?? ""}`;
+  const cached = balanceCache.get(cacheKey);
   const now = nowFn();
   if (cached && now - cached.at < CACHE_TTL_MS) return cached.snapshot;
 
@@ -389,7 +400,7 @@ export async function queryProviderBalance(
       stale: false,
       error: null,
     };
-    balanceCache.set(providerKey, { snapshot, at: now });
+    balanceCache.set(cacheKey, { snapshot, at: now });
     return snapshot;
   } catch (err) {
     if (cached) {

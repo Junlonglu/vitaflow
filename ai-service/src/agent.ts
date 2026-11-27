@@ -10,7 +10,7 @@
  *   {"type":"result","data":{assistant_message}}  {"type":"error","message"}
  */
 import { join } from "node:path";
-import { createAgentSession, DefaultResourceLoader, SessionManager } from "@earendil-works/pi-coding-agent";
+import { createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { ImageContent, Model } from "@earendil-works/pi-ai/compat";
 import { isSearchEnabled, type ServiceConfig } from "./config.js";
 import type { FauxRuntime, FauxToolPlanStep } from "./faux.js";
@@ -158,8 +158,13 @@ function parseModelJson(text: string): unknown {
       cleaned = cleaned.slice(firstBrace, lastBrace + 1);
     }
   }
-  cleaned = cleaned.replace(/,\s*([}\]])/g, "$1");
-  return JSON.parse(cleaned);
+  // 先原样解析，避免合法字符串内含 `,}` / `,]` 被尾逗号正则误伤。
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    cleaned = cleaned.replace(/,\s*([}\]])/g, "$1");
+    return JSON.parse(cleaned);
+  }
 }
 
 /** 工具执行时进度条上的那句话：读、写、整理三种动作分开说。 */
@@ -330,9 +335,11 @@ export async function runChat(input: AgentInput, emit: Emit, signal?: AbortSigna
     emit({ type: "result", data });
   };
 
+  const settingsManager = SettingsManager.inMemory();
   const loader = new DefaultResourceLoader({
     cwd,
     agentDir,
+    settingsManager,
     // Replace the default coding-assistant persona, and strip the automatic
     // append/context-files/skills injections to keep the prompt clean. 技能由
     // server.ts 与 use_skill 负责，不交给 pi 的文件系统发现机制。
@@ -340,9 +347,10 @@ export async function runChat(input: AgentInput, emit: Emit, signal?: AbortSigna
     appendSystemPromptOverride: () => [],
     noContextFiles: true,
     noSkills: true,
+    noExtensions: true,
+    noPromptTemplates: true,
+    noThemes: true,
   });
-  // 首字延迟排查埋点：turn 内分段计时（模型解析 / 资源加载 / 会话创建 / 供应商 TTFB）。
-  const turnSetupStart = Date.now();
   const resolveDoneAt = Date.now(); // resolveRealModel 是内存查表，计入上一行到这里的间隔无意义
 
   await loader.reload();
@@ -350,6 +358,8 @@ export async function runChat(input: AgentInput, emit: Emit, signal?: AbortSigna
 
   const { session, modelFallbackMessage } = await createAgentSession({
     cwd,
+    agentDir,
+    settingsManager,
     model,
     modelRuntime: runtime.modelRuntime,
     sessionManager: SessionManager.inMemory(cwd),
@@ -374,16 +384,27 @@ export async function runChat(input: AgentInput, emit: Emit, signal?: AbortSigna
   const sessionDoneAt = Date.now();
 
   if (modelFallbackMessage) {
+    session.dispose();
     emit({ type: "error", message: `模型不可用：${modelFallbackMessage}` });
     const timing = buildTurnTiming();
     trace?.end({ outcome: "failed", error: `模型不可用：${modelFallbackMessage}`, timing, replyChars: 0, steps: traceSteps });
     return { usage: [], failed: true, error: `模型不可用：${modelFallbackMessage}`, toolCalls: 0, toolQuality: [], timing };
   }
 
+  if (signal?.aborted) {
+    session.dispose();
+    const timing = buildTurnTiming();
+    trace?.end({ outcome: "failed", error: "请求已取消", timing, replyChars: 0, steps: traceSteps });
+    return { usage: [], failed: true, error: "请求已取消", toolCalls: 0, toolQuality: [], timing };
+  }
+
   let text = "";
   let turnTimer: NodeJS.Timeout | undefined;
+  let turnTimedOut = false;
   let sawError = false;
   let turnError: string | undefined;
+  let lastStopReason: string | undefined;
+  let lastErrorMessage: string | undefined;
   // Every assistant message (one per LLM call, tool rounds included) carries
   // provider-reported usage; aggregated per model for the billing callback.
   const usage = createUsageAggregator();
@@ -414,7 +435,9 @@ export async function runChat(input: AgentInput, emit: Emit, signal?: AbortSigna
       }
     }
     if (event.type === "message_end" && event.message?.role === "assistant") {
-      const am = event.message;
+      const am = event.message as typeof event.message & { errorMessage?: string };
+      lastStopReason = am.stopReason;
+      lastErrorMessage = am.errorMessage;
       if (am.usage) {
         usage.add(
           {
@@ -489,7 +512,21 @@ export async function runChat(input: AgentInput, emit: Emit, signal?: AbortSigna
       });
     }
     if (event.type === "agent_settled") {
-      sendResult(text);
+      if (turnTimedOut || lastStopReason === "error") {
+        sawError = true;
+        turnError = turnTimedOut
+          ? "AI 响应超时，请稍后重试"
+          : (lastErrorMessage || "模型调用失败，请稍后重试");
+        if (!resultSent) {
+          resultSent = true;
+          emit({ type: "error", message: turnError });
+        }
+      } else if (signal?.aborted) {
+        sawError = true;
+        turnError = "请求已取消";
+      } else {
+        sendResult(text);
+      }
     }
   });
 
@@ -514,13 +551,19 @@ export async function runChat(input: AgentInput, emit: Emit, signal?: AbortSigna
   if (runtime.kind === "faux") {
     runtime.prepare(systemPrompt, message, toolPlan, images);
   }
-  turnTimer = setTimeout(() => void session.abort(), config.turnTimeoutMs);
+  turnTimer = setTimeout(() => {
+    turnTimedOut = true;
+    void session.abort();
+  }, config.turnTimeoutMs);
 
   try {
     // Attach any uploaded images as multimodal content so a vision model sees them
     // natively. A text-only model simply ignores the block, keeping the text path
     // intact (ticket 06, acceptance criterion 3).
-    const promptOptions = images?.length ? { images } : undefined;
+    const promptOptions = {
+      expandPromptTemplates: false,
+      ...(images?.length ? { images } : {}),
+    };
     await session.prompt(message, promptOptions);
   } catch (err) {
     sawError = true;
@@ -534,9 +577,21 @@ export async function runChat(input: AgentInput, emit: Emit, signal?: AbortSigna
     if (typeof signal?.removeEventListener === "function") {
       signal.removeEventListener("abort", abortHandler);
     }
+    if (!sawError && (turnTimedOut || lastStopReason === "error")) {
+      sawError = true;
+      turnError = turnTimedOut
+        ? "AI 响应超时，请稍后重试"
+        : (lastErrorMessage || "模型调用失败，请稍后重试");
+      if (!resultSent) {
+        resultSent = true;
+        emit({ type: "error", message: turnError });
+      }
+    }
     // Double completion signal (E11 pitfall) — covers the case where
     // agent_settled never fired even though prompt() resolved.
-    sendResult(text);
+    if (!sawError && !signal?.aborted) {
+      sendResult(text);
+    }
     unsubscribe();
     session.dispose();
   }
@@ -584,18 +639,25 @@ export async function runTask(input: TaskAgentInput, emit: Emit, signal?: AbortS
     return [];
   }
 
+  const settingsManager = SettingsManager.inMemory();
   const loader = new DefaultResourceLoader({
     cwd,
     agentDir,
+    settingsManager,
     systemPromptOverride: () => systemPrompt,
     appendSystemPromptOverride: () => [],
     noContextFiles: true,
     noSkills: true,
+    noExtensions: true,
+    noPromptTemplates: true,
+    noThemes: true,
   });
   await loader.reload();
 
   const { session, modelFallbackMessage } = await createAgentSession({
     cwd,
+    agentDir,
+    settingsManager,
     model,
     modelRuntime: runtime.modelRuntime,
     sessionManager: SessionManager.inMemory(cwd),
@@ -607,19 +669,28 @@ export async function runTask(input: TaskAgentInput, emit: Emit, signal?: AbortS
   });
 
   if (modelFallbackMessage) {
+    session.dispose();
     emit({ type: "error", message: `模型不可用：${modelFallbackMessage}` });
+    return [];
+  }
+  if (signal?.aborted) {
+    session.dispose();
     return [];
   }
 
   let text = "";
   let turnTimer: NodeJS.Timeout | undefined;
+  let turnTimedOut = false;
   let reportedUsage: ModelUsage[] = [];
   let sawError = false;
+  let lastStopReason: string | undefined;
+  let lastErrorMessage: string | undefined;
   let resultSent = false;
   // Set by settleParse when the settled output does not parse; the outer flow
   // consumes it to drive one bounded repair regeneration.
   let parseFailed = false;
   let parseError = "";
+  let inRepairAttempt = false;
   const usage = createUsageAggregator();
   const abortHandler = () => {
     void session.abort();
@@ -650,7 +721,9 @@ export async function runTask(input: TaskAgentInput, emit: Emit, signal?: AbortS
       }
     }
     if (event.type === "message_end" && event.message?.role === "assistant") {
-      const am = event.message;
+      const am = event.message as typeof event.message & { errorMessage?: string };
+      lastStopReason = am.stopReason;
+      lastErrorMessage = am.errorMessage;
       if (am.usage) {
         usage.add(
           {
@@ -667,7 +740,19 @@ export async function runTask(input: TaskAgentInput, emit: Emit, signal?: AbortS
       }
     }
     if (event.type === "agent_settled") {
-      settleParse();
+      if (turnTimedOut || lastStopReason === "error") {
+        sawError = true;
+        // 修复回合自身失败不覆盖原始解析错误，留给外层按「无法解析 JSON」兜底。
+        if (!resultSent && !inRepairAttempt) {
+          resultSent = true;
+          emit({
+            type: "error",
+            message: turnTimedOut ? "AI 响应超时，请稍后重试" : (lastErrorMessage || "模型调用失败，请稍后重试"),
+          });
+        }
+      } else if (!signal?.aborted) {
+        settleParse();
+      }
     }
   });
 
@@ -679,22 +764,28 @@ export async function runTask(input: TaskAgentInput, emit: Emit, signal?: AbortS
   if (runtime.kind === "faux") {
     runtime.prepareTask(task, input.fauxReplyOverride);
   }
-  turnTimer = setTimeout(() => void session.abort(), config.turnTimeoutMs);
+  turnTimer = setTimeout(() => {
+    turnTimedOut = true;
+    void session.abort();
+  }, config.turnTimeoutMs);
 
   try {
-    await session.prompt(message);
+    await session.prompt(message, { expandPromptTemplates: false });
     // 解析失败时把具体错误喂回模型做一次有界重生成（结构化校验反馈 → 重生成），
-    // 而不是直接让用户重试整个任务。仍失败（或修复回合自身报错）才落 error；
-    // 重试共用同一个 turn 超时预算。
-    if (parseFailed && !resultSent) {
+    // 上游报错或超时则跳过修复直接失败，避免对着死节点再打一次请求。
+    if (parseFailed && !resultSent && !sawError && !turnTimedOut && !signal?.aborted) {
       text = "";
+      inRepairAttempt = true;
       try {
         await session.prompt(
           `你上一次的输出无法解析为 JSON（${parseError}）。请重新完成任务：` +
             `严格只输出一个 JSON 对象，以 { 开头、以 } 结尾，不要包含 markdown 代码围栏、注释或任何解释文字。`,
+          { expandPromptTemplates: false },
         );
       } catch {
         // 修复回合自身失败：按解析失败兜底，不让异常细节掩盖原始问题。
+      } finally {
+        inRepairAttempt = false;
       }
       if (!resultSent) {
         sawError = true;

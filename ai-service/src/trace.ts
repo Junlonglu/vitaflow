@@ -228,6 +228,8 @@ export function createTurnTrace(meta: TraceMeta, startedAt = Date.now()): TurnTr
   const traceId = randomUUID();
   const events: TraceEvent[] = [];
   let finished: TurnTracePayload | null = null;
+  let activeProvider = meta.model.provider;
+  let activeModel = meta.model.model;
 
   const push = (type: TraceEventType, fields: Record<string, unknown>): void => {
     const now = Date.now();
@@ -271,10 +273,13 @@ export function createTurnTrace(meta: TraceMeta, startedAt = Date.now()): TurnTr
       });
     },
     setModel(provider, model) {
+      activeProvider = provider;
+      activeModel = model;
       const start = events[0];
-      if (start?.type !== "turn_start") return;
-      const current = (start.model ?? {}) as Record<string, unknown>;
-      start.model = { ...current, provider, model };
+      if (start?.type === "turn_start") {
+        const current = (start.model ?? {}) as Record<string, unknown>;
+        start.model = { ...current, provider, model };
+      }
       // 已收尾的 payload 里存的是快照副本，必须一并改写，否则补写白做。
       if (finished) finished.model = `${provider}/${model}`;
     },
@@ -294,7 +299,7 @@ export function createTurnTrace(meta: TraceMeta, startedAt = Date.now()): TurnTr
         user_id: meta.user_id,
         resume_id: meta.resume_id,
         outcome,
-        model: `${meta.model.provider}/${meta.model.model}`,
+        model: `${activeProvider}/${activeModel}`,
         prompt_versions: meta.versions,
         events: events.map((event) => ({ ...event })),
       };

@@ -11,7 +11,7 @@ import type { ChatStreamEvent } from "./agent.js";
 
 /** 写一行 NDJSON；socket 已经关掉时静默丢弃（客户端断开是常态，不是错误）。 */
 export function sendEvent(res: express.Response, event: ChatStreamEvent): void {
-  if (res.writableEnded) return;
+  if (res.writableEnded || res.destroyed) return;
   res.write(`${JSON.stringify(event)}\n`);
 }
 

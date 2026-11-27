@@ -11,7 +11,7 @@
  * rename, so a concurrent chat turn never observes a half-written file.
  */
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { detectPlan } from "./planusage.js";
 
@@ -36,10 +36,6 @@ export interface CatalogModelMeta {
  */
 export const MODEL_EFFORTS = ["auto", "off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export type ModelEffort = (typeof MODEL_EFFORTS)[number];
-/** Effort that actually reaches the provider as a thinking level. */
-export const MODEL_THINKING_EFFORTS: readonly ModelEffort[] = MODEL_EFFORTS.filter(
-  (effort) => effort !== "auto",
-);
 
 export function normalizeModelEffort(value: unknown): ModelEffort | undefined {
   const trimmed = typeof value === "string" ? value.trim().toLowerCase() : "";
@@ -126,6 +122,26 @@ export class CatalogError extends Error {}
 const PROVIDER_KEY_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
 const MODEL_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
 const ALLOWED_INPUT = ["text", "image"];
+const RESERVED_OBJECT_KEYS = new Set([
+  "__proto__",
+  "prototype",
+  "constructor",
+  "toString",
+  "valueOf",
+  "hasOwnProperty",
+  "isPrototypeOf",
+  "propertyIsEnumerable",
+  "toLocaleString",
+  "__defineGetter__",
+  "__defineSetter__",
+  "__lookupGetter__",
+  "__lookupSetter__",
+]);
+
+function getOwnProvider(catalog: CatalogFile, key: string): CatalogProvider | undefined {
+  if (!catalog.providers || !Object.hasOwn(catalog.providers, key)) return undefined;
+  return catalog.providers[key];
+}
 
 export function catalogPath(agentDir: string): string {
   return join(agentDir, "models.json");
@@ -206,8 +222,13 @@ export async function mutateCatalog(
     )}\n`;
     await mkdir(agentDir, { recursive: true });
     const tmpPath = `${catalogPath(agentDir)}.${randomUUID()}.tmp`;
-    await writeFile(tmpPath, serialized, "utf8");
-    await rename(tmpPath, catalogPath(agentDir));
+    try {
+      await writeFile(tmpPath, serialized, { encoding: "utf8", mode: 0o600 });
+      await rename(tmpPath, catalogPath(agentDir));
+    } catch (err) {
+      await unlink(tmpPath).catch(() => undefined);
+      throw err;
+    }
   });
   // Keep the chain alive even when a mutation fails, so later writes still run.
   writeMutex = run.then(
@@ -244,7 +265,7 @@ export function modelEffortOf(catalog: CatalogFile, modelRef: string | undefined
   const ref = (modelRef ?? "").trim();
   const slash = ref.indexOf("/");
   if (slash <= 0) return undefined;
-  const provider = catalog.providers?.[ref.slice(0, slash)];
+  const provider = getOwnProvider(catalog, ref.slice(0, slash));
   const model = provider?.models?.find((entry) => entry.id === ref.slice(slash + 1));
   return normalizeModelEffort(model?.reasoningEffort);
 }
@@ -281,15 +302,15 @@ export function renderProviders(catalog: CatalogFile): CatalogProviderView[] {
 }
 
 export function requireEditableProvider(catalog: CatalogFile, providerKey: string): CatalogProvider {
-  const provider = catalog.providers?.[providerKey];
+  const provider = getOwnProvider(catalog, providerKey);
   if (!provider) throw new CatalogError(`服务商 ${providerKey} 不存在`);
   return provider;
 }
 
 export function validateProviderKey(key: unknown): string {
   const trimmed = String(key ?? "").trim();
-  if (!PROVIDER_KEY_RE.test(trimmed)) {
-    throw new CatalogError("服务商标识只能是字母/数字/-/_，且以字母或数字开头");
+  if (!PROVIDER_KEY_RE.test(trimmed) || RESERVED_OBJECT_KEYS.has(trimmed)) {
+    throw new CatalogError("服务商标识只能是字母/数字/-/_，且不能使用保留名称");
   }
   return trimmed;
 }
@@ -308,6 +329,12 @@ export function validateProviderBody(body: Record<string, unknown>): {
   const secretAccessKey = String(body.secret_access_key ?? "").trim();
   if (!name) throw new CatalogError("服务商名称不能为空");
   if (!baseUrl || !/^https?:\/\//i.test(baseUrl)) throw new CatalogError("BaseURL 必须以 http(s):// 开头");
+  if (apiKey.startsWith("!")) {
+    throw new CatalogError("API Key 不允许以 ! 开头（禁止命令执行语法）");
+  }
+  if (apiKey.startsWith("$") && !API_KEY_ENV_RE.test(apiKey.slice(1).trim())) {
+    throw new CatalogError("环境变量引用仅支持 $XXX_API_KEY 格式");
+  }
   return { name, baseUrl, apiKey, accessKeyId, secretAccessKey };
 }
 
@@ -315,8 +342,8 @@ const GROUP_STRATEGIES: RoutingStrategy[] = ["order", "rotate", "usage"];
 
 export function validateGroupId(id: unknown): string {
   const trimmed = String(id ?? "").trim();
-  if (!PROVIDER_KEY_RE.test(trimmed)) {
-    throw new CatalogError("路由组标识只能是字母/数字/-/_，且以字母或数字开头");
+  if (!PROVIDER_KEY_RE.test(trimmed) || RESERVED_OBJECT_KEYS.has(trimmed)) {
+    throw new CatalogError("路由组标识只能是字母/数字/-/_，且不能使用保留名称");
   }
   return trimmed;
 }
@@ -344,7 +371,7 @@ export function assertGroupMembersExist(catalog: CatalogFile, members: string[])
     const slash = member.indexOf("/");
     const providerKey = slash > 0 ? member.slice(0, slash) : "";
     const modelId = slash > 0 ? member.slice(slash + 1) : "";
-    const provider = catalog.providers?.[providerKey];
+    const provider = getOwnProvider(catalog, providerKey);
     if (!provider || !(provider.models || []).some((model) => model.id === modelId)) {
       throw new CatalogError(`成员 ${member} 不在模型目录中，请先添加该模型`);
     }

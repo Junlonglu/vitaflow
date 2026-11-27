@@ -13,41 +13,19 @@ installCachedLookup();
 // 给 BYOK 主机禁用重定向：公网域名 302 到内网时，这一次跳转不经过域名解析检查。
 installOutboundFetchGuard();
 import { join } from "node:path";
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import express from "express";
 import type { ImageContent } from "@earendil-works/pi-ai/compat";
-import { queryProviderBalance } from "./balance.js";
-import {
-  CatalogError,
-  applyModelDelta,
-  assertGroupMembersExist,
-  type CatalogProvider,
-  fauxCatalog,
-  listApiKeyEnvNames,
-  modelEffortOf,
-  mutateCatalog,
-  parseModelDelta,
-  readCatalog,
-  renderProviders,
-  requireEditableProvider,
-  validateGroupId,
-  validateModelBody,
-  validateModelId,
-  validateProviderBody,
-  validateProviderKey,
-  validateRoutingGroupBody,
-} from "./catalog.js";
-import { runChat, runTask, type ChatRuntime, type ChatStreamEvent } from "./agent.js";
+import { modelEffortOf, readCatalog } from "./catalog.js";
+import { runChat, runTask, type ChatRuntime } from "./agent.js";
 import { reportUsage } from "./billing.js";
 import { runHandler, sendEvent } from "./httpErrors.js";
 import { loadConfig } from "./config.js";
 import { createFauxRuntime } from "./faux.js";
-import { enrichProviderFromModelsDev, fetchModelsDev, guessModelsDevKey } from "./modelsdev.js";
 import { appendSkillsToPrompt, buildContextPrompt, DEFAULT_SYSTEM_PROMPT, parseSkills, type AiServiceContext } from "./prompt.js";
-import { fetchRemoteModels, probeCatalogModel, type RemoteModel } from "./probe.js";
-import { queryPlanUsage } from "./planusage.js";
+import { registerCatalogRoutes } from "./routes/catalog.js";
 import { noteRoutingFailure, noteRoutingSuccess, resolveRoutingGroup } from "./router.js";
-import { createRealRuntime, parseByokOverride, registerByokModel, type ThinkingLevelSetting } from "./real.js";
+import { acquireByokLease, createRealRuntime, parseByokOverride, registerByokModel, type ThinkingLevelSetting } from "./real.js";
 import { appendSkillPrompt, extractSkillCommand, skillPromptBlock } from "./skills.js";
 import { buildTaskPrompts, isTaskType } from "./taskPrompts.js";
 import { createTurnTrace, reportTrace, versionTag, type TraceMeta } from "./trace.js";
@@ -55,12 +33,44 @@ import { createTurnTrace, reportTrace, versionTag, type TraceMeta } from "./trac
 const config = loadConfig();
 const AGENT_DIR = join(process.cwd(), ".pi-agent");
 const app = express();
+const TOKEN_HEADERS = ["authorization", "x-ai-service-token"] as const;
+
+function tokenMatches(provided: string | undefined): boolean {
+  const expected = config.serviceToken.trim();
+  const supplied = (provided || "").trim();
+  if (!expected || !supplied) return false;
+  // 哈希到固定 32 字节再比对：消除长度时序泄漏，并确保空/纯空格永远 fail-closed。
+  const a = createHash("sha256").update(supplied).digest();
+  const b = createHash("sha256").update(expected).digest();
+  return timingSafeEqual(a, b);
+}
+
+function authorize(req: express.Request): boolean {
+  for (const header of TOKEN_HEADERS) {
+    const value = req.headers[header];
+    if (typeof value === "string") {
+      const candidate = header === "authorization" && value.toLowerCase().startsWith("bearer ")
+        ? value.slice("bearer ".length)
+        : value;
+      if (tokenMatches(candidate)) return true;
+    }
+  }
+  return false;
+}
+
+// 统一在 body 解析前拦截未授权请求：避免未认证调用方触发 32MB JSON 解析。
+app.use("/v1", (req, res, next) => {
+  if (!authorize(req)) {
+    res.status(401).json({ type: "error", message: "未授权：需要有效的服务令牌" });
+    return;
+  }
+  next();
+});
+
 // body 上限必须装得下「一次消息附图总量 base64 + 文本」。这个数字不是随便定的：
 // 后端 ``core/contracts.py`` 声明了附图总量上限与文本上限，启动自检会核对
 // 两边是否自洽（RF-044）。默认 32MB 对应 20MB 附图 + 8k 字符正文。
 app.use(express.json({ limit: config.bodyLimitBytes }));
-
-const TOKEN_HEADERS = ["authorization", "x-ai-service-token"] as const;
 
 /** Coerce a request body's images into pi-agent ImageContent blocks, dropping junk. */
 function parseImages(value: unknown): ImageContent[] | undefined {
@@ -80,28 +90,6 @@ function parseImages(value: unknown): ImageContent[] | undefined {
     })
     .filter((item): item is ImageContent => item !== null);
   return images.length ? images : undefined;
-}
-
-function tokenMatches(provided: string | undefined): boolean {
-  if (!config.serviceToken) return false;
-  if (!provided) return false;
-  const a = Buffer.from(provided.trim());
-  const b = Buffer.from(config.serviceToken.trim());
-  if (a.length !== b.length) return false;
-  return timingSafeEqual(a, b);
-}
-
-function authorize(req: express.Request): boolean {
-  for (const header of TOKEN_HEADERS) {
-    const value = req.headers[header];
-    if (typeof value === "string") {
-      const candidate = header === "authorization" && value.toLowerCase().startsWith("bearer ")
-        ? value.slice("bearer ".length)
-        : value;
-      if (tokenMatches(candidate)) return true;
-    }
-  }
-  return false;
 }
 
 // （sendEvent / runHandler 见 httpErrors.ts：错误出口单独成模块，才能被单测
@@ -132,30 +120,8 @@ app.get("/v1/contracts", (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
-// Model catalog (ticket 11, ADR-0005): the AI service owns models.json; the
-// admin console manages it through these proxied routes. Delete protection
-// against in-use strategies lives in FastAPI (it owns the DB); here we only
-// enforce structural rules (non-empty provider, unique ids, faux immutability).
+// Model catalog & BYOK remote-models routes (extracted to routes/catalog.ts)
 // ---------------------------------------------------------------------------
-function catalogViews(): Record<string, unknown> {
-  return { provider_mode: config.provider, providers: config.provider === "faux" ? fauxCatalog() : [] };
-}
-
-async function catalogResponse(res: express.Response, extra?: unknown): Promise<void> {
-  if (config.provider === "faux") {
-    res.json({ ...catalogViews(), providers: fauxCatalog() });
-    return;
-  }
-  const catalog = await readCatalog(AGENT_DIR);
-  const payload: Record<string, unknown> = {
-    ...catalogViews(),
-    providers: renderProviders(catalog),
-    routing_groups: catalog.routing_groups ?? [],
-  };
-  if (extra !== undefined) payload.extra = extra;
-  res.json(payload);
-}
-
 /** Group refs are only meaningful in real mode; faux has a fixed single model. */
 async function resolveGroupRef(
   res: express.Response,
@@ -175,13 +141,6 @@ async function resolveGroupRef(
   return resolved.ref;
 }
 
-/**
- * 平台模型的默认推理强度（管理后台「模型资料」里那一栏）。
- *
- * models.json 是唯一真相源，所以每轮按 model ref 现读一次：目录写盘本来就
- * 极少发生，读文件比在进程里缓存再同步失效简单得多。读不出来就按 agent 的
- * 默认档位跑，不能让目录问题把这一轮对话拦掉。
- */
 async function platformThinkingLevel(modelRef: string): Promise<ThinkingLevelSetting | undefined> {
   try {
     const catalog = await readCatalog(AGENT_DIR);
@@ -193,434 +152,22 @@ async function platformThinkingLevel(modelRef: string): Promise<ThinkingLevelSet
   }
 }
 
-function handleCatalogError(res: express.Response, err: unknown): void {
-  if (err instanceof CatalogError) {
-    res.status(400).json({ type: "error", message: err.message });
-    return;
-  }
-  console.error("[vitaflow-ai] catalog error:", err);
-  res.status(500).json({ type: "error", message: "目录操作失败，请查看 AI 服务日志" });
-}
+let rebuildChain: Promise<void> = Promise.resolve();
 
-function rejectMutations(res: express.Response): boolean {
-  if (config.provider !== "faux") return false;
-  res.status(400).json({ type: "error", message: "faux 模式下模型目录不可编辑" });
-  return true;
-}
-
-/** Hot reload: ModelRuntime is created once at startup, so catalog writes must rebuild it. */
+/** Hot reload: serialize rebuilds so concurrent catalog mutations never apply out of order. */
 async function rebuildRuntime(): Promise<void> {
   if (config.provider !== "real") return;
-  runtime = await createRealRuntime(AGENT_DIR);
+  const run = rebuildChain.then(async () => {
+    runtime = await createRealRuntime(AGENT_DIR);
+  });
+  rebuildChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  await run;
 }
 
-app.get("/v1/catalog", async (req, res) => {
-  if (!authorize(req)) {
-    res.status(401).json({ type: "error", message: "未授权：需要有效的服务令牌" });
-    return;
-  }
-  try {
-    await catalogResponse(res);
-  } catch (err) {
-    handleCatalogError(res, err);
-  }
-});
-
-// Admin UX helper for $VAR apiKey references: env var NAMES only, values never leave the process.
-app.get("/v1/catalog/env-keys", (req, res) => {
-  if (!authorize(req)) {
-    res.status(401).json({ type: "error", message: "未授权：需要有效的服务令牌" });
-    return;
-  }
-  res.json({ env_keys: listApiKeyEnvNames() });
-});
-
-app.post("/v1/catalog/providers", async (req, res) => {
-  if (!authorize(req)) return void res.status(401).json({ type: "error", message: "未授权：需要有效的服务令牌" });
-  if (rejectMutations(res)) return;
-  try {
-    const key = validateProviderKey(req.body?.key);
-    const { name, baseUrl, apiKey, accessKeyId, secretAccessKey } = validateProviderBody(req.body ?? {});
-    // 模型的勾选/资料一并与服务商落盘，一次成功或一次失败都没有
-    const delta = parseModelDelta(req.body ?? {});
-    await mutateCatalog(AGENT_DIR, (catalog) => {
-      if (catalog.providers[key]) throw new CatalogError(`服务商 ${key} 已存在`);
-      catalog.providers[key] = {
-        name,
-        baseUrl,
-        apiKey: apiKey || undefined,
-        ...(accessKeyId || secretAccessKey ? { access_key_id: accessKeyId || undefined, secret_access_key: secretAccessKey || undefined } : {}),
-        api: "openai-completions",
-        models: [],
-      };
-      applyModelDelta(catalog.providers[key], delta);
-    });
-    await rebuildRuntime();
-    await catalogResponse(res);
-  } catch (err) {
-    handleCatalogError(res, err);
-  }
-});
-
-app.put("/v1/catalog/providers/:key", async (req, res) => {
-  if (!authorize(req)) return void res.status(401).json({ type: "error", message: "未授权：需要有效的服务令牌" });
-  if (rejectMutations(res)) return;
-  try {
-    const key = validateProviderKey(req.params.key);
-    const { name, baseUrl, apiKey, accessKeyId, secretAccessKey } = validateProviderBody(req.body ?? {});
-    const delta = parseModelDelta(req.body ?? {});
-    await mutateCatalog(AGENT_DIR, (catalog) => {
-      const provider = requireEditableProvider(catalog, key);
-      provider.name = name;
-      provider.baseUrl = baseUrl;
-      if (apiKey) provider.apiKey = apiKey;
-      if (accessKeyId) provider.access_key_id = accessKeyId;
-      if (secretAccessKey) provider.secret_access_key = secretAccessKey;
-      applyModelDelta(provider, delta);
-    });
-    await rebuildRuntime();
-    await catalogResponse(res);
-  } catch (err) {
-    handleCatalogError(res, err);
-  }
-});
-
-app.delete("/v1/catalog/providers/:key", async (req, res) => {
-  if (!authorize(req)) return void res.status(401).json({ type: "error", message: "未授权：需要有效的服务令牌" });
-  if (rejectMutations(res)) return;
-  try {
-    const key = validateProviderKey(req.params.key);
-    await mutateCatalog(AGENT_DIR, (catalog) => {
-      const provider = requireEditableProvider(catalog, key);
-      if ((provider.models || []).length) throw new CatalogError("请先删除该服务商下的全部模型");
-      delete catalog.providers[key];
-    });
-    await rebuildRuntime();
-    await catalogResponse(res);
-  } catch (err) {
-    handleCatalogError(res, err);
-  }
-});
-
-app.post("/v1/catalog/providers/:key/models", async (req, res) => {
-  if (!authorize(req)) return void res.status(401).json({ type: "error", message: "未授权：需要有效的服务令牌" });
-  if (rejectMutations(res)) return;
-  try {
-    const key = validateProviderKey(req.params.key);
-    const id = validateModelId(req.body?.id);
-    const body = validateModelBody(req.body ?? {});
-    await mutateCatalog(AGENT_DIR, (catalog) => {
-      const provider = requireEditableProvider(catalog, key);
-      provider.models = provider.models || [];
-      if (provider.models.some((model) => model.id === id)) throw new CatalogError(`模型 ${id} 已存在`);
-      provider.models.push({ id, ...body });
-    });
-    await rebuildRuntime();
-    await catalogResponse(res);
-  } catch (err) {
-    handleCatalogError(res, err);
-  }
-});
-
-app.put("/v1/catalog/providers/:key/models/:modelId", async (req, res) => {
-  if (!authorize(req)) return void res.status(401).json({ type: "error", message: "未授权：需要有效的服务令牌" });
-  if (rejectMutations(res)) return;
-  try {
-    const key = validateProviderKey(req.params.key);
-    const id = validateModelId(req.params.modelId);
-    const body = validateModelBody(req.body ?? {});
-    await mutateCatalog(AGENT_DIR, (catalog) => {
-      const provider = requireEditableProvider(catalog, key);
-      const model = (provider.models || []).find((entry) => entry.id === id);
-      if (!model) throw new CatalogError(`模型 ${key}/${id} 不存在`);
-      Object.assign(model, body);
-    });
-    await rebuildRuntime();
-    await catalogResponse(res);
-  } catch (err) {
-    handleCatalogError(res, err);
-  }
-});
-
-app.delete("/v1/catalog/providers/:key/models/:modelId", async (req, res) => {
-  if (!authorize(req)) return void res.status(401).json({ type: "error", message: "未授权：需要有效的服务令牌" });
-  if (rejectMutations(res)) return;
-  try {
-    const key = validateProviderKey(req.params.key);
-    const id = validateModelId(req.params.modelId);
-    await mutateCatalog(AGENT_DIR, (catalog) => {
-      const provider = requireEditableProvider(catalog, key);
-      const models = provider.models || [];
-      const next = models.filter((model) => model.id !== id);
-      if (next.length === models.length) throw new CatalogError(`模型 ${key}/${id} 不存在`);
-      provider.models = next;
-    });
-    await rebuildRuntime();
-    await catalogResponse(res);
-  } catch (err) {
-    handleCatalogError(res, err);
-  }
-});
-
-// models.dev metadata sync: fills contextWindow / maxTokens / reasoning /
-// input / cost that the operator left blank in models.json. Manual values are
-// never overwritten; provenance lands under the model's meta.models_dev. The
-// runtime is rebuilt because pi reads contextWindow from the live model.
-app.post("/v1/catalog/providers/:key/sync-dev", async (req, res) => {
-  if (!authorize(req)) return void res.status(401).json({ type: "error", message: "未授权：需要有效的服务令牌" });
-  if (rejectMutations(res)) return;
-  try {
-    const key = validateProviderKey(req.params.key);
-    const dev = await fetchModelsDev();
-    let summary: ReturnType<typeof enrichProviderFromModelsDev> | null = null;
-    await mutateCatalog(AGENT_DIR, (catalog) => {
-      const provider = requireEditableProvider(catalog, key);
-      summary = enrichProviderFromModelsDev(key, provider, dev, new Date());
-    });
-    await rebuildRuntime();
-    await catalogResponse(res, summary);
-  } catch (err) {
-    // Network/parse failures are operator-actionable, surface the real reason.
-    if (err instanceof CatalogError) return handleCatalogError(res, err);
-    console.error("[vitaflow-ai] models.dev sync failed:", err);
-    res.status(502).json({ type: "error", message: (err as Error).message || "同步模型资料失败" });
-  }
-});
-
-// Provider card helpers (magpie-style): list the upstream /models ids without
-// writing anything, import a picked subset into the catalog, and probe one
-// model with a tiny completion. Import keeps existing models and their
-// metadata untouched; only new ids are appended with a bare { id } entry so
-// models.dev sync can fill the rest.
-/**
- * 用 models.dev 的公开资料把上游模型列表补全成「可以直接勾选」的样子：
- * 上下文窗口、最大输出、是否支持图片。管理后台据此自动填好模型资料，
- * 操作者不必再去 models.dev 或厂商文档里逐个抄数字。
- *
- * 资料库不可用（离线 / 超时）时原样返回 id 列表——补全是附加信息，
- * 不能让它挡住「拉列表」这件事本身。
- */
-async function withModelMetadata(
-  providerKey: string,
-  provider: CatalogProvider,
-  models: RemoteModel[],
-): Promise<RemoteModel[]> {
-  if (!models.length) return models;
-  try {
-    const dev = await fetchModelsDev();
-    const matchKey = providerKey || guessModelsDevKey(provider.baseUrl || "") || "";
-    const temp = {
-      ...provider,
-      models: models.map((model) => ({ id: model.id })) as CatalogProvider["models"],
-    };
-    enrichProviderFromModelsDev(matchKey, temp, dev, new Date());
-    return temp.models.map((model, index) => ({
-      id: model.id,
-      name: models[index]?.name ?? null,
-      context_window: model.contextWindow ?? null,
-      max_tokens: model.maxTokens ?? null,
-      input: model.input ?? null,
-    }));
-  } catch (err) {
-    console.warn("[vitaflow-ai] models.dev enrichment skipped:", (err as Error).message);
-    return models;
-  }
-}
-
-app.get("/v1/catalog/providers/:key/remote-models", async (req, res) => {
-  if (!authorize(req)) return void res.status(401).json({ type: "error", message: "未授权：需要有效的服务令牌" });
-  if (config.provider === "faux") return void res.status(400).json({ type: "error", message: "faux 模式下不可操作真实服务商" });
-  try {
-    const key = validateProviderKey(req.params.key);
-    const catalog = await readCatalog(AGENT_DIR);
-    const provider = requireEditableProvider(catalog, key);
-    const models = await withModelMetadata(key, provider, await fetchRemoteModels(provider));
-    res.json({ models });
-  } catch (err) {
-    if (err instanceof CatalogError) return handleCatalogError(res, err);
-    console.error("[vitaflow-ai] remote model list failed:", err);
-    res.status(502).json({ type: "error", message: (err as Error).message || "获取模型列表失败" });
-  }
-});
-
-// The card as it stands (magpie's provider/list with `typed`): the URL and key
-// are what the admin has typed, not what models.json holds, so a new provider
-// can pick its models before it is saved. Nothing is written here; a blank URL
-// or key falls back to the saved provider named by provider_key.
-app.post("/v1/catalog/remote-models", async (req, res) => {
-  if (!authorize(req)) return void res.status(401).json({ type: "error", message: "未授权：需要有效的服务令牌" });
-  if (config.provider === "faux") return void res.status(400).json({ type: "error", message: "faux 模式下不可操作真实服务商" });
-  try {
-    const baseUrl = String(req.body?.base_url ?? "").trim();
-    const apiKey = String(req.body?.api_key ?? "").trim();
-    const providerKey = String(req.body?.provider_key ?? "").trim();
-    let saved: CatalogProvider | null = null;
-    if (providerKey) {
-      const catalog = await readCatalog(AGENT_DIR);
-      saved = requireEditableProvider(catalog, validateProviderKey(providerKey));
-    }
-    const provider: CatalogProvider = {
-      name: saved?.name,
-      baseUrl: baseUrl || saved?.baseUrl || "",
-      apiKey: apiKey || saved?.apiKey,
-      api: saved?.api || "openai-completions",
-      models: [],
-    };
-    const models = await withModelMetadata(providerKey, provider, await fetchRemoteModels(provider));
-    res.json({ models });
-  } catch (err) {
-    if (err instanceof CatalogError) return handleCatalogError(res, err);
-    console.error("[vitaflow-ai] remote model list (typed) failed:", err);
-    res.status(502).json({ type: "error", message: (err as Error).message || "获取模型列表失败" });
-  }
-});
-
-app.post("/v1/catalog/providers/:key/import-models", async (req, res) => {
-  if (!authorize(req)) return void res.status(401).json({ type: "error", message: "未授权：需要有效的服务令牌" });
-  if (rejectMutations(res)) return;
-  try {
-    const key = validateProviderKey(req.params.key);
-    const ids: unknown[] = Array.isArray(req.body?.ids) ? req.body.ids : [];
-    const cleaned: string[] = [...new Set(ids.map((id: unknown) => validateModelId(id)))];
-    if (!cleaned.length) throw new CatalogError("请至少选择一个要导入的模型");
-    let added = 0;
-    await mutateCatalog(AGENT_DIR, (catalog) => {
-      const provider = requireEditableProvider(catalog, key);
-      provider.models = provider.models || [];
-      const existing = new Set(provider.models.map((model) => model.id));
-      for (const id of cleaned) {
-        if (existing.has(id)) continue;
-        provider.models.push({ id });
-        added += 1;
-      }
-    });
-    await rebuildRuntime();
-    await catalogResponse(res, { added });
-  } catch (err) {
-    handleCatalogError(res, err);
-  }
-});
-
-app.post("/v1/catalog/providers/:key/probe", async (req, res) => {
-  if (!authorize(req)) return void res.status(401).json({ type: "error", message: "未授权：需要有效的服务令牌" });
-  if (config.provider === "faux") return void res.status(400).json({ type: "error", message: "faux 模式下不可测试真实模型" });
-  try {
-    const key = validateProviderKey(req.params.key);
-    const id = validateModelId(req.body?.model_id);
-    const catalog = await readCatalog(AGENT_DIR);
-    const provider = requireEditableProvider(catalog, key);
-    if (!(provider.models || []).some((model) => model.id === id)) {
-      throw new CatalogError(`模型 ${key}/${id} 不存在`);
-    }
-    const result = await probeCatalogModel(provider, id);
-    res.json(result);
-  } catch (err) {
-    if (err instanceof CatalogError) return handleCatalogError(res, err);
-    console.error("[vitaflow-ai] model probe failed:", err);
-    res.status(502).json({ type: "error", message: (err as Error).message || "测试模型失败" });
-  }
-});
-
-// Key-level balance (built-in vendor endpoints or a custom `balance` config in
-// models.json). Read-only and cached server-side, so the admin card can poll
-// without hammering the vendor.
-app.get("/v1/catalog/providers/:key/balance", async (req, res) => {
-  if (!authorize(req)) return void res.status(401).json({ type: "error", message: "未授权：需要有效的服务令牌" });
-  if (config.provider === "faux") return void res.status(400).json({ type: "error", message: "faux 模式下无真实余额" });
-  try {
-    const key = validateProviderKey(req.params.key);
-    const catalog = await readCatalog(AGENT_DIR);
-    const provider = requireEditableProvider(catalog, key);
-    const snapshot = await queryProviderBalance(key, provider);
-    res.json(snapshot);
-  } catch (err) {
-    if (err instanceof CatalogError) return handleCatalogError(res, err);
-    console.error("[vitaflow-ai] balance query failed:", err);
-    res.status(502).json({ type: "error", message: (err as Error).message || "余额查询失败" });
-  }
-});
-
-// Plan-usage (subscription-style vendor plans): needs an account access key
-// pair on top of the inference key. Cached like the balance, stale fallback too.
-app.get("/v1/catalog/providers/:key/plan-usage", async (req, res) => {
-  if (!authorize(req)) return void res.status(401).json({ type: "error", message: "未授权：需要有效的服务令牌" });
-  if (config.provider === "faux") return void res.status(400).json({ type: "error", message: "faux 模式下无套餐用量" });
-  try {
-    const key = validateProviderKey(req.params.key);
-    const catalog = await readCatalog(AGENT_DIR);
-    const provider = requireEditableProvider(catalog, key);
-    const result = await queryPlanUsage(key, provider);
-    res.json(result);
-  } catch (err) {
-    if (err instanceof CatalogError) return handleCatalogError(res, err);
-    console.error("[vitaflow-ai] plan usage query failed:", err);
-    res.status(502).json({ type: "error", message: (err as Error).message || "套餐用量查询失败" });
-  }
-});
-
-// ---------------------------------------------------------------------------
-// Routing groups: several catalog models behind one "group/<id>" ref so a dead
-// provider fails over silently at model-selection time (see router.ts).
-// Business delete-protection (a group referenced by AiModelConfig) lives in
-// FastAPI; here we only enforce structure and member existence.
-// ---------------------------------------------------------------------------
-app.post("/v1/catalog/groups", async (req, res) => {
-  if (!authorize(req)) return void res.status(401).json({ type: "error", message: "未授权：需要有效的服务令牌" });
-  if (rejectMutations(res)) return;
-  try {
-    const body = validateRoutingGroupBody(req.body ?? {});
-    await mutateCatalog(AGENT_DIR, (catalog) => {
-      catalog.routing_groups = catalog.routing_groups ?? [];
-      if (catalog.routing_groups.some((group) => group.id === body.id)) {
-        throw new CatalogError(`路由组 ${body.id} 已存在`);
-      }
-      assertGroupMembersExist(catalog, body.members);
-      catalog.routing_groups.push({ id: body.id, strategy: body.strategy, members: body.members });
-    });
-    await rebuildRuntime();
-    await catalogResponse(res);
-  } catch (err) {
-    handleCatalogError(res, err);
-  }
-});
-
-app.put("/v1/catalog/groups/:id", async (req, res) => {
-  if (!authorize(req)) return void res.status(401).json({ type: "error", message: "未授权：需要有效的服务令牌" });
-  if (rejectMutations(res)) return;
-  try {
-    const id = validateGroupId(req.params.id);
-    const body = validateRoutingGroupBody({ ...req.body, id });
-    await mutateCatalog(AGENT_DIR, (catalog) => {
-      const group = (catalog.routing_groups ?? []).find((entry) => entry.id === id);
-      if (!group) throw new CatalogError(`路由组 ${id} 不存在`);
-      assertGroupMembersExist(catalog, body.members);
-      group.strategy = body.strategy;
-      group.members = body.members;
-    });
-    await rebuildRuntime();
-    await catalogResponse(res);
-  } catch (err) {
-    handleCatalogError(res, err);
-  }
-});
-
-app.delete("/v1/catalog/groups/:id", async (req, res) => {
-  if (!authorize(req)) return void res.status(401).json({ type: "error", message: "未授权：需要有效的服务令牌" });
-  if (rejectMutations(res)) return;
-  try {
-    const id = validateGroupId(req.params.id);
-    await mutateCatalog(AGENT_DIR, (catalog) => {
-      const groups = catalog.routing_groups ?? [];
-      const next = groups.filter((group) => group.id !== id);
-      if (next.length === groups.length) throw new CatalogError(`路由组 ${id} 不存在`);
-      catalog.routing_groups = next;
-    });
-    await rebuildRuntime();
-    await catalogResponse(res);
-  } catch (err) {
-    handleCatalogError(res, err);
-  }
-});
+registerCatalogRoutes(app, { config, agentDir: AGENT_DIR, authorize, rebuildRuntime });
 
 async function handleChat(req: express.Request, res: express.Response): Promise<void> {
   console.log(`[vitaflow-ai] chat request received`);
@@ -639,6 +186,8 @@ async function handleChat(req: express.Request, res: express.Response): Promise<
     res.status(400).json({ type: "error", message: "message 不能为空" });
     return;
   }
+  // 快照本轮使用的 runtime 实例，避免目录热更新在 await 间隙替换全局 runtime 导致 BYOK 丢失。
+  const turnRuntime = runtime;
   // pi model ref the proxy resolved from AiModelConfig.pi_model_ref (ticket 07).
   let modelRef = typeof req.body?.model === "string" && req.body.model.trim() ? req.body.model.trim() : undefined;
   // BYOK: register the user's own endpoint for this turn. The provider id is
@@ -648,15 +197,18 @@ async function handleChat(req: express.Request, res: express.Response): Promise<
   // BYOK reasoning strength is resolved into a pi thinkingLevel for this turn;
   // platform models keep their own default (medium when reasoning is supported).
   let thinkingLevel: ThinkingLevelSetting | undefined;
-  if (byok && runtime.kind === "real") {
-    const resolved = await registerByokModel(runtime, byok);
+  let releaseByokLease: () => void = () => {};
+  if (byok && turnRuntime.kind === "real") {
+    const resolved = await registerByokModel(turnRuntime, byok);
     if (resolved.error) {
       res.status(400).json({ type: "error", message: resolved.error });
       return;
     }
     modelRef = resolved.modelRef;
     thinkingLevel = resolved.thinkingLevel;
+    releaseByokLease = acquireByokLease(turnRuntime, modelRef);
   }
+  try {
   // 路由组（magpie 的 routing groups）："group/<id>" 在选型时刻解析成具体成员，
   // 失败的成员进入冷却、后续轮次静默换人；本轮内不换上游（避免重复流式事件）。
   // requestedRef 保留原始组引用，供 FastAPI 按组配置结算积分。
@@ -670,7 +222,7 @@ async function handleChat(req: express.Request, res: express.Response): Promise<
   }
   // 平台模型：管理后台给这个模型配过推理强度就按它跑；BYOK 的档位来自用户
   // 自己那份配置，这里不再覆盖。
-  if (!byok && !thinkingLevel && runtime.kind === "real" && modelRef) {
+  if (!byok && !thinkingLevel && turnRuntime.kind === "real" && modelRef) {
     thinkingLevel = await platformThinkingLevel(modelRef);
   }
   console.log(`[vitaflow-ai] model=${modelRef ?? "-"} thinking=${thinkingLevel ?? "default"}`);
@@ -754,14 +306,17 @@ async function handleChat(req: express.Request, res: express.Response): Promise<
   res.flushHeaders();
 
   const controller = new AbortController();
-  res.on("close", () => controller.abort());
+  // Node 22 在 res.end() 正常结束后也会触发 close：仅在未正常写完时视作客户端断开。
+  res.on("close", () => {
+    if (!res.writableFinished) controller.abort();
+  });
 
   const outcome = await runChat(
     {
       message: userMessage,
       systemPrompt,
       config,
-      runtime,
+      runtime: turnRuntime,
       modelRef,
       userId,
       resumeId,
@@ -777,28 +332,20 @@ async function handleChat(req: express.Request, res: express.Response): Promise<
     (event) => sendEvent(res, event),
     controller.signal,
   );
+  const clientAborted = controller.signal.aborted;
   res.end();
   // 路由记录：失败给成员上冷却，成功清除冷却并刷新会话粘性成员。
   if (requestedRef) {
     if (outcome.failed) noteRoutingFailure(modelRef);
     else noteRoutingSuccess(sessionId ?? undefined, modelRef);
   }
-  // Feature breakdown (admin dashboard): 技能轮次按技能 id 记账，其余算自由对话。
   const feature = skillCommand?.skill.id ?? "chat";
-  // End-of-request billing (ticket 07): hand the aggregated per-model usage to
-  // FastAPI, which settles Flow Points with the same rules as the legacy path.
-  // Faux turns are a local demo — they carry no real provider's usage and must
-  // not be billed (FastAPI would fall back to the default ai_chat rule).
-  // Fire-and-forget: a billing hiccup must never fail a turn the user already
-  // received, but it is still awaited briefly so process shutdown sees it.
   const reportDeps = {
     fetch: globalThis.fetch,
     fastapiBaseUrl: config.fastapiBaseUrl,
     serviceToken: config.serviceToken,
     turnTicket,
   };
-  // 轨迹整包上报（P0）：事件只有个位数，一次 POST 就够；它不影响用户与结算，
-  // 失败只丢分析数据，所以 reportTrace 自带日志、不向链路抛错。
   const tracePayload = turnTrace.snapshot();
   if (tracePayload) await reportTrace(reportDeps, tracePayload);
   const billableUsage = outcome.usage.filter((entry) => entry.provider !== "faux");
@@ -819,7 +366,7 @@ async function handleChat(req: express.Request, res: express.Response): Promise<
     } catch (err) {
       console.error("[vitaflow-ai] usage report failed:", err);
     }
-  } else if (outcome.failed && runtime.kind !== "faux" && !controller.signal.aborted) {
+  } else if (outcome.failed && turnRuntime.kind !== "faux" && !clientAborted) {
     // Failed turn: report it so the admin success rate sees real failures.
     // Client-initiated aborts (user closed the page) are not model failures
     // and stay unrecorded, matching the legacy no-refund-needed rule.
@@ -841,6 +388,9 @@ async function handleChat(req: express.Request, res: express.Response): Promise<
     } catch (err) {
       console.error("[vitaflow-ai] failure report failed:", err);
     }
+  }
+  } finally {
+    releaseByokLease();
   }
 }
 
@@ -869,9 +419,11 @@ async function handleTask(req: express.Request, res: express.Response): Promise<
   const modelRef = typeof req.body?.model === "string" && req.body.model.trim() ? req.body.model.trim() : undefined;
   // 路由组同样支持一次性任务，但没有会话概念，不做粘性（每次任务独立选型）。
   let taskModelRef = modelRef;
+  let requestedTaskRef: string | undefined;
   if (taskModelRef?.startsWith("group/")) {
     const memberRef = await resolveGroupRef(res, taskModelRef);
     if (!memberRef) return;
+    requestedTaskRef = taskModelRef;
     taskModelRef = memberRef;
   }
   const { systemPrompt, message } = buildTaskPrompts(task, inputPayload);
@@ -883,9 +435,24 @@ async function handleTask(req: express.Request, res: express.Response): Promise<
   res.flushHeaders();
 
   const controller = new AbortController();
-  res.on("close", () => controller.abort());
+  res.on("close", () => {
+    if (!res.writableFinished) controller.abort();
+  });
 
-  await runTask({ task, message, systemPrompt, config, runtime, modelRef: taskModelRef }, (event) => sendEvent(res, event), controller.signal);
+  const turnRuntime = runtime;
+  let taskSawError = false;
+  await runTask(
+    { task, message, systemPrompt, config, runtime: turnRuntime, modelRef: taskModelRef },
+    (event) => {
+      if (event.type === "error") taskSawError = true;
+      sendEvent(res, event);
+    },
+    controller.signal,
+  );
+  if (requestedTaskRef && taskModelRef) {
+    if (taskSawError) noteRoutingFailure(taskModelRef);
+    else noteRoutingSuccess(undefined, taskModelRef);
+  }
   res.end();
 }
 
@@ -895,11 +462,20 @@ app.post("/v1/task", (req, res) => void runHandler("task", res, () => handleTask
 // 错误交给它之前注册的中间件。之前完全没有错误中间件，未捕获的错误会落到
 // Express 的默认处理器，响应体是 HTML 堆栈，FastAPI 侧解析不出来。
 app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  console.error("[vitaflow-ai] unhandled express error:", err);
+  const errObj = err as { status?: number; statusCode?: number; type?: string };
   if (res.headersSent) {
     res.end();
     return;
   }
+  if (errObj?.type === "entity.too.large" || errObj?.status === 413 || errObj?.statusCode === 413) {
+    res.status(413).json({ type: "error", message: "请求体超过大小限制" });
+    return;
+  }
+  if (errObj?.type === "entity.parse.failed" || errObj?.status === 400 || errObj?.statusCode === 400) {
+    res.status(400).json({ type: "error", message: "请求体不是合法 JSON" });
+    return;
+  }
+  console.error("[vitaflow-ai] unhandled express error:", err);
   res.status(500).json({ type: "error", message: "AI 服务内部错误" });
 });
 
@@ -919,9 +495,19 @@ let runtime: ChatRuntime;
 
 async function main() {
   runtime = config.provider === "real" ? await createRealRuntime(AGENT_DIR) : await createFauxRuntime();
-  app.listen(config.port, () => {
+  const server = app.listen(config.port, () => {
     console.log(`[vitaflow-ai] listening on :${config.port} provider=${config.provider}`);
   });
+  let shuttingDown = false;
+  const shutdown = (sig: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[vitaflow-ai] received ${sig}, closing gracefully...`);
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(1), 15_000).unref();
+  };
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGINT", () => shutdown("SIGINT"));
 }
 
 main().catch((err) => {

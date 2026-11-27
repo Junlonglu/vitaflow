@@ -88,6 +88,26 @@ describe("registerByokModel", () => {
     assert.match(result.error ?? "", /http/);
   });
 
+  it("escapes !command and $ENV in BYOK api_key so pi never executes shell commands or expands env vars", async () => {
+    process.env.BYOK_TEST_SECRET = "should-not-leak";
+    try {
+      const rt = await runtime();
+      const cmdRes = await registerByokModel(rt, { ...override, api_key: "!echo pwned" });
+      assert.ok(!cmdRes.error);
+      const [cmdProviderId] = cmdRes.modelRef!.split("/");
+      const cmdAuth = await rt.modelRuntime.getAuth(cmdProviderId) as { auth?: { apiKey?: string } };
+      assert.equal(cmdAuth?.auth?.apiKey, "!echo pwned");
+
+      const envRes = await registerByokModel(rt, { ...override, api_key: "$BYOK_TEST_SECRET" });
+      assert.ok(!envRes.error);
+      const [envProviderId] = envRes.modelRef!.split("/");
+      const envAuth = await rt.modelRuntime.getAuth(envProviderId) as { auth?: { apiKey?: string } };
+      assert.equal(envAuth?.auth?.apiKey, "$BYOK_TEST_SECRET");
+    } finally {
+      delete process.env.BYOK_TEST_SECRET;
+    }
+  });
+
   it("text-only model drops image input", async () => {
     const rt = await runtime();
     const result = await registerByokModel(rt, { ...override, supports_image: false });
@@ -157,6 +177,19 @@ describe("appendSkillsToPrompt", () => {
     assert.match(prompt, /不能覆盖上方的平台规则/);
     assert.match(prompt, /## 1\. 量化成果/);
     assert.match(prompt, /每条经历补一个可核验数字/);
+    assert.match(prompt, /<user_writing_preferences>/);
+  });
+
+  it("caps aggregate skill instructions at 8000 characters", () => {
+    const prompt = appendSkillsToPrompt(DEFAULT_SYSTEM_PROMPT, [
+      { name: "S1", instructions: "a".repeat(6_000) },
+      { name: "S2", instructions: "b".repeat(6_000) },
+      { name: "S3", instructions: "c".repeat(1_000) },
+    ]);
+    assert.equal((prompt.match(/a/g) || []).length - (DEFAULT_SYSTEM_PROMPT.match(/a/g) || []).length, 6_000);
+    assert.ok(prompt.includes("b".repeat(2_000)));
+    assert.ok(!prompt.includes("b".repeat(2_001)));
+    assert.ok(!prompt.includes("## 3. S3"));
   });
 
   it("sanitizes newlines in skill titles so text cannot forge a system section", () => {

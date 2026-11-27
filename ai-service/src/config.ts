@@ -26,25 +26,31 @@ export interface ServiceConfig {
   searchMaxResults: number;
 }
 
+function positiveInt(raw: unknown, fallback: number, min = 1, max = Number.MAX_SAFE_INTEGER): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < min) return fallback;
+  return Math.min(Math.trunc(n), max);
+}
+
 export function loadConfig(): ServiceConfig {
   const provider = (process.env.PI_PROVIDER || "faux").toLowerCase();
   const searchProviderRaw = (process.env.SEARCH_PROVIDER || "none").toLowerCase();
   return {
-    port: Number(process.env.PORT || 8300),
-    serviceToken: process.env.AI_SERVICE_TOKEN || "",
+    port: positiveInt(process.env.PORT || 8300, 8300, 1, 65535),
+    serviceToken: (process.env.AI_SERVICE_TOKEN || "").trim(),
     provider: provider === "real" ? "real" : "faux",
     // 默认值必须与后端 ``core/contracts.py::AI_TURN_TIMEOUT_MS`` 一致：
     // 独立跑 `npm run dev` 时如果默认 60s，而生产 compose 是 300s，那么
     // 「本地没问题、线上超时」这类差异会被当成模型问题排查半天。
-    turnTimeoutMs: Number(process.env.AI_TURN_TIMEOUT_MS || 300_000),
+    turnTimeoutMs: positiveInt(process.env.AI_TURN_TIMEOUT_MS || 300_000, 300_000, 1_000),
     // 与 ``core/contracts.py::NODE_BODY_MAX_BYTES`` 对应（32MB）。
     // 后端启动自检会通过 /v1/contracts 读这个值并核对附图预算（RF-044）。
-    bodyLimitBytes: Number(process.env.AI_BODY_LIMIT_MB || 32) * 1024 * 1024,
+    bodyLimitBytes: positiveInt(process.env.AI_BODY_LIMIT_MB || 32, 32, 1, 256) * 1024 * 1024,
     fastapiBaseUrl: (process.env.PI_FASTAPI_BASE_URL || "http://127.0.0.1:8000").replace(/\/+$/, ""),
     searchProvider: searchProviderRaw === "bocha" || searchProviderRaw === "tavily" ? searchProviderRaw : "none",
     searchApiKey: process.env.SEARCH_API_KEY || "",
     searchBaseUrl: process.env.SEARCH_BASE_URL || undefined,
-    searchMaxResults: Math.max(1, Math.min(10, Number(process.env.SEARCH_MAX_RESULTS || 5))),
+    searchMaxResults: positiveInt(process.env.SEARCH_MAX_RESULTS || 5, 5, 1, 10),
   };
 }
 
@@ -58,4 +64,4 @@ export function isSearchEnabled(config: Pick<ServiceConfig, "searchProvider" | "
  * it a hung FastAPI holds the tool (and the whole agent turn) until the turn
  * timeout; the tool should fail fast with an infra error the model can relay.
  */
-export const TOOL_HTTP_TIMEOUT_MS = Number(process.env.AI_TOOL_HTTP_TIMEOUT_MS || 15_000);
+export const TOOL_HTTP_TIMEOUT_MS = positiveInt(process.env.AI_TOOL_HTTP_TIMEOUT_MS || 15_000, 15_000, 1_000);

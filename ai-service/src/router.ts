@@ -24,9 +24,24 @@ export interface ResolvedMember {
 
 const FAILURE_COOLDOWN_MS = 5 * 60_000;
 const STICKY_TTL_MS = 30 * 60_000;
+const MAX_STICKY_SESSIONS = 2_000;
 
 const memberFailureUntil = new Map<string, number>();
 const stickyBySession = new Map<number, { ref: string; at: number }>();
+
+function setSticky(sessionId: number, ref: string, now: number): void {
+  if (stickyBySession.size >= MAX_STICKY_SESSIONS && !stickyBySession.has(sessionId)) {
+    for (const [id, entry] of stickyBySession) {
+      if (now - entry.at >= STICKY_TTL_MS) stickyBySession.delete(id);
+    }
+    if (stickyBySession.size >= MAX_STICKY_SESSIONS) {
+      const oldest = stickyBySession.keys().next().value;
+      if (oldest !== undefined) stickyBySession.delete(oldest);
+    }
+  }
+  stickyBySession.delete(sessionId);
+  stickyBySession.set(sessionId, { ref, at: now });
+}
 const rotateCursor = new Map<string, number>();
 const memberUsageCount = new Map<string, number>();
 
@@ -98,7 +113,7 @@ export function resolveRoutingGroup(
   if (!picked) return { error: `路由组 ${group.id} 没有可用成员` };
   memberUsageCount.set(picked, (memberUsageCount.get(picked) ?? 0) + 1);
   if (sessionId !== undefined && sessionId > 0) {
-    stickyBySession.set(sessionId, { ref: picked, at: now });
+    setSticky(sessionId, picked, now);
   }
   return { ref: picked };
 }
@@ -114,6 +129,6 @@ export function noteRoutingSuccess(sessionId: number | undefined, ref: string, n
   if (ref.startsWith("group/")) return;
   memberFailureUntil.delete(ref);
   if (sessionId !== undefined && sessionId > 0) {
-    stickyBySession.set(sessionId, { ref, at: now });
+    setSticky(sessionId, ref, now);
   }
 }

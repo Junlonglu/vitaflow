@@ -49,7 +49,16 @@ export function createAskUserTool(state: TurnState) {
           details: { ok: false },
         };
       }
-      state.askedQuestions = questions;
+      const existing = state.askedQuestions ?? [];
+      const seen = new Set(existing.map((item) => item.question));
+      const merged = [...existing];
+      for (const item of questions) {
+        if (!seen.has(item.question) && merged.length < MAX_ASKED_QUESTIONS) {
+          seen.add(item.question);
+          merged.push(item);
+        }
+      }
+      state.askedQuestions = merged;
       return {
         content: [{ type: "text", text: `已向用户提出 ${questions.length} 个问题。请结束回合，等用户回答后再继续。` }],
         details: { ok: true, questions },

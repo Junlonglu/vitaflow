@@ -17,6 +17,7 @@ import { createRequire } from "node:module";
 import { BlockedTargetError, isGuardedHost, isPrivateAddress } from "./ssrf.js";
 
 const CACHE_TTL_MS = 5 * 60_000;
+const MAX_CACHE_ENTRIES = 1000;
 
 interface AddressEntry {
   address: string;
@@ -24,6 +25,14 @@ interface AddressEntry {
 }
 
 const cache = new Map<string, { entries: AddressEntry[]; expires: number }>();
+
+function cacheSet(hostname: string, entries: AddressEntry[], expires: number): void {
+  if (cache.size >= MAX_CACHE_ENTRIES && !cache.has(hostname)) {
+    const oldest = cache.keys().next().value;
+    if (oldest) cache.delete(oldest);
+  }
+  cache.set(hostname, { entries, expires });
+}
 const inflight = new Map<string, Promise<AddressEntry[]>>();
 
 const IP_LITERAL_RE = /^(\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f:]+:[0-9a-f:]*)(?:%\w+)?$/i;
@@ -31,7 +40,16 @@ const SYSTEM_FALLBACK_RE = /^(localhost)|(\.(local|internal|lan)$)/i;
 
 function resolveEntries(hostname: string): Promise<AddressEntry[]> {
   const cached = cache.get(hostname);
-  if (cached && cached.expires > Date.now()) return Promise.resolve(cached.entries);
+  if (cached && cached.expires > Date.now()) {
+    if (isGuardedHost(hostname)) {
+      const safe = cached.entries.filter((entry) => !isPrivateAddress(entry.address));
+      if (!safe.length) {
+        return Promise.reject(new BlockedTargetError(`refusing to connect ${hostname} to a private address`));
+      }
+      return Promise.resolve(safe);
+    }
+    return Promise.resolve(cached.entries);
+  }
   const pending = inflight.get(hostname);
   if (pending) return pending;
   const promise = (async () => {
@@ -65,12 +83,12 @@ function resolveEntries(hostname: string): Promise<AddressEntry[]> {
       if (!safe.length) {
         throw new BlockedTargetError(`refusing to connect ${hostname} to a private address`);
       }
-      cache.set(hostname, { entries: safe, expires: Date.now() + CACHE_TTL_MS });
+      cacheSet(hostname, safe, Date.now() + CACHE_TTL_MS);
       return safe;
     }
     const elapsed = Date.now() - startedAt;
     if (elapsed > 1000) console.warn(`[dns] cold resolve ${hostname} took ${elapsed}ms (v4=${v4.length} v6=${v6.length})`);
-    cache.set(hostname, { entries, expires: Date.now() + CACHE_TTL_MS });
+    cacheSet(hostname, entries, Date.now() + CACHE_TTL_MS);
     return entries;
   })().finally(() => inflight.delete(hostname));
   inflight.set(hostname, promise);
@@ -105,6 +123,12 @@ export function installCachedLookup(): void {
       opts = { family: opts };
     }
     if (IP_LITERAL_RE.test(hostname) || SYSTEM_FALLBACK_RE.test(hostname)) {
+      if (isGuardedHost(hostname) && (SYSTEM_FALLBACK_RE.test(hostname) || isPrivateAddress(hostname))) {
+        (callback as unknown as (e: Error) => void)(
+          new BlockedTargetError(`refusing to connect ${hostname} to a private address`),
+        );
+        return;
+      }
       (systemLookup as unknown as (h: string, o: LookupOptions, cb: unknown) => void)(hostname, opts, callback);
       return;
     }
@@ -117,6 +141,14 @@ export function installCachedLookup(): void {
           : opts?.family === "IPv4" ? 4 : opts?.family === "IPv6" ? 6 : undefined;
         const entries = filterFamily(all, wanted);
         if (!entries.length) {
+          if (isGuardedHost(hostname)) {
+            const notFound = Object.assign(new Error(`getaddrinfo ENOTFOUND ${hostname}`), {
+              code: "ENOTFOUND",
+              hostname,
+            });
+            (callback as unknown as (e: Error) => void)(notFound);
+            return;
+          }
           // 该族地址不存在：交回系统解析，让它给出标准 ENOTFOUND/EAI_NODATA
           systemLookup(hostname, opts, callback as never);
           return;
@@ -128,8 +160,8 @@ export function installCachedLookup(): void {
         }
       },
       (err) => {
-        // 策略拒绝必须原样抛给调用方：回落系统解析等于把刚挡下的地址又放行一次。
-        if (err instanceof BlockedTargetError) {
+        // 策略拒绝或受保护的 BYOK 主机绝不回落未过滤的 systemLookup。
+        if (err instanceof BlockedTargetError || isGuardedHost(hostname)) {
           (callback as unknown as (e: Error) => void)(err);
           return;
         }

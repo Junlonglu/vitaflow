@@ -14,19 +14,6 @@ import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent
 import { categoryGuidance, envelopeCategory, fetchFailureDetail, toolHttpSignal } from "./http.js";
 import type { TurnState } from "./state.js";
 
-/** 可修改的顶层模块，顺序即展示顺序。 */
-export const RESUME_SECTIONS = [
-  "basics",
-  "summary",
-  "education",
-  "skills",
-  "work",
-  "projects",
-  "awards",
-  "custom_sections",
-  "layout",
-] as const;
-
 export const SECTION_LABELS: Record<string, string> = {
   basics: "基本信息",
   summary: "个人简介",
@@ -106,7 +93,16 @@ export function toUpdates(changes: ResumeChange[]): Array<{ section: string; pro
 
 export function normalizeFragmentIds(value: unknown): number[] {
   if (!Array.isArray(value)) return [];
-  return value.map((item) => Number(item)).filter((item) => Number.isFinite(item) && item > 0);
+  const seen = new Set<number>();
+  const out: number[] = [];
+  for (const item of value) {
+    const id = Math.trunc(Number(item));
+    if (Number.isInteger(id) && id > 0 && !seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  return out;
 }
 
 /** 累积本轮改动摘要：保序去重，空串/非字符串一律丢掉。 */
@@ -199,6 +195,7 @@ export function createUpdateResumeTool(deps: ResumeToolsDeps): ToolDefinition {
 
       const url = `${deps.fastapiBaseUrl.replace(/\/+$/, "")}/api/ai/service/tool/update-resume`;
       let resp: Response;
+      let rawText: string;
       try {
         resp = await deps.fetch(url, {
           method: "POST",
@@ -217,6 +214,7 @@ export function createUpdateResumeTool(deps: ResumeToolsDeps): ToolDefinition {
           }),
           signal: toolHttpSignal(signal),
         });
+        rawText = await resp.text();
       } catch (err) {
         const detail = fetchFailureDetail(err);
         return {
@@ -230,7 +228,7 @@ export function createUpdateResumeTool(deps: ResumeToolsDeps): ToolDefinition {
         };
       }
 
-      const parsed = jsonOrText(await resp.text(), resp.headers.get("content-type"));
+      const parsed = jsonOrText(rawText, resp.headers.get("content-type"));
       const data = (parsed as { data?: Record<string, unknown> } | null)?.data ?? null;
       if (!resp.ok || !data || data.ok !== true) {
         const reason =

@@ -159,8 +159,9 @@ export function volcPlanOf(provider: CatalogProvider): VolcPlan | null {
     return null;
   }
   const host = url.hostname.toLowerCase();
-  if (!(host.startsWith("ark.") && host.endsWith(".volces.com"))) return null;
-  const region = host.split(".")[1] || "cn-beijing";
+  if (!(host === "ark.volces.com" || (host.startsWith("ark.") && host.endsWith(".volces.com")))) return null;
+  const parts = host.split(".");
+  const region = parts.length >= 4 && parts[1] && parts[1] !== "volces" ? parts[1] : "cn-beijing";
   const path = `${url.pathname.replace(/\/+$/, "")}/`;
   if (path.startsWith("/api/coding/")) return { action: "GetCodingPlanUsage", plan: "Coding Plan", region };
   if (path.startsWith("/api/plan/")) return { action: "GetAFPUsage", plan: "Agent Plan", region };
@@ -603,7 +604,7 @@ async function tencentPlanCards(secretId: string, secretKey: string, region: str
     const window = tcPlanWindow(detail);
     let statusNote: string | null = null;
     if (detail.Status && detail.Status.toLowerCase() !== "enable") {
-      const reason = detail.StopReason && !["NORMAL", "none"].includes(detail.StopReason.toLowerCase()) ? `, ${detail.StopReason}` : "";
+      const reason = detail.StopReason && !["normal", "none"].includes(detail.StopReason.toLowerCase()) ? `, ${detail.StopReason}` : "";
       statusNote = `${detail.Status}${reason}`;
     }
     entries.push({
@@ -655,7 +656,8 @@ export async function queryPlanUsage(
   if (!detected) {
     return { vendor: "volcengine", plan: "", region: "", needs_access_key: false, plans: [], as_of: new Date(nowFn()).toISOString(), stale: false, error: null };
   }
-  const cached = planCache.get(providerKey);
+  const cacheKey = `${providerKey}|${provider.baseUrl ?? ""}|${provider.access_key_id ?? ""}`;
+  const cached = planCache.get(cacheKey);
   const now = nowFn();
   if (cached && now - cached.at < CACHE_TTL_MS) return cached.result;
 
@@ -701,7 +703,7 @@ export async function queryPlanUsage(
       plans = await tencentPlanCards(ak, sk, detected.region);
     }
     const result: PlanUsageResult = { ...base, plans };
-    planCache.set(providerKey, { result, at: now });
+    planCache.set(cacheKey, { result, at: now });
     return result;
   } catch (err) {
     if (cached) return { ...cached.result, stale: true, error: `刷新失败（显示上次读数）：${(err as Error).message}` };

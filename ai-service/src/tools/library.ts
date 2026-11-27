@@ -56,23 +56,25 @@ export function createLibraryTools(deps: LibraryToolsDeps): ToolDefinition[] {
     execute: async (_id, params: { query?: string; kind?: string; limit?: number }, signal): Promise<ToolResult> => {
       const query = String(params?.query ?? "").trim();
       const kind = String(params?.kind ?? "").trim();
-      const limit = Math.max(1, Math.min(Number(params?.limit) || 6, 20));
+      const limit = Math.max(1, Math.min(Math.trunc(Number(params?.limit) || 6), 20));
       const url =
         `${base}/api/ai/service/tool/info-fragments/search?user_id=${deps.userId}` +
         `&query=${encodeURIComponent(query)}&kinds=${encodeURIComponent(kind)}&limit=${limit}`;
       let resp: Response;
+      let rawText: string;
       try {
         resp = await deps.fetch(url, {
           headers: { "X-AI-Service-Token": deps.serviceToken, "X-Turn-Ticket": deps.turnTicket },
           signal: toolHttpSignal(signal),
         });
+        rawText = await resp.text();
       } catch (err) {
         return {
           content: [{ type: "text", text: `信息库暂时读不到（${fetchFailureDetail(err)}）。${categoryGuidance("infra")}` }],
           details: { ok: false, category: "infra" },
         };
       }
-      const parsed = jsonOrText(await resp.text(), resp.headers.get("content-type"));
+      const parsed = jsonOrText(rawText, resp.headers.get("content-type"));
       const data = (parsed as { data?: Record<string, unknown> } | null)?.data ?? null;
       if (!resp.ok || !data || data.ok !== true) {
         return {
@@ -126,6 +128,7 @@ export function createLibraryTools(deps: LibraryToolsDeps): ToolDefinition[] {
         };
       }
       let resp: Response;
+      let rawText: string;
       try {
         resp = await deps.fetch(`${base}/api/ai/service/tool/info-fragments/propose`, {
           method: "POST",
@@ -133,13 +136,14 @@ export function createLibraryTools(deps: LibraryToolsDeps): ToolDefinition[] {
           body: JSON.stringify({ user_id: deps.userId, resume_id: deps.resumeId, fragments: items }),
           signal: toolHttpSignal(signal),
         });
+        rawText = await resp.text();
       } catch (err) {
         return {
           content: [{ type: "text", text: `信息库暂时写不了（${fetchFailureDetail(err)}）。${categoryGuidance("infra")}` }],
           details: { ok: false, category: "infra" },
         };
       }
-      const parsed = jsonOrText(await resp.text(), resp.headers.get("content-type"));
+      const parsed = jsonOrText(rawText, resp.headers.get("content-type"));
       const data = (parsed as { data?: Record<string, unknown> } | null)?.data ?? null;
       if (!resp.ok || !data || data.ok !== true) {
         const reason =
@@ -154,7 +158,11 @@ export function createLibraryTools(deps: LibraryToolsDeps): ToolDefinition[] {
       }
       const pending = Array.isArray(data.pending_info_fragments) ? data.pending_info_fragments : [];
       const issues = Array.isArray(data.issues) ? data.issues.filter((item) => typeof item === "string") : [];
-      deps.state.pendingFragments = pending as Array<Record<string, unknown>>;
+      // 同一回合多次调用 save_library 时累积合并，不覆盖前一次整理出的待确认条目。
+      deps.state.pendingFragments = [
+        ...(deps.state.pendingFragments ?? []),
+        ...(pending as Array<Record<string, unknown>>),
+      ];
       const summary = pending
         .map((item) => String((item as Record<string, unknown>).title ?? ""))
         .filter(Boolean)

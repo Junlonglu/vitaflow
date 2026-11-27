@@ -10,11 +10,12 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from threading import Lock
+from threading import Lock, Semaphore
 from typing import Iterator, Union
 from urllib.parse import unquote, urlparse
 from uuid import uuid4
 
+import httpx
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
@@ -23,8 +24,12 @@ from app.core.config import settings
 from app.core.url_guard import probe_public_url
 from app.models.export_record import ExportRecord
 from app.models.resume import Resume
-from app.services.preview_service import render_resume_html
-from app.services.storage.storage_service import read_uploaded_file
+from app.services.preview_service import ALLOWED_FONT_FILES, render_resume_html
+from app.services.storage.storage_service import (
+    is_allowed_object_name,
+    is_private_object_name,
+    read_uploaded_file,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -42,6 +47,8 @@ PDF_RESOURCE_TIMEOUT = 3
 # 被导出过的简历都会在进程里永久留一条，长期运行只增不减。
 _pdf_locks: dict[str, tuple[Lock, int]] = {}
 _pdf_locks_guard = Lock()
+# 全局 Chromium 并发渲染上限：避免不同简历同时导出把容器内存打爆。
+_CHROMIUM_RENDER_SEMAPHORE = Semaphore(3)
 
 
 @contextmanager
@@ -427,10 +434,58 @@ def _blank_image(url: str) -> dict:
     return {"string": _BLANK_IMAGE, "mime_type": "image/png", "redirected_url": url}
 
 
+_MAX_EXTERNAL_ASSET_BYTES = 5 * 1024 * 1024
+_ALLOWED_EXTERNAL_MIME_PREFIXES = ("image/", "font/", "application/font-", "application/octet-stream")
+
+
+def _local_font_asset_path(url: str) -> Path | None:
+    """识别本服务的白名单字体资源 URL，直接从本地 static/fonts 读取，避免误打对象存储。"""
+    file_name = _object_name_from_base_url(url, settings.pdf_base_url, "api/files/font-assets")
+    if not file_name or "/" in file_name or "\\" in file_name or ".." in file_name:
+        return None
+    if file_name not in ALLOWED_FONT_FILES:
+        return None
+    fonts_dir = (settings.backend_root / "app" / "static" / "fonts").resolve()
+    file_path = (fonts_dir / file_name).resolve()
+    if not file_path.is_relative_to(fonts_dir) or not file_path.is_file():
+        return None
+    return file_path
+
+
+def _fetch_public_asset_bytes(url: str) -> tuple[bytes, str] | None:
+    """在 Python 侧受控拉取公网静态资源：禁 302 跳转、限大小与类型，防重定向 SSRF。"""
+    if not _is_renderable_asset(url):
+        return None
+    try:
+        with httpx.Client(timeout=PDF_RESOURCE_TIMEOUT, follow_redirects=False) as client:
+            with client.stream("GET", url) as response:
+                if response.status_code != 200:
+                    return None
+                content_type = (response.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+                if content_type and not content_type.startswith(_ALLOWED_EXTERNAL_MIME_PREFIXES):
+                    return None
+                chunks: list[bytes] = []
+                total = 0
+                for chunk in response.iter_bytes():
+                    total += len(chunk)
+                    if total > _MAX_EXTERNAL_ASSET_BYTES:
+                        return None
+                    chunks.append(chunk)
+                return b"".join(chunks), content_type or "application/octet-stream"
+    except Exception:
+        logger.warning("PDF 渲染拉取外部资源失败", exc_info=True)
+        return None
+
+
 def _pdf_url_fetcher(url: str):
-    _, default_url_fetcher = _get_weasyprint()
+    font_path = _local_font_asset_path(url)
+    if font_path is not None:
+        return {"string": font_path.read_bytes(), "mime_type": "font/woff2", "redirected_url": url}
     object_name = _get_uploaded_object_name(url)
     if object_name:
+        if not is_allowed_object_name(object_name) or is_private_object_name(object_name):
+            logger.warning("PDF 渲染拒绝读取非公开或非法对象：%s", object_name)
+            return _blank_image(url)
         try:
             content, content_type = read_uploaded_file(object_name)
             return {"string": content, "mime_type": content_type, "redirected_url": url}
@@ -439,20 +494,40 @@ def _pdf_url_fetcher(url: str):
             # 等于把 SSRF 从另一个口子放回来。
             logger.warning("PDF 渲染读取上传对象失败：%s", object_name, exc_info=True)
             return _blank_image(url)
-    if not _is_renderable_asset(url):
+    scheme = urlparse((url or "").strip()).scheme
+    if scheme in _OFFLINE_SCHEMES:
+        _, default_url_fetcher = _get_weasyprint()
+        return _fetch_external_url(url, default_url_fetcher)
+    fetched = _fetch_public_asset_bytes(url)
+    if fetched is None:
         return _blank_image(url)
-    return _fetch_external_url(url, default_url_fetcher)
+    content, content_type = fetched
+    return {"string": content, "mime_type": content_type, "redirected_url": url}
 
 
 def _fulfill_uploaded_file_route(route) -> None:
     url = route.request.url
+    font_path = _local_font_asset_path(url)
+    if font_path is not None:
+        route.fulfill(status=200, body=font_path.read_bytes(), content_type="font/woff2")
+        return
     object_name = _get_uploaded_object_name(url)
     if not object_name:
-        if _is_renderable_asset(url):
+        scheme = urlparse((url or "").strip()).scheme
+        if scheme in _OFFLINE_SCHEMES:
             route.continue_()
+            return
+        fetched = _fetch_public_asset_bytes(url)
+        if fetched is not None:
+            content, content_type = fetched
+            route.fulfill(status=200, body=content, content_type=content_type)
         else:
             _reject_asset(url)
             route.abort()
+        return
+    if not is_allowed_object_name(object_name) or is_private_object_name(object_name):
+        logger.warning("PDF 渲染拒绝读取非公开或非法对象：%s", object_name)
+        route.abort()
         return
     try:
         content, content_type = read_uploaded_file(object_name)
@@ -555,27 +630,28 @@ def _render_pdf_with_chromium(html: str, file_path: Path) -> None:
     if settings.pdf_chromium_executable_path:
         launch_options["executable_path"] = settings.pdf_chromium_executable_path
 
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(**launch_options)
-        try:
-            page = browser.new_page(viewport={"width": 1280, "height": 1800})
-            page.route("**/*", _fulfill_uploaded_file_route)
-            page.emulate_media(media="screen")
-            page.set_content(html, wait_until="load", timeout=settings.pdf_render_timeout_ms)
-            page.wait_for_load_state("networkidle", timeout=settings.pdf_render_timeout_ms)
-            page.evaluate("() => document.fonts ? document.fonts.ready.then(() => true) : true")
-            page.evaluate(PAGINATION_SCRIPT)
-            page.evaluate(PAGED_EXPORT_SCRIPT)
-            page.emulate_media(media="print")
-            page.pdf(
-                path=str(file_path),
-                format="A4",
-                print_background=True,
-                prefer_css_page_size=True,
-                margin={"top": "0", "right": "0", "bottom": "0", "left": "0"},
-            )
-        finally:
-            browser.close()
+    with _CHROMIUM_RENDER_SEMAPHORE:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(**launch_options)
+            try:
+                page = browser.new_page(viewport={"width": 1280, "height": 1800})
+                page.route("**/*", _fulfill_uploaded_file_route)
+                page.emulate_media(media="screen")
+                page.set_content(html, wait_until="load", timeout=settings.pdf_render_timeout_ms)
+                page.wait_for_load_state("networkidle", timeout=settings.pdf_render_timeout_ms)
+                page.evaluate("() => document.fonts ? document.fonts.ready.then(() => true) : true")
+                page.evaluate(PAGINATION_SCRIPT)
+                page.evaluate(PAGED_EXPORT_SCRIPT)
+                page.emulate_media(media="print")
+                page.pdf(
+                    path=str(file_path),
+                    format="A4",
+                    print_background=True,
+                    prefer_css_page_size=True,
+                    margin={"top": "0", "right": "0", "bottom": "0", "left": "0"},
+                )
+            finally:
+                browser.close()
 
 
 def _render_pdf_file(renderer: str, html: str, file_path: Path) -> None:
@@ -641,23 +717,29 @@ def get_pdf_path(resume: Union[Resume, ResumeRenderSource]) -> Path:
             absolute_assets=True,
         )
         errors = []
+        rendered_path: Path | None = None
         for renderer, file_path in candidates:
             tmp_path = file_path.with_suffix(f".{uuid4().hex}.tmp")
             try:
                 _render_pdf_file(renderer, html, tmp_path)
                 tmp_path.replace(file_path)
-                _cleanup_old_cached_pdfs(source.id, file_path)
-                return file_path
+                rendered_path = file_path
+                break
             except Exception as exc:
+                logger.warning("PDF 渲染器 %s 执行失败", renderer, exc_info=True)
                 errors.append(f"{renderer}: {exc}")
             finally:
                 tmp_path.unlink(missing_ok=True)
 
-    raise HTTPException(status_code=500, detail=f"PDF 生成失败：{'；'.join(errors)}")
+        if rendered_path is not None:
+            try:
+                _cleanup_old_cached_pdfs(source.id, rendered_path)
+            except OSError:
+                logger.warning("清理旧 PDF 缓存失败：resume_id=%s", source.id, exc_info=True)
+            return rendered_path
 
-
-def render_pdf_bytes(resume: Union[Resume, ResumeRenderSource]) -> bytes:
-    return get_pdf_path(resume).read_bytes()
+    detail = "PDF 生成失败，请稍后重试" if settings.is_production else f"PDF 生成失败：{'；'.join(errors)}"
+    raise HTTPException(status_code=500, detail=detail)
 
 
 def export_pdf(db: Session, user_id: int, resume: Resume) -> Path:

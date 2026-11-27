@@ -70,6 +70,8 @@ def append_signature(url: str, object_name: str, *, ttl_seconds: int | None = No
     """把签名拼到 URL 上；已带 `sig=` 的不重复签。"""
     if not url:
         return url
+    if f"?{SIG_PARAM}=" in url or f"&{SIG_PARAM}=" in url:
+        return url
     query = signed_query(object_name, ttl_seconds=ttl_seconds)
     separator = "&" if "?" in url else "?"
     return f"{url}{separator}{query}"

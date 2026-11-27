@@ -82,10 +82,6 @@ def _avatar_query(db: Session, user_id: int):
     )
 
 
-def count_avatars(db: Session, user_id: int) -> int:
-    return _avatar_query(db, user_id).count()
-
-
 def usage_counts(db: Session, user_id: int) -> dict[str, int]:
     """对象名 → 有多少份简历正在用它。
 
@@ -126,12 +122,6 @@ def list_avatars(db: Session, user_id: int) -> dict[str, Any]:
         "total": len(rows),
         "limit": MAX_AVATARS_PER_USER,
     }
-
-
-def latest_object_name(db: Session, user_id: int) -> str:
-    """最近上传的一张，用于「新建简历时先带上默认头像」这类需要兜底的场景。"""
-    row = _avatar_query(db, user_id).order_by(UploadedFile.create_time.desc(), UploadedFile.id.desc()).first()
-    return row.object_name if row else ""
 
 
 def delete_avatar(db: Session, user_id: int, avatar_id: int) -> None:

@@ -91,6 +91,21 @@ register_exception_handlers(app)
 
 
 @app.middleware("http")
+async def security_headers_middleware(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    content_type = (response.headers.get("content-type") or "").lower()
+    if content_type.startswith("text/html"):
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data: https: http:; font-src 'self' data:;",
+        )
+    return response
+
+
+@app.middleware("http")
 async def log_requests(request: Request, call_next):
     if not settings.log_access_enabled:
         return await call_next(request)

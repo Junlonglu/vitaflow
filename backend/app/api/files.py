@@ -8,6 +8,7 @@ from app.core.response import success
 from app.core.security import get_current_admin, get_current_user, user_from_token
 from app.core.signed_url import verify_signature
 from app.models.user import User
+from app.services.preview_service import ALLOWED_FONT_FILES
 from app.services.storage.storage_service import (
     is_allowed_object_name,
     is_private_object_name,
@@ -50,9 +51,17 @@ def upload_ai_chat_image_file(
 
 @router.get("/font-assets/{file_name}")
 def get_font_asset(file_name: str):
-    safe_name = file_name.rsplit("/", 1)[-1]
-    file_path = settings.backend_root / "app" / "static" / "fonts" / safe_name
-    if safe_name != file_name or not file_path.is_file():
+    if (
+        not file_name
+        or "/" in file_name
+        or "\\" in file_name
+        or ".." in file_name
+        or file_name not in ALLOWED_FONT_FILES
+    ):
+        raise HTTPException(status_code=404, detail="字体文件不存在")
+    fonts_dir = (settings.backend_root / "app" / "static" / "fonts").resolve()
+    file_path = (fonts_dir / file_name).resolve()
+    if not file_path.is_relative_to(fonts_dir) or not file_path.is_file():
         raise HTTPException(status_code=404, detail="字体文件不存在")
     return FileResponse(file_path, media_type="font/woff2")
 

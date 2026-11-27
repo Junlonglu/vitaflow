@@ -15,6 +15,7 @@ from app.core.response import success
 from app.core.throttle import (
     clear as clear_throttle,
     failure_count,
+    hit as hit_throttle,
     lock_remaining_minutes,
     record_failure,
 )
@@ -50,7 +51,14 @@ def get_user_agreement(db: Session = Depends(get_db)):
 
 
 @router.post("/verification-code")
-def send_verification_code(payload: SendVerificationCodeRequest, db: Session = Depends(get_db)):
+def send_verification_code(
+    payload: SendVerificationCodeRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    client_ip = get_client_ip(request)
+    if client_ip and hit_throttle("email_code_ip", client_ip, 20, 3600):
+        raise AppException("验证码发送过于频繁，请稍后再试", 429)
     email = normalize_email(payload.email)
     if db.scalar(select(User.id).where(func.lower(User.email) == email)):
         raise AppException("该邮箱已注册", 409)
@@ -62,8 +70,12 @@ def send_verification_code(payload: SendVerificationCodeRequest, db: Session = D
 @router.post("/password-reset-code")
 def send_password_reset_verification_code(
     payload: SendVerificationCodeRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ):
+    client_ip = get_client_ip(request)
+    if client_ip and hit_throttle("email_code_ip", client_ip, 20, 3600):
+        raise AppException("验证码发送过于频繁，请稍后再试", 429)
     email = normalize_email(payload.email)
     user = db.scalar(select(User).where(func.lower(User.email) == email))
     if not user:
@@ -156,19 +168,32 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
 
 
 @router.post("/reset-password")
-def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db)):
+def reset_password(payload: ResetPasswordRequest, request: Request, db: Session = Depends(get_db)):
+    client_ip = get_client_ip(request)
+    if client_ip and failure_count("reset_pwd_ip", client_ip) >= 20:
+        raise AppException("密码重置尝试过于频繁，请稍后再试", 429)
     email = normalize_email(payload.email)
     lock_token = verification_code_service.acquire_password_reset_lock(email)
     try:
         user = db.scalar(select(User).where(func.lower(User.email) == email))
         if not user:
+            if client_ip:
+                record_failure("reset_pwd_ip", client_ip, 900)
             raise AppException("该邮箱尚未注册", 400)
         if user.status != "active":
+            if client_ip:
+                record_failure("reset_pwd_ip", client_ip, 900)
             raise AppException("账号已被停用", 403)
+        # 必须先校验验证码，再与原密码比对，否则未授权攻击者可用任意假码无限探测原密码。
+        try:
+            verification_code_service.verify_password_reset_code(email, payload.verification_code)
+        except AppException:
+            if client_ip:
+                record_failure("reset_pwd_ip", client_ip, 900)
+            raise
         if verify_password(payload.new_password, user.password_hash):
             raise AppException("新密码不能与原密码相同", 400)
 
-        verification_code_service.verify_password_reset_code(email, payload.verification_code)
         user.password_hash = get_password_hash(payload.new_password)
         # 重置密码的人未必是账号主人（可能是被盗后找回），所以连当前登录的
         # 会话一起踢掉：所有旧 token 的 tv 都会对不上。
@@ -197,7 +222,11 @@ def update_profile(
     if exists:
         raise AppException("用户名已存在", 409)
     current_user.username = username
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise AppException("用户名已存在", 409) from exc
     db.refresh(current_user)
     return success(UserOut.model_validate(current_user).model_dump(), "用户名已更新")
 
@@ -208,8 +237,14 @@ def change_password(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    identity = str(current_user.id)
+    if failure_count("change_pwd", identity) >= settings.auth_login_max_attempts:
+        minutes = lock_remaining_minutes("change_pwd", identity)
+        raise AppException(f"密码校验失败次数过多，请 {minutes} 分钟后再试", 429)
     if not verify_password(payload.current_password, current_user.password_hash):
+        record_failure("change_pwd", identity, settings.auth_login_lock_seconds)
         raise AppException("当前密码错误", 400)
+    clear_throttle("change_pwd", identity)
     if payload.current_password == payload.new_password:
         raise AppException("新密码不能与当前密码相同", 400)
     current_user.password_hash = get_password_hash(payload.new_password)

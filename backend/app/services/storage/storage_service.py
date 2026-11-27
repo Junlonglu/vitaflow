@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timezone
+from functools import lru_cache
 from io import BytesIO
 from typing import Iterator
 from uuid import uuid4
@@ -8,6 +10,7 @@ from uuid import uuid4
 from fastapi import UploadFile
 from fastapi.responses import StreamingResponse
 from minio import Minio
+from minio.error import S3Error
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -135,12 +138,22 @@ def _stream_cache_headers(object_name: str) -> dict[str, str]:
     }
 
 
-def get_minio_client() -> Minio:
+@lru_cache(maxsize=4)
+def _cached_minio_client(endpoint: str, access_key: str, secret_key: str, secure: bool) -> Minio:
     return Minio(
+        endpoint,
+        access_key=access_key,
+        secret_key=secret_key,
+        secure=secure,
+    )
+
+
+def get_minio_client() -> Minio:
+    return _cached_minio_client(
         settings.minio_endpoint,
-        access_key=settings.minio_access_key,
-        secret_key=settings.minio_secret_key,
-        secure=settings.minio_secure,
+        settings.minio_access_key,
+        settings.minio_secret_key,
+        bool(settings.minio_secure),
     )
 
 
@@ -209,10 +222,22 @@ def read_upload_within_limit(file: UploadFile, message: str) -> bytes:
     return b"".join(chunks)
 
 
+def _validate_image_magic(content: bytes, content_type: str, message: str) -> None:
+    """校验真实文件头魔数，拒绝将 HTML/SVG/脚本伪装成 image/* 上传。"""
+    if content_type == "image/png" and content.startswith(b"\x89PNG\r\n\x1a\n"):
+        return
+    if content_type == "image/jpeg" and content.startswith(b"\xff\xd8\xff"):
+        return
+    if content_type == "image/webp" and len(content) >= 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP":
+        return
+    raise AppException(message, 400)
+
+
 def upload_avatar(db: Session, user_id: int, file: UploadFile) -> dict[str, str]:
     if file.content_type not in ALLOWED_TYPES:
         raise AppException("头像仅支持 jpg、jpeg、png、webp", 400)
     content = read_upload_within_limit(file, f"头像不能超过 {MAX_SIZE_MB}MB")
+    _validate_image_magic(content, file.content_type, "头像文件内容与格式不匹配，仅支持有效 jpg、png、webp 图片")
     existing = (
         db.query(UploadedFile)
         .filter(UploadedFile.user_id == user_id, UploadedFile.file_type == "avatar")
@@ -242,7 +267,7 @@ def upload_avatar(db: Session, user_id: int, file: UploadFile) -> dict[str, str]
         )
     )
     db.commit()
-    # 返回给浏览器的是签名 URL：前端不再需要把登录 token 拼进图片地址。
+    # 对话图片是私有对象：返回给浏览器的是短时效签名 URL，无需在 <img> 拼登录 token。
     return {"url": sign_private_url(url, object_name), "object_name": object_name, "provider": _provider()}
 
 
@@ -250,6 +275,7 @@ def upload_announcement_image(db: Session, user_id: int, file: UploadFile) -> di
     if file.content_type not in ALLOWED_TYPES:
         raise AppException("公告图片仅支持 jpg、jpeg、png、webp", 400)
     content = read_upload_within_limit(file, f"公告图片不能超过 {MAX_SIZE_MB}MB")
+    _validate_image_magic(content, file.content_type, "公告图片文件内容与格式不匹配，仅支持有效 jpg、png、webp 图片")
 
     suffix = ALLOWED_TYPES[file.content_type]
     object_name = f"announcement/{uuid4().hex}{suffix}"
@@ -271,13 +297,15 @@ def upload_announcement_image(db: Session, user_id: int, file: UploadFile) -> di
         )
     )
     db.commit()
-    return {"url": url, "object_name": object_name, "provider": _provider()}
+    # 对话图片是私有对象：返回给浏览器的是短时效签名 URL，无需在 <img> 拼登录 token。
+    return {"url": sign_private_url(url, object_name), "object_name": object_name, "provider": _provider()}
 
 
 def upload_ai_chat_image(db: Session, user_id: int, file: UploadFile) -> dict[str, str]:
     if file.content_type not in ALLOWED_TYPES:
         raise AppException("AI 对话图片仅支持 jpg、jpeg、png、webp", 400)
     content = read_upload_within_limit(file, f"AI 对话图片不能超过 {MAX_SIZE_MB}MB")
+    _validate_image_magic(content, file.content_type, "AI 对话图片文件内容与格式不匹配，仅支持有效 jpg、png、webp 图片")
 
     suffix = ALLOWED_TYPES[file.content_type]
     object_name = f"ai-chat/{user_id}_{uuid4().hex}{suffix}"
@@ -299,7 +327,8 @@ def upload_ai_chat_image(db: Session, user_id: int, file: UploadFile) -> dict[st
         )
     )
     db.commit()
-    return {"url": url, "object_name": object_name, "provider": _provider()}
+    # 对话图片是私有对象：返回给浏览器的是短时效签名 URL，无需在 <img> 拼登录 token。
+    return {"url": sign_private_url(url, object_name), "object_name": object_name, "provider": _provider()}
 
 
 def sign_private_url(url: str, object_name: str) -> str:
@@ -326,19 +355,37 @@ def _iter_oss_object(obj) -> Iterator[bytes]:
             close()
 
 
+def _iter_minio_object(response) -> Iterator[bytes]:
+    try:
+        yield from response.stream(CHUNK_SIZE)
+    finally:
+        response.close()
+        response.release_conn()
+
+
 def stream_uploaded_file(object_name: str) -> StreamingResponse:
     # 对象名来自 URL 路径，必须先过业务前缀白名单：否则可以拿任意桶内 key
     # （包括其他模块写的对象）走这个公开代理。
     if not is_allowed_object_name(object_name):
         raise AppException("文件不存在", 404)
     if _provider() == "aliyun_oss":
-        obj = get_aliyun_oss_bucket().get_object(object_name)
+        try:
+            obj = get_aliyun_oss_bucket().get_object(object_name)
+        except Exception as exc:
+            if getattr(exc, "status", None) == 404 or getattr(exc, "code", None) == "NoSuchKey":
+                raise AppException("文件不存在", 404) from exc
+            raise
         content_type = getattr(obj, "headers", {}).get("Content-Type", "application/octet-stream")
         return StreamingResponse(_iter_oss_object(obj), media_type=content_type, headers=_stream_cache_headers(object_name))
 
-    response = get_minio_client().get_object(settings.minio_bucket, object_name)
+    try:
+        response = get_minio_client().get_object(settings.minio_bucket, object_name)
+    except S3Error as exc:
+        if exc.code in {"NoSuchKey", "NoSuchBucket", "NoSuchObject"}:
+            raise AppException("文件不存在", 404) from exc
+        raise
     return StreamingResponse(
-        response.stream(CHUNK_SIZE),
+        _iter_minio_object(response),
         media_type=response.headers.get("Content-Type", "application/octet-stream"),
         headers=_stream_cache_headers(object_name),
     )
@@ -346,7 +393,12 @@ def stream_uploaded_file(object_name: str) -> StreamingResponse:
 
 def read_uploaded_file(object_name: str) -> tuple[bytes, str]:
     if _provider() == "aliyun_oss":
-        obj = get_aliyun_oss_bucket().get_object(object_name)
+        try:
+            obj = get_aliyun_oss_bucket().get_object(object_name)
+        except Exception as exc:
+            if getattr(exc, "status", None) == 404 or getattr(exc, "code", None) == "NoSuchKey":
+                raise AppException("文件不存在", 404) from exc
+            raise
         try:
             content = obj.read()
             content_type = getattr(obj, "headers", {}).get("Content-Type", "application/octet-stream")
@@ -356,7 +408,12 @@ def read_uploaded_file(object_name: str) -> tuple[bytes, str]:
             if callable(close):
                 close()
 
-    response = get_minio_client().get_object(settings.minio_bucket, object_name)
+    try:
+        response = get_minio_client().get_object(settings.minio_bucket, object_name)
+    except S3Error as exc:
+        if exc.code in {"NoSuchKey", "NoSuchBucket", "NoSuchObject"}:
+            raise AppException("文件不存在", 404) from exc
+        raise
     try:
         return response.read(), response.headers.get("Content-Type", "application/octet-stream")
     finally:
@@ -378,9 +435,20 @@ def list_object_names(prefix: str, *, before) -> list[str]:
     try:
         if _provider() == "aliyun_oss":
             bucket = get_aliyun_oss_bucket()
-            for item in bucket.list_objects(prefix=prefix, max_keys=1000).object_list or []:
-                if item.last_modified < before:
-                    names.append(item.key)
+            marker = ""
+            while True:
+                page = bucket.list_objects(prefix=prefix, marker=marker, max_keys=1000)
+                for item in page.object_list or []:
+                    modified = item.last_modified
+                    if isinstance(modified, (int, float)):
+                        modified = datetime.fromtimestamp(modified, tz=timezone.utc).replace(tzinfo=None)
+                    elif isinstance(modified, datetime) and modified.tzinfo is not None:
+                        modified = modified.replace(tzinfo=None)
+                    if modified is not None and modified < before:
+                        names.append(item.key)
+                if not getattr(page, "is_truncated", False) or not getattr(page, "next_marker", ""):
+                    break
+                marker = page.next_marker
             return names
         client = get_minio_client()
         for item in client.list_objects(settings.minio_bucket, prefix=prefix, recursive=True):

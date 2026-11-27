@@ -55,15 +55,29 @@ def record_failure(scope: str, identity: str, window_seconds: int) -> int:
         return 0
 
 
+_FIXED_WINDOW_LUA = """
+local count = redis.call('INCR', KEYS[1])
+if count == 1 then
+    redis.call('EXPIRE', KEYS[1], ARGV[1])
+end
+return count
+"""
+
+
 def hit(scope: str, identity: str, limit: int, window_seconds: int) -> bool:
     """记一次请求并返回是否已超限；用于给公开端点加基本速率。
 
     与 ``record_failure`` 的区别是「成功也计数」：公开可枚举入口（如
     ``/shares/{token}``）没有账号可锁，需要的是每 IP 的请求上限而不是失败
-    次数。同样 fail-open——Redis 故障时放行，不把公开页面一起拖死。
+    次数。采用固定窗口（仅首次计数设置 TTL），避免持续请求无限续期。
+    同样 fail-open——Redis 故障时放行，不把公开页面一起拖死。
     """
     key = _key(scope, identity)
     try:
+        eval_fn = getattr(redis_client, "eval", None)
+        if callable(eval_fn):
+            count = eval_fn(_FIXED_WINDOW_LUA, 1, key, int(window_seconds))
+            return int(count or 0) > limit
         with redis_client.pipeline(transaction=True) as pipe:
             pipe.incr(key)
             pipe.expire(key, window_seconds)

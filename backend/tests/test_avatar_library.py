@@ -171,7 +171,7 @@ class AvatarUploadCapTest(unittest.TestCase):
         db = _session()
         for index in range(MAX_AVATARS_PER_USER):
             _add_avatar(db, 1, f"avatar/1_{index}.jpg")
-        fake = SimpleNamespace(content_type="image/jpeg", file=io.BytesIO(b"x"), filename="a.jpg")
+        fake = SimpleNamespace(content_type="image/jpeg", file=io.BytesIO(b"\xff\xd8\xff\xe0test"), filename="a.jpg")
         with self.assertRaises(AppException) as ctx:
             upload_avatar(db, 1, fake)
         self.assertEqual(ctx.exception.code, 400)

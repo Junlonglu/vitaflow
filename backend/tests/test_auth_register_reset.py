@@ -178,6 +178,8 @@ class ResetPasswordTest(unittest.TestCase):
 
             vcs.verify_password_reset_code.side_effect = AppException("验证码错误或已过期", 400)
         with (
+            patch("app.api.auth.failure_count", return_value=0),
+            patch("app.api.auth.record_failure", return_value=1),
             patch("app.api.auth.verification_code_service", vcs),
             patch("app.api.auth.verify_password", return_value=same_password),
             patch("app.api.auth.get_password_hash", return_value="new-hash"),
@@ -207,7 +209,8 @@ class ResetPasswordTest(unittest.TestCase):
         self.assertEqual(resp.status_code, 400)
         self.assertIn("不能与原密码相同", resp.json()["message"])
         self.assertEqual(db.commits, 0)
-        vcs.verify_password_reset_code.assert_not_called()
+        # 安全加固：必须先验验证码再比对原密码，防止未登录密码探测 Oracle。
+        vcs.verify_password_reset_code.assert_called_once_with("user@example.com", "654321")
 
     def test_unregistered_email_is_400(self):
         resp, _, _ = self._run(None)
@@ -232,21 +235,30 @@ class ResetPasswordTest(unittest.TestCase):
 class PasswordResetCodeTest(unittest.TestCase):
     def test_unregistered_email_is_400_and_no_mail(self):
         db = _AuthDb(scalar_results=[None])
-        with patch("app.api.auth.verification_code_service.issue_password_reset_code") as issue:
+        with (
+            patch("app.api.auth.hit_throttle", return_value=False),
+            patch("app.api.auth.verification_code_service.issue_password_reset_code") as issue,
+        ):
             resp = _make_client(db).post("/api/auth/password-reset-code", json={"email": "nobody@example.com"})
         self.assertEqual(resp.status_code, 400)
         issue.assert_not_called()
 
     def test_disabled_account_is_403(self):
         db = _AuthDb(scalar_results=[_user(status="disabled")])
-        with patch("app.api.auth.verification_code_service.issue_password_reset_code") as issue:
+        with (
+            patch("app.api.auth.hit_throttle", return_value=False),
+            patch("app.api.auth.verification_code_service.issue_password_reset_code") as issue,
+        ):
             resp = _make_client(db).post("/api/auth/password-reset-code", json={"email": "user@example.com"})
         self.assertEqual(resp.status_code, 403)
         issue.assert_not_called()
 
     def test_active_account_sends_code(self):
         db = _AuthDb(scalar_results=[_user()])
-        with patch("app.api.auth.verification_code_service.issue_password_reset_code") as issue:
+        with (
+            patch("app.api.auth.hit_throttle", return_value=False),
+            patch("app.api.auth.verification_code_service.issue_password_reset_code") as issue,
+        ):
             resp = _make_client(db).post("/api/auth/password-reset-code", json={"email": "User@Example.com"})
         self.assertEqual(resp.status_code, 200)
         issue.assert_called_once()

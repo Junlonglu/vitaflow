@@ -92,6 +92,10 @@ FONT_FACE_FILES: dict[str, list[tuple[str, int, str]]] = {
     ],
 }
 
+ALLOWED_FONT_FILES: frozenset[str] = frozenset(
+    file_name for entries in FONT_FACE_FILES.values() for _, _, file_name in entries
+)
+
 
 def _quote_font(font: str) -> str:
     return "sans-serif" if font == "sans-serif" else "serif" if font == "serif" else f'"{font}"'

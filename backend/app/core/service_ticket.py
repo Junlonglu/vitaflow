@@ -50,17 +50,30 @@ class TurnTicket:
     turn_id: int | None
     expires_at: int
 
-    def scope_problems(self, *, user_id: int | None, resume_id: int | None = None) -> str:
+    def scope_problems(
+        self,
+        *,
+        user_id: int | None,
+        resume_id: int | None = None,
+        turn_id: int | None = None,
+        require_turn_id: bool = False,
+    ) -> str:
         """票据作用域与请求体是否一致；一致返回空串。
 
         只比对请求里**带了**的维度：``resume_id`` 可以为空（不涉及简历的回合），
         这时票据里的 resume 也不该拦。但 ``user_id`` 必须永远一致——钱和隐私都
-        挂在它上面。
+        挂在它上面；当 ``require_turn_id=True`` 且票据绑定了 ``turn_id`` 时，
+        请求必须携带一致的 ``turn_id``，防止去掉 ``turn_id`` 绕过幂等防重放。
         """
         if user_id is not None and int(user_id) != self.user_id:
             return f"票据属于用户 {self.user_id}，请求声称是 {user_id}"
         if resume_id is not None and self.resume_id is not None and int(resume_id) != self.resume_id:
             return f"票据绑定的简历是 {self.resume_id}，请求声称是 {resume_id}"
+        if self.turn_id is not None:
+            if require_turn_id and turn_id is None:
+                return f"票据绑定了回合 {self.turn_id}，但请求缺少 turn_id"
+            if turn_id is not None and int(turn_id) != self.turn_id:
+                return f"票据绑定的回合是 {self.turn_id}，请求声称是 {turn_id}"
         return ""
 
 

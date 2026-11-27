@@ -156,17 +156,17 @@ class VerificationCodeService:
         except RedisError:
             logger.warning("Failed to release verification code lock", exc_info=True)
 
-    def invalidate_codes(self, email: str, purpose: str) -> None:
+    def invalidate_codes(self, email: str, purpose: str, *, clear_rate: bool = False) -> None:
         index_key = self._key(email, "codes", purpose)
         try:
             code_ids = self.client.smembers(index_key)
             keys = [self._code_key(email, code_id, purpose) for code_id in code_ids]
-            keys.extend([index_key, self._key(email, "send-rate", purpose)])
+            keys.append(index_key)
+            # 校验失败作废验证码时绝不清除 send-rate 冷却键，否则「发一次+猜错 6 次」即可无限绕过 60s 冷却。
+            if clear_rate:
+                keys.append(self._key(email, "send-rate", purpose))
             if keys:
                 self.client.delete(*keys)
-        except RedisError:
-            # 操作已完成，残留 Key 也会自动过期。
-            logger.warning("Failed to invalidate registration codes", exc_info=True)
         except RedisError:
             # 操作已完成，残留 Key 也会自动过期。
             logger.warning("Failed to invalidate registration codes", exc_info=True)

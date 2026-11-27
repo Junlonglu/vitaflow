@@ -63,14 +63,14 @@ class _NeverFetched:
 
 class UrlFetcherTest(unittest.TestCase):
     def test_uploaded_object_is_read_from_storage(self) -> None:
-        url = _url_under_pdf_base("avatars/a.png")
+        url = _url_under_pdf_base("avatar/a.png")
         with (
             patch.object(pdf, "read_uploaded_file", return_value=(b"img", "image/png")) as read,
             patch.object(pdf, "_get_weasyprint", return_value=(None, _NeverFetched())),
         ):
             result = pdf._pdf_url_fetcher(url)
 
-        read.assert_called_once_with("avatars/a.png")
+        read.assert_called_once_with("avatar/a.png")
         self.assertEqual(result["string"], b"img")
         self.assertEqual(result["mime_type"], "image/png")
 
@@ -124,14 +124,14 @@ class FulfillRouteTest(unittest.TestCase):
         self.assertEqual(route.calls, ["continue"])
 
     def test_uploaded_object_is_fulfilled_from_storage(self) -> None:
-        route = _FakeRoute(_url_under_pdf_base("avatars/a.png"))
+        route = _FakeRoute(_url_under_pdf_base("avatar/a.png"))
         with patch.object(pdf, "read_uploaded_file", return_value=(b"img", "image/png")):
             pdf._fulfill_uploaded_file_route(route)
 
         self.assertEqual(route.calls, ["fulfill"])
 
     def test_failed_storage_read_aborts(self) -> None:
-        route = _FakeRoute(_url_under_pdf_base("avatars/a.png"))
+        route = _FakeRoute(_url_under_pdf_base("avatar/a.png"))
         with patch.object(pdf, "read_uploaded_file", side_effect=RuntimeError("boom")):
             pdf._fulfill_uploaded_file_route(route)
 

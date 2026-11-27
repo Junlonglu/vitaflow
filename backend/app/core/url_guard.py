@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import ipaddress
+import re
 import socket
 from urllib.parse import urlparse
 
@@ -24,10 +25,22 @@ _BLOCKED_HOSTS = frozenset({
     "metadata.google.internal",
     "instance-data",
     "169.254.169.254",
+    "100.100.100.200",
 })
+# 拒绝非标准数字/十六进制/八进制 IP 混淆主机名（如 2130706433、0x7f000001、0177.0.0.1）。
+_NUMERIC_HOST_RE = re.compile(r"^(?:0x[0-9a-f]+|0[0-7]+|\d+)(?:\.(?:0x[0-9a-f]+|0[0-7]+|\d+))*$", re.IGNORECASE)
 
 
 def _public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return _public_ip(ip.ipv4_mapped)
+        if ip.sixtofour is not None:
+            return _public_ip(ip.sixtofour)
+        if ip.teredo is not None:
+            return False
+    if not ip.is_global:
+        return False
     return not (
         ip.is_private
         or ip.is_loopback
@@ -44,21 +57,24 @@ def literal_public_url(url: str, *, allow_private: bool | None = None) -> tuple[
     ``allow_private`` 为 None 时跟随 ``BYOK_ALLOW_PRIVATE_NETWORK``；PDF 导出等
     「用户内容触发的出站请求」传 False，不受该 BYOK 开关影响。
     """
-    if allow_private is None:
-        allow_private = settings.byok_allow_private_network
-    if allow_private:
-        return True, ""
     parsed = urlparse((url or "").strip())
     if parsed.scheme not in ("http", "https"):
         return False, "接入地址必须是 http:// 或 https://"
     host = (parsed.hostname or "").lower().rstrip(".")
     if not host:
         return False, "接入地址缺少主机名"
-    if host in _BLOCKED_HOSTS or host.endswith(".localhost") or host.endswith(".internal"):
+    if allow_private is None:
+        allow_private = settings.byok_allow_private_network
+    if allow_private:
+        return True, ""
+    if host in _BLOCKED_HOSTS or host.endswith(".localhost") or host.endswith(".internal") or host.endswith(".local"):
         return False, "出于安全考虑，不允许接入本机或内网地址"
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
+        # 拒绝无点号的单标签容器/内网主机名（如 ai-service、minio）以及整数/十六进制 IP 混淆形式。
+        if "." not in host or _NUMERIC_HOST_RE.fullmatch(host):
+            return False, "出于安全考虑，不允许接入本机或内网地址"
         # 域名：DNS 解析交给 probe_public_url，避免每次对话都做一次网络查询。
         return True, ""
     if not _public_ip(ip):
@@ -68,13 +84,13 @@ def literal_public_url(url: str, *, allow_private: bool | None = None) -> tuple[
 
 def probe_public_url(url: str, *, allow_private: bool | None = None) -> tuple[bool, str]:
     """解析 DNS 后再校验，防域名指向内网；解析失败一律拒绝。"""
+    ok, reason = literal_public_url(url, allow_private=allow_private)
+    if not ok:
+        return ok, reason
     if allow_private is None:
         allow_private = settings.byok_allow_private_network
     if allow_private:
         return True, ""
-    ok, reason = literal_public_url(url, allow_private=allow_private)
-    if not ok:
-        return ok, reason
     parsed = urlparse(url.strip())
     host = parsed.hostname or ""
     try:

@@ -26,8 +26,8 @@ IpNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
 
 DEFAULT_TRUSTED_PROXY_NETWORKS = "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
 
-# 代理头按可信度排序：XFF 是标准链路，其余多为单一跳数。
-_PROXY_HEADERS = ("x-real-ip", "cf-connecting-ip", "x-client-ip")
+# 代理头按可信度排序：默认只认 XFF 与 Nginx 写入的 X-Real-IP，不盲信客户端可伪造的 CF/X-Client-IP。
+_PROXY_HEADERS = ("x-real-ip",)
 
 
 @lru_cache(maxsize=8)
@@ -87,6 +87,9 @@ def get_client_ip(request: Request) -> str:
         return direct[:64]
 
     for candidate in _candidate_addresses(request):
+        # 忽略无法解析为合法 IP 的伪造字符串，避免被用来绕过按 IP 限流。
+        if _as_ip(candidate) is None:
+            continue
         if not _is_trusted(candidate, networks):
             return candidate[:64]
     return direct[:64]

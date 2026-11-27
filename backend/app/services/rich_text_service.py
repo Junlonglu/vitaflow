@@ -11,7 +11,7 @@ try:
     allowed_css = {
         "text-align", "color", "font-size", "width", "height", "margin", "display", "float",
         "text-decoration", "text-decoration-line", "font-weight", "font-style", "font-family",
-        "background", "background-color", "padding", "border", "line-height", "list-style",
+        "background-color", "padding", "border", "line-height", "list-style",
         "list-style-type", "vertical-align"
     }
     css_sanitizer = CSSSanitizer(allowed_css_properties=allowed_css)
@@ -20,7 +20,7 @@ except ImportError:
     allowed_css_list = [
         "text-align", "color", "font-size", "width", "height", "margin", "display", "float",
         "text-decoration", "text-decoration-line", "font-weight", "font-style", "font-family",
-        "background", "background-color", "padding", "border", "line-height", "list-style",
+        "background-color", "padding", "border", "line-height", "list-style",
         "list-style-type", "vertical-align"
     ]
     clean_kwargs = {"styles": allowed_css_list}
@@ -31,11 +31,12 @@ ALLOWED_TAGS = {
     "h1", "h2", "h3", "h4", "blockquote", "ul", "ol", "li", "a", "hr",
 }
 ALLOWED_ATTRIBUTES = {
-    "*": ["style", "align", "class"],
+    "*": ["style", "align"],
     "a": ["href", "title", "target", "rel", "style", "align"],
     "font": ["color", "size", "style", "align"],
 }
-ALLOWED_IMAGE_ATTRIBUTES = ["src", "alt", "title", "width", "height", "data-size", "style", "align", "class"]
+ALLOWED_IMAGE_ATTRIBUTES = ["src", "alt", "title", "width", "height", "data-size", "style", "align"]
+_UNSAFE_STYLE_RE = re.compile(r"url\s*\(|expression\s*\(|@import", re.IGNORECASE)
 
 
 def _plain_text_to_html(value: str) -> str:
@@ -73,8 +74,20 @@ def _sanitize_fragment(value: Any, *, allow_images: bool = False) -> str:
         **clean_kwargs,
     )
     cleaned = cleaned.replace("&amp;nbsp;", "&nbsp;")
-    cleaned = re.sub(r'\srel=("[^"]*"|\'[^\']*\')', "", cleaned, flags=re.IGNORECASE)
-    return re.sub(r"<a(?=\s|>)", '<a rel="noopener noreferrer"', cleaned, flags=re.IGNORECASE)
+    # 二次兜底：若任意 style 属性残留 url()/expression()，整条属性剥离，防 CSS 外链/SSRF。
+    cleaned = re.sub(
+        r'\sstyle=("[^"]*"|\'[^\']*\')',
+        lambda m: "" if _UNSAFE_STYLE_RE.search(m.group(1)) else m.group(0),
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    # 仅在 <a> 标签内重写 rel，绝不误伤正文文本里的 rel="..."。
+    def _normalize_anchor(match: re.Match[str]) -> str:
+        raw_attrs = match.group(1) or ""
+        attrs = re.sub(r'\s+rel=("[^"]*"|\'[^\']*\'|[^\s>]+)', "", raw_attrs, flags=re.IGNORECASE)
+        return f'<a rel="noopener noreferrer"{attrs}>'
+
+    return re.sub(r"<a(\s[^>]*)?>", _normalize_anchor, cleaned, flags=re.IGNORECASE)
 
 
 def sanitize_rich_text_html(value: Any, *, allow_images: bool = False) -> str:

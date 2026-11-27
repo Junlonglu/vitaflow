@@ -43,6 +43,19 @@ class _Db:
         return self.avatar_count
 
 
+_PNG_HEADER = b"\x89PNG\r\n\x1a\n"
+_JPEG_HEADER = b"\xff\xd8\xff\xe0"
+_WEBP_HEADER = b"RIFF\x00\x00\x00\x00WEBP"
+
+
+def _sample_bytes(content_type: str | None) -> bytes:
+    if content_type == "image/jpeg":
+        return _JPEG_HEADER + b"jpegdata"
+    if content_type == "image/webp":
+        return _WEBP_HEADER + b"webpdata"
+    return _PNG_HEADER + b"pngdata"
+
+
 def _upload(content: bytes, content_type: str | None, filename: str = "a.png") -> UploadFile:
     return UploadFile(
         filename=filename,
@@ -86,8 +99,8 @@ class AllowedTypesTest(unittest.TestCase):
     def test_all_image_upload_entries_share_one_limit(self):
         # 三个上传口共用 MAX_SIZE：恰好到上限能过，多 1 字节在任何一个口都被挡。
         patches = _patched_storage()
-        at_limit = b"x" * svc.MAX_SIZE
-        oversize = b"x" * (svc.MAX_SIZE + 1)
+        at_limit = _PNG_HEADER + b"x" * (svc.MAX_SIZE - len(_PNG_HEADER))
+        oversize = _PNG_HEADER + b"x" * (svc.MAX_SIZE + 1 - len(_PNG_HEADER))
         with patches[0], patches[1], patches[2]:
             for upload in (svc.upload_avatar, svc.upload_announcement_image, svc.upload_ai_chat_image):
                 with self.subTest(upload=upload.__name__):
@@ -95,6 +108,14 @@ class AllowedTypesTest(unittest.TestCase):
                     with self.assertRaises(Exception) as ctx:
                         upload(_Db(), 7, _upload(oversize, "image/png"))
                     self.assertEqual(getattr(ctx.exception, "code", None), 400)
+
+    def test_rejects_mismatched_magic_bytes(self):
+        # 伪装成 image/png 的 HTML/脚本必须被魔数校验拒绝
+        patches = _patched_storage()
+        with patches[0], patches[1], patches[2]:
+            with self.assertRaises(Exception) as ctx:
+                svc.upload_avatar(_Db(), 7, _upload(b"<html><script>alert(1)</script></html>", "image/png"))
+            self.assertEqual(getattr(ctx.exception, "code", None), 400)
 
 
 class _CountingStream:
@@ -146,7 +167,7 @@ class ObjectNameTest(unittest.TestCase):
         db = _Db()
         first, second, third = _patched_storage()
         with first, second, third:
-            result = svc.upload_avatar(db, 42, _upload(b"png", "image/png"))
+            result = svc.upload_avatar(db, 42, _upload(_sample_bytes("image/png"), "image/png"))
 
         self.assertTrue(result["object_name"].startswith("avatar/42_"), result["object_name"])
         self.assertTrue(result["object_name"].endswith(".png"))
@@ -159,7 +180,7 @@ class ObjectNameTest(unittest.TestCase):
         db = _Db()
         first, second, third = _patched_storage()
         with first, second, third:
-            result = svc.upload_ai_chat_image(db, 9, _upload(b"png", "image/webp"))
+            result = svc.upload_ai_chat_image(db, 9, _upload(_sample_bytes("image/webp"), "image/webp"))
 
         self.assertTrue(result["object_name"].startswith("ai-chat/9_"))
         self.assertTrue(result["object_name"].endswith(".webp"))
@@ -169,7 +190,7 @@ class ObjectNameTest(unittest.TestCase):
         db = _Db()
         first, second, third = _patched_storage()
         with first, second, third:
-            result = svc.upload_announcement_image(db, 3, _upload(b"png", "image/png"))
+            result = svc.upload_announcement_image(db, 3, _upload(_sample_bytes("image/png"), "image/png"))
         tail = result["object_name"].split("announcement/", 1)[1]
         self.assertFalse(tail.startswith("3_"), tail)
 
@@ -183,7 +204,7 @@ class ObjectNameTest(unittest.TestCase):
             with self.subTest(fn.__name__):
                 first, second, third = _patched_storage()
                 with first, second, third:
-                    result = fn(_Db(), 5, _upload(b"png", content_type))
+                    result = fn(_Db(), 5, _upload(_sample_bytes(content_type), content_type))
                 self.assertTrue(svc.is_allowed_object_name(result["object_name"]), result["object_name"])
 
 

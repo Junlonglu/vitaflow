@@ -143,7 +143,11 @@ class TokenRevocationTest(unittest.TestCase):
     def test_reset_password_revokes_every_session(self):
         """重置密码可能是「被盗后找回」，要连当前会话一起踢。"""
         token = create_access_token(self.user.id, token_version=0)
-        with patch("app.api.auth.verification_code_service") as service:
+        with (
+            patch("app.api.auth.failure_count", return_value=0),
+            patch("app.api.auth.record_failure", return_value=1),
+            patch("app.api.auth.verification_code_service") as service,
+        ):
             service.acquire_password_reset_lock.return_value = "lock"
             resp = self.client.post(
                 "/api/auth/reset-password",

@@ -1,7 +1,10 @@
 from collections.abc import Generator
 
-from sqlalchemy import create_engine
+from sqlalchemy import BigInteger, Integer, create_engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+
+# 共享主键列类型：MySQL 下为 BIGINT，SQLite 单测下退回 INTEGER 以支持自增。
+BIGINT_PK = BigInteger().with_variant(Integer, "sqlite")
 
 from app.core.config import settings
 from app.core.metrics import MeasuredQueuePool

@@ -52,8 +52,8 @@ COPY . .
 # uid 10001 刻意避开系统账号区间与常见基础镜像的 1000，减少与宿主 uid 撞车的概率。
 # 只有 storage/ 需要可写（PDF 缓存、导出、上传落盘都在这下面），其余目录只读也不影响。
 RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin app \
-    && mkdir -p /app/storage/exports /app/storage/uploads \
-    && chown -R app:app /app/storage
+    && mkdir -p /app/storage/exports /app/storage/uploads /app/logs \
+    && chown -R app:app /app/storage /app/logs
 USER app
 
 EXPOSE 8000

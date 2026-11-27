@@ -276,7 +276,7 @@ def test_containers_run_as_non_root():
 
     镜像里带 Chromium 与 Tesseract，以 root 运行时一次 RCE 就直接是全机权限。
     """
-    for path in ("backend/Dockerfile", "ai-service/Dockerfile"):
+    for path in ("backend/Dockerfile", "ai-service/Dockerfile", "frontend/Dockerfile"):
         source = _read(path)
         match = re.search(r"^USER\s+(\S+)", source, flags=re.MULTILINE)
         assert match, f"{path} 没有 USER 指令，容器会以 root 运行"

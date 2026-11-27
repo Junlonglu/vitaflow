@@ -1,1 +1,4 @@
-pytest
+-r requirements.txt
+
+# 开发与测试依赖（生产镜像不安装）
+pytest==9.2.0

@@ -161,8 +161,8 @@ resolve_chat_change (:939)
 
 | 函数 | 位置 | 职责 |
 |---|---|---|
-| `merge_section_update` | :703 | 提案→完整快照（id-bounded；旧端点 `/update-section` 保留，Agent 已不走） |
-| `_merge_confirmed_resume_data` | :441 | 提案→完整快照（basics 路径，字段级保守合并，防丢 avatar 等配置；旧端点 `/update-basics-field` 保留） |
+| `merge_section_update` | :703 | 提案→完整快照（id-bounded；由 `validate_propose_change` / 单元测试调用） |
+| `_merge_confirmed_resume_data` | :441 | 提案→完整快照（basics 路径，字段级保守合并，防丢 avatar 等配置） |
 | `_unwrap_resume_data` | :479 | 剥掉模型可能包的外壳（resume_data/data/result/…） |
 | `_numeric_claims` | :528 | 从简历 JSON 抽取全部数字 token（含变体归一化） |
 | `_unverified_numeric_claims` | :550 | 方案数字 − 证据数字（集合差），非空即幻觉 |

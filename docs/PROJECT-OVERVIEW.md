@@ -128,7 +128,7 @@ vitaflow/
 - 会话搜索（跨简历，命中标题或任意消息内容）：`GET /ai/resume-chat/sessions/search?q=&limit=`，结果带 `resume_title`
 - 变更决策：`POST /ai/resume-chat/{resume_id}/messages/{message_id}/decision`（apply / reject）、`DELETE /ai/resume-chat/{resume_id}/messages?session_id=`
 - 历史：`GET /ai/resume-chat/{resume_id}/messages?session_id=`（省略 session_id 时落在该简历最近一次会话，兼容旧前端）
-- **服务间回调**：ai-service 当前**实际调用**的只有 6 个——`POST /ai/service/tool/update-resume`（唯一的简历写入工具）、`GET /ai/service/tool/search-evidence`、`GET /ai/service/tool/info-fragments/search`、`POST /ai/service/tool/info-fragments/propose`、`POST /ai/service/usage`（结算）、`POST /ai/service/trace`（轨迹）。`POST /ai/service/tool/update-basics-field`、`POST /ai/service/tool/update-section`、`POST /ai/service/tool/propose-change`、`GET /ai/service/tool/get-resume-context`、`POST /ai/service/tool/info-fragments/import` 是 LangChain 旧链路的遗留端点，仍保留但**没有 Node 侧调用方**，不要按它们理解现在的工具集（工具白名单见 `docs/ai/resume-agent.md`）。
+- **服务间回调**：ai-service 回调端点共 6 个——`POST /ai/service/tool/update-resume`（唯一的简历写入工具）、`POST /ai/service/tool/search-evidence`、`GET /ai/service/tool/info-fragments/search`、`POST /ai/service/tool/info-fragments/propose`、`POST /ai/service/usage`（结算）、`POST /ai/service/trace`（轨迹）。工具白名单见 `docs/ai/resume-agent.md`。
 
 **信息库（原子信息）`info_fragments.py`**
 - 列表：`GET /info-fragments`（`kind` / `q` 关键词 / `tag` / `page` / `page_size`，返回 `items` + `total` + 各分类 `counts`）、`GET /info-fragments/meta`（分类定义、字段表、上限）
@@ -491,7 +491,7 @@ Key 通过环境变量注入（如 `DEEPSEEK_API_KEY`），`models.json` 里只�
 | `composables/` | `useWorkspaceBridge.ts`：侧栏切换简历前调用编辑器注册的 `flushSave`，避免防抖间隙丢改动；`useWorkspaceDrawer.ts`：移动端侧栏抽屉的开合状态；`useWorkspaceCreate.ts`：创建入口意图分发（`choice` / `starter` / `ai` / `import` / `blank`），可带 `templateId` 跳过模板选择 |
 | `stores/` | 4 个：`user`（登录态、积分）、`resume`（列表）、`editor`（当前简历、脏标记、保存、预览刷新）、`chat`（每份简历的会话列表与当前会话，侧栏与编辑器共用） |
 | `api/` | 每个业务域一个文件；`request.ts` 是 axios 封装，`ai.ts` 是流式专用 |
-| `types/` | 与后端 schema 对齐的 TS 类型（`resume.ts` / `ai.ts` / `api.ts` / `user.ts`） |
+| `types/` | 与后端 schema 对齐的 TS 类型（`resume.ts` / `api.ts` / `user.ts`） |
 | `utils/` | `aiDiff.ts` / `wordDiff.ts`（变更 diff）、`resumePagination.ts`（分页估算）、`resumePresets.ts`（预设）、`templateNames.ts`、`toast.ts` |
 | `lib/` | `markdown.ts` 渲染、通用工具 |
 
@@ -573,11 +573,9 @@ docker compose --profile full up -d --build
 
 | 项 | 位置 | 说明 |
 |---|---|---|
-| 超大文件 | `ai_chat_service.py` 1788 行、`api/admin/dashboard.py` 768 行、`ResumeEditor.vue` 1573 行 | 与「路由不堆业务、视图不堆表单」的自我约束有张力；`ai_chat_service.py` 同时管会话、上下文、模型选择、校验、合并、决策，改动易牵一发动全身。`Admin.vue` 已从 1599 行拆到 364 行（面板化，§6.37/§6.39），看板聚合单独成 `dashboard.py` |
-| settings 未固定 | `ai-service/src/agent.ts` | 两处 `createAgentSession` 都未传 `settingsManager`，会读 `<cwd>/.pi-agent/settings.json`，导致 compaction/retry 行为受部署目录影响、不可复现。建议改 `SettingsManager.inMemory({ compaction, retry })` |
+| 超大文件 | `ai_chat_service.py`、`ResumeEditor.vue` | 与「路由不堆业务、视图不堆表单」的自我约束有张力；`ai_chat_service.py` 同时管会话、上下文、模型选择、校验、合并、决策，改动易牵一发动全身。`Admin.vue` 已面板化，`api/admin/dashboard.py` 聚合逻辑已下沉至 `services/admin_dashboard_service.py`，`ResumeEditor.vue` 样式/模板抽屉与 `ai-service/src/routes/catalog.ts` 已拆出独立模块 |
 | thinking 逐 token 穿两跳 | `agent.ts` → NDJSON → FastAPI → 浏览器 | 每次 1–3 字符，一次响应上百条，每条都要一次 `JSON.parse` + `res.write` + 前端状态更新。建议 Node 侧 80–120ms 节流合并；同时 `res.write` 未处理背压（未监听 `drain`） |
-| 工具回调往返 | 每个工具一次跨进程 HTTP | 一轮可能 3 次往返。优化方向：上下文里预置 section 只读快照，让 `get_resume_context` 本地返回 |
-| 超时默认值不一致 | `config.ts` 默认 60000ms，`docker-compose.yml` 传 300000ms | 不走 Docker 直接 `npm run dev` 时，导入整份简历（实测 60s+）会撞默认超时 |
+| 工具回调往返 | 每个工具一次跨进程 HTTP | 一轮可能 3 次往返。优化方向：上下文里预置 section 只读快照，减少跨进程往返 |
 | 计费收尾仍阻塞 | `server.ts` 在 `res.end()` 后 `await reportUsage` | 注释写 fire-and-forget，实际占住请求收尾；FastAPI 慢时会拖长 Node 连接生命周期 |
 | 静态共享令牌 | `AI_SERVICE_TOKEN` | §14 决策 1 已列为开放问题。当前「内网 + 无 shell 工具 + Python 侧兜底校验」下风险可控；升级方向是短时签名（时间戳 + HMAC） |
 | BYOK 未覆盖一次性任务 | `api/ai.py`、`api/resumes.py` | 自定义模型目前只作用于 Agent 对话；生成/导入任务仍走平台模型。扩展时需同步改造各处 `precheck_flow_points` / `settle_task_flow_points`，否则会出现「用用户 Key 却扣平台积分」 |

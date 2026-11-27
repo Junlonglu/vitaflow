@@ -9,7 +9,9 @@
 ``/users/{user_id}/...``（users）之前，否则会被后者更宽泛的路径先匹配。
 """
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+
+from app.core.security import get_current_admin
 
 from app.api.admin import (
     ai_configs,
@@ -26,7 +28,7 @@ from app.api.admin import (
     users,
 )
 
-router = APIRouter(prefix="/admin", tags=["admin"])
+router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(get_current_admin)])
 
 for _module in (
     announcements,

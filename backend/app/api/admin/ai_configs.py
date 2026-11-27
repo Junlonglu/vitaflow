@@ -5,7 +5,9 @@ from typing import Optional
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from app.api.admin.common import safe_catalog_segment
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.exceptions import AppException
@@ -211,7 +213,11 @@ def create_ai_config(payload: AiConfigWrite, db: Session = Depends(get_db)):
         is_active=payload.is_active,
     )
     db.add(item)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise AppException("该模型引用已存在配置，请勿重复创建", 409) from exc
     db.refresh(item)
     invalidate_ai_config_cache()
     return success({"config": ai_config_data(item), "warning": message}, "AI 模型配置已创建")
@@ -229,7 +235,11 @@ def update_ai_config(config_id: int, payload: AiConfigWrite, db: Session = Depen
         db.query(AiModelConfig).filter(AiModelConfig.id != item.id).update({AiModelConfig.is_active: False})
     _policy_payload(item, payload)
     db.add(item)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise AppException("该模型引用已被其他配置占用", 409) from exc
     db.refresh(item)
     invalidate_ai_config_cache()
     return success({"config": ai_config_data(item), "warning": message}, "AI 模型配置已更新")
@@ -243,7 +253,11 @@ def delete_ai_config(config_id: int, db: Session = Depends(get_db)):
     if item.is_active:
         raise AppException("不能删除正在使用的模型配置", 409)
     db.delete(item)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise AppException("模型定价并发保存冲突，请刷新后重试", 409) from exc
     invalidate_ai_config_cache()
     return success(True, "AI 模型配置已删除")
 
@@ -478,7 +492,11 @@ def save_model_pricing(payload: ModelPricingWrite, db: Session = Depends(get_db)
         if not (item.model_ref or "").strip():
             db.delete(item)
 
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise AppException("模型定价并发保存冲突，请刷新后重试", 409) from exc
     invalidate_ai_config_cache()
     invalidate_catalog_capabilities_cache()
     return success(_pricing_payload(db), "模型定价已保存")
@@ -506,7 +524,8 @@ def get_ai_catalog_env_keys():
 @router.post("/ai-catalog/providers/{provider_key}/sync-dev")
 def sync_catalog_provider_dev(provider_key: str):
     """Fill blank model fields from models.dev (manual values are never overwritten)."""
-    result = success(call_catalog("POST", f"/v1/catalog/providers/{provider_key}/sync-dev"))
+    safe_key = safe_catalog_segment(provider_key, "服务商标识")
+    result = success(call_catalog("POST", f"/v1/catalog/providers/{safe_key}/sync-dev"))
     invalidate_catalog_capabilities_cache()
     return result
 
@@ -522,7 +541,8 @@ class CatalogProbe(BaseModel):
 @router.get("/ai-catalog/providers/{provider_key}/remote-models")
 def get_catalog_remote_models(provider_key: str):
     """Upstream /models listing, read-only: lets the admin pick what to import."""
-    return success(call_catalog("GET", f"/v1/catalog/providers/{provider_key}/remote-models"))
+    safe_key = safe_catalog_segment(provider_key, "服务商标识")
+    return success(call_catalog("GET", f"/v1/catalog/providers/{safe_key}/remote-models"))
 
 
 class CatalogRemoteModelsProbe(BaseModel):
@@ -548,8 +568,9 @@ def post_catalog_remote_models(payload: CatalogRemoteModelsProbe):
 @router.post("/ai-catalog/providers/{provider_key}/import-models")
 def import_catalog_models(provider_key: str, payload: CatalogImportModels):
     """Append picked upstream ids; existing models and their metadata stay untouched."""
+    safe_key = safe_catalog_segment(provider_key, "服务商标识")
     result = success(
-        call_catalog("POST", f"/v1/catalog/providers/{provider_key}/import-models", {"ids": [i.strip() for i in payload.ids]})
+        call_catalog("POST", f"/v1/catalog/providers/{safe_key}/import-models", {"ids": [i.strip() for i in payload.ids]})
     )
     invalidate_catalog_capabilities_cache()
     return result
@@ -558,21 +579,24 @@ def import_catalog_models(provider_key: str, payload: CatalogImportModels):
 @router.post("/ai-catalog/providers/{provider_key}/probe")
 def probe_catalog_model(provider_key: str, payload: CatalogProbe):
     """One tiny completion to verify the model answers; costs a few tokens."""
+    safe_key = safe_catalog_segment(provider_key, "服务商标识")
     return success(
-        call_catalog("POST", f"/v1/catalog/providers/{provider_key}/probe", {"model_id": payload.model_id.strip()})
+        call_catalog("POST", f"/v1/catalog/providers/{safe_key}/probe", {"model_id": payload.model_id.strip()})
     )
 
 
 @router.get("/ai-catalog/providers/{provider_key}/balance")
 def get_catalog_provider_balance(provider_key: str):
     """Key-level balance (60s cache in the AI service; stale value on refresh failure)."""
-    return success(call_catalog("GET", f"/v1/catalog/providers/{provider_key}/balance"))
+    safe_key = safe_catalog_segment(provider_key, "服务商标识")
+    return success(call_catalog("GET", f"/v1/catalog/providers/{safe_key}/balance"))
 
 
 @router.get("/ai-catalog/providers/{provider_key}/plan-usage")
 def get_catalog_provider_plan_usage(provider_key: str):
     """Vendor plan windows (Coding Plan / Token Plan); needs the account access key pair."""
-    return success(call_catalog("GET", f"/v1/catalog/providers/{provider_key}/plan-usage"))
+    safe_key = safe_catalog_segment(provider_key, "服务商标识")
+    return success(call_catalog("GET", f"/v1/catalog/providers/{safe_key}/plan-usage"))
 
 
 # Routing groups: one ref that fans out to several catalog models so a dead
@@ -587,13 +611,15 @@ def create_catalog_group(payload: dict):
 
 @router.put("/ai-catalog/groups/{group_id}")
 def update_catalog_group(group_id: str, payload: dict):
-    result = success(call_catalog("PUT", f"/v1/catalog/groups/{group_id}", payload))
+    safe_id = safe_catalog_segment(group_id, "路由组标识")
+    result = success(call_catalog("PUT", f"/v1/catalog/groups/{safe_id}", payload))
     invalidate_catalog_capabilities_cache()
     return result
 
 
 @router.delete("/ai-catalog/groups/{group_id}")
 def delete_catalog_group(group_id: str, db: Session = Depends(get_db)):
+    safe_id = safe_catalog_segment(group_id, "路由组标识")
     in_use = (
         db.query(AiModelConfig)
         .filter(AiModelConfig.model_ref == f"group/{group_id}")
@@ -601,7 +627,7 @@ def delete_catalog_group(group_id: str, db: Session = Depends(get_db)):
     )
     if in_use:
         raise AppException(f"路由组 group/{group_id} 正被模型定价里的「{in_use.name}」使用，请先解除绑定", 409)
-    result = success(call_catalog("DELETE", f"/v1/catalog/groups/{group_id}"))
+    result = success(call_catalog("DELETE", f"/v1/catalog/groups/{safe_id}"))
     invalidate_catalog_capabilities_cache()
     return result
 
@@ -624,6 +650,7 @@ def create_catalog_provider(payload: CatalogProviderWrite):
 
 @router.put("/ai-catalog/providers/{provider_key}")
 def update_catalog_provider(provider_key: str, payload: CatalogProviderUpdate, db: Session = Depends(get_db)):
+    safe_key = safe_catalog_segment(provider_key, "服务商标识")
     # 取消勾选即删除：模型被模型策略引用时先停下，与单条删除接口同一判据
     for model_id in (payload.models.removed if payload.models else []):
         ref = f"{provider_key}/{model_id}"
@@ -639,15 +666,16 @@ def update_catalog_provider(provider_key: str, payload: CatalogProviderUpdate, d
     }
     if payload.api_key.strip():
         body["apiKey"] = payload.api_key.strip()
-    result = success(call_catalog("PUT", f"/v1/catalog/providers/{provider_key}", body))
+    result = success(call_catalog("PUT", f"/v1/catalog/providers/{safe_key}", body))
     invalidate_catalog_capabilities_cache()
     return result
 
 
 @router.delete("/ai-catalog/providers/{provider_key}")
 def delete_catalog_provider(provider_key: str, db: Session = Depends(get_db)):
+    safe_key = safe_catalog_segment(provider_key, "服务商标识")
     _assert_provider_models_unreferenced(db, provider_key)
-    result = success(call_catalog("DELETE", f"/v1/catalog/providers/{provider_key}"))
+    result = success(call_catalog("DELETE", f"/v1/catalog/providers/{safe_key}"))
     invalidate_catalog_capabilities_cache()
     return result
 
@@ -670,6 +698,7 @@ def _assert_provider_models_unreferenced(db: Session, provider_key: str) -> None
 
 @router.post("/ai-catalog/providers/{provider_key}/models")
 def create_catalog_model(provider_key: str, payload: CatalogModelWrite, db: Session = Depends(get_db)):
+    safe_key = safe_catalog_segment(provider_key, "服务商标识")
     body = {
         "id": payload.id.strip(),
         "name": payload.name.strip(),
@@ -680,13 +709,15 @@ def create_catalog_model(provider_key: str, payload: CatalogModelWrite, db: Sess
         "reasoningEffort": payload.reasoning_effort,
     }
     body = {key: value for key, value in body.items() if value is not None}
-    result = success(call_catalog("POST", f"/v1/catalog/providers/{provider_key}/models", body))
+    result = success(call_catalog("POST", f"/v1/catalog/providers/{safe_key}/models", body))
     invalidate_catalog_capabilities_cache()
     return result
 
 
 @router.put("/ai-catalog/providers/{provider_key}/models/{model_id}")
 def update_catalog_model(provider_key: str, model_id: str, payload: CatalogModelPatch, db: Session = Depends(get_db)):
+    safe_key = safe_catalog_segment(provider_key, "服务商标识")
+    safe_model = safe_catalog_segment(model_id, "模型标识")
     body = {
         "name": payload.name,
         "reasoning": payload.reasoning,
@@ -696,16 +727,18 @@ def update_catalog_model(provider_key: str, model_id: str, payload: CatalogModel
         "reasoningEffort": payload.reasoning_effort,
     }
     body = {key: value for key, value in body.items() if value is not None}
-    result = success(call_catalog("PUT", f"/v1/catalog/providers/{provider_key}/models/{model_id}", body))
+    result = success(call_catalog("PUT", f"/v1/catalog/providers/{safe_key}/models/{safe_model}", body))
     invalidate_catalog_capabilities_cache()
     return result
 
 
 @router.delete("/ai-catalog/providers/{provider_key}/models/{model_id}")
 def delete_catalog_model(provider_key: str, model_id: str, db: Session = Depends(get_db)):
+    safe_key = safe_catalog_segment(provider_key, "服务商标识")
+    safe_model = safe_catalog_segment(model_id, "模型标识")
     ref = f"{provider_key}/{model_id}"
     if _catalog_ref_in_use(db, ref):
         raise AppException(f"模型 {ref} 正被模型定价使用，请先在「模型定价」里改掉", 409)
-    result = success(call_catalog("DELETE", f"/v1/catalog/providers/{provider_key}/models/{model_id}"))
+    result = success(call_catalog("DELETE", f"/v1/catalog/providers/{safe_key}/models/{safe_model}"))
     invalidate_catalog_capabilities_cache()
     return result

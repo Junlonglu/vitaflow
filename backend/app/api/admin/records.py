@@ -71,8 +71,21 @@ def _ai_task_select():
     )
 
 
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
 def _csv_cell(value: object) -> str:
     text = "" if value is None else str(value)
+    # 防止 Excel / WPS CSV 公式注入：仅对非纯数字的字符串在危险前导字符前补单引号。
+    if text and text.lstrip(" ").startswith(_CSV_FORMULA_PREFIXES):
+        stripped = text.strip()
+        try:
+            float(stripped)
+            is_numeric = True
+        except ValueError:
+            is_numeric = False
+        if not is_numeric:
+            text = "'" + text
     if any(char in text for char in (",", '"', "\n", "\r")):
         return '"' + text.replace('"', '""') + '"'
     return text
@@ -90,7 +103,7 @@ def ai_tasks(
 ):
     conditions = _ai_task_conditions(db, status, task_type, model, window)
     query = _ai_task_select()
-    count_query = select(func.count()).select_from(AiTask)
+    count_query = select(func.count()).select_from(AiTask).join(User, User.id == AiTask.user_id)
     if conditions:
         query = query.where(*conditions)
         count_query = count_query.where(*conditions)
@@ -178,7 +191,7 @@ def exports(
     db: Session = Depends(get_db),
 ):
     query = select(ExportRecord, User.username).join(User, User.id == ExportRecord.user_id)
-    count_query = select(func.count()).select_from(ExportRecord)
+    count_query = select(func.count()).select_from(ExportRecord).join(User, User.id == ExportRecord.user_id)
     if status:
         query = query.where(ExportRecord.status == status)
         count_query = count_query.where(ExportRecord.status == status)

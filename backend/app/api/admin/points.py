@@ -1,16 +1,21 @@
 from __future__ import annotations
 
 import hashlib
+import logging
+import re
 from datetime import datetime
 from decimal import Decimal
 from typing import Literal, Optional
 from uuid import uuid4
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
+from redis.exceptions import RedisError
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.exceptions import AppException
+from app.core.redis import redis_client
 from app.core.response import success
 from app.core.security import get_current_admin
 from app.models.ai_task import AiTask
@@ -23,7 +28,44 @@ from app.services.flow_points_service import (
     point_amount,
     point_number,
 )
-from app.api.admin.common import _ai_model_config_lookups, _ai_task_model_filter, admin_task_model_info, page_data
+from app.api.admin.common import (
+    _ai_model_config_lookups,
+    _ai_task_model_filter,
+    admin_task_model_info,
+    escape_like,
+    page_data,
+)
+
+logger = logging.getLogger(__name__)
+_BATCH_NO_RE = re.compile(r"^[A-Z0-9_-]{4,64}$")
+_RELEASE_LOCK_LUA = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0"
+
+
+def _acquire_points_lock(lock_name: str, ttl_seconds: int = 300) -> str | None:
+    token = uuid4().hex
+    key = f"{settings.redis_key_prefix}:admin-points-lock:{lock_name}"
+    try:
+        acquired = bool(redis_client.set(key, token, nx=True, ex=ttl_seconds))
+    except RedisError:
+        logger.warning("管理端积分锁不可用，降级放行：%s", lock_name, exc_info=True)
+        return ""
+    if not acquired:
+        raise AppException("该批次操作正在执行中，请勿重复提交", 409)
+    return token
+
+
+def _release_points_lock(lock_name: str, token: str | None) -> None:
+    if not token:
+        return
+    key = f"{settings.redis_key_prefix}:admin-points-lock:{lock_name}"
+    try:
+        eval_fn = getattr(redis_client, "eval", None)
+        if callable(eval_fn):
+            eval_fn(_RELEASE_LOCK_LUA, 1, key, token)
+        else:
+            redis_client.delete(key)
+    except RedisError:
+        logger.warning("释放管理端积分锁失败：%s", lock_name, exc_info=True)
 
 
 router = APIRouter(prefix="", tags=["admin"], dependencies=[Depends(get_current_admin)])
@@ -53,7 +95,7 @@ def _granted_user_ids(db: Session, batch_no: str) -> set[int]:
         for user_id in db.scalars(
             select(FlowPointTransaction.user_id).where(
                 FlowPointTransaction.feature_type == "admin_grant_all",
-                FlowPointTransaction.description.like(f"{prefix}%"),
+                FlowPointTransaction.description.like(f"{escape_like(prefix)}%", escape="\\"),
             )
         )
     }
@@ -103,52 +145,57 @@ def grant_all_users_flow_points(
     points = point_amount(payload.points)
     description = payload.description.strip() or "管理员统一发放 Flow Points"
     batch_no = _grant_batch_no(payload.request_id)
-    transaction_description = _batch_description(GRANT_ALL_BATCH_PREFIX, batch_no, description)
-    # 同一批次重试时，已经发过的人跳过：既避免重复加钱，也让中途失败的批次
-    # 能续跑到结束，而不是「重试一次就宣布已发过」。
-    granted_user_ids = _granted_user_ids(db, batch_no)
-    total_count = 0
-    batch_count = 0
-    last_user_id = 0
-    max_user_id = int(db.scalar(select(func.coalesce(func.max(User.id), 0)).where(User.status == "active")) or 0)
+    lock_name = f"grant:{batch_no}"
+    lock_token = _acquire_points_lock(lock_name)
+    try:
+        transaction_description = _batch_description(GRANT_ALL_BATCH_PREFIX, batch_no, description)
+        # 同一批次重试时，已经发过的人跳过：既避免重复加钱，也让中途失败的批次
+        # 能续跑到结束，而不是「重试一次就宣布已发过」。
+        granted_user_ids = _granted_user_ids(db, batch_no)
+        total_count = 0
+        batch_count = 0
+        last_user_id = 0
+        max_user_id = int(db.scalar(select(func.coalesce(func.max(User.id), 0)).where(User.status == "active")) or 0)
 
-    while True:
-        users = list(
-            db.scalars(
-                select(User)
-                .where(User.status == "active", User.id > last_user_id, User.id <= max_user_id)
-                .order_by(User.id.asc())
-                .limit(payload.batch_size)
+        while True:
+            users = list(
+                db.scalars(
+                    select(User)
+                    .where(User.status == "active", User.id > last_user_id, User.id <= max_user_id)
+                    .order_by(User.id.asc())
+                    .limit(payload.batch_size)
+                )
             )
+            if not users:
+                break
+
+            batch_count += 1
+            for user in users:
+                if int(user.id) in granted_user_ids:
+                    continue
+                # 余额一律走条件 UPDATE（add_point_transaction）：这里原来是
+                # 「读出来 + 点数再写回」，与并发的消费/撤回互相覆盖（RF-015）。
+                add_point_transaction(db, user, "admin_grant_all", points, transaction_description)
+                total_count += 1
+
+            last_user_id = int(users[-1].id)
+            db.commit()
+            db.expunge_all()
+
+        return success(
+            {
+                "count": total_count,
+                "skipped": len(granted_user_ids),
+                "replayed": bool(granted_user_ids),
+                "points": point_number(points),
+                "batch_size": payload.batch_size,
+                "batches": batch_count,
+                "batch_no": batch_no,
+            },
+            "Flow Points 已分批发放",
         )
-        if not users:
-            break
-
-        batch_count += 1
-        for user in users:
-            if int(user.id) in granted_user_ids:
-                continue
-            # 余额一律走条件 UPDATE（add_point_transaction）：这里原来是
-            # 「读出来 + 点数再写回」，与并发的消费/撤回互相覆盖（RF-015）。
-            add_point_transaction(db, user, "admin_grant_all", points, transaction_description)
-            total_count += 1
-
-        last_user_id = int(users[-1].id)
-        db.commit()
-        db.expunge_all()
-
-    return success(
-        {
-            "count": total_count,
-            "skipped": len(granted_user_ids),
-            "replayed": bool(granted_user_ids),
-            "points": point_number(points),
-            "batch_size": payload.batch_size,
-            "batches": batch_count,
-            "batch_no": batch_no,
-        },
-        "Flow Points 已分批发放",
-    )
+    finally:
+        _release_points_lock(lock_name, lock_token)
 
 
 @router.post("/users/flow-points/grant-all/{batch_no}/revoke")
@@ -158,92 +205,97 @@ def revoke_all_users_flow_points_grant(
     db: Session = Depends(get_db),
 ):
     batch_no = batch_no.strip().upper()
-    if not batch_no:
-        raise AppException("发放批次不存在", 404)
-    grant_prefix = f"{GRANT_ALL_BATCH_PREFIX}{batch_no}｜"
-    revoke_prefix = f"{GRANT_ALL_REVOKE_PREFIX}{batch_no}｜"
-    grant_exists = db.scalar(
-        select(FlowPointTransaction.id)
-        .where(
-            FlowPointTransaction.feature_type == "admin_grant_all",
-            FlowPointTransaction.points_delta > 0,
-            FlowPointTransaction.description.like(f"{grant_prefix}%"),
+    if not batch_no or not _BATCH_NO_RE.fullmatch(batch_no):
+        raise AppException("发放批次号格式无效", 400)
+    lock_name = f"revoke:{batch_no}"
+    lock_token = _acquire_points_lock(lock_name)
+    try:
+        grant_prefix = escape_like(f"{GRANT_ALL_BATCH_PREFIX}{batch_no}｜")
+        revoke_prefix = escape_like(f"{GRANT_ALL_REVOKE_PREFIX}{batch_no}｜")
+        grant_exists = db.scalar(
+            select(FlowPointTransaction.id)
+            .where(
+                FlowPointTransaction.feature_type == "admin_grant_all",
+                FlowPointTransaction.points_delta > 0,
+                FlowPointTransaction.description.like(f"{grant_prefix}%", escape="\\"),
+            )
+            .limit(1)
         )
-        .limit(1)
-    )
-    if not grant_exists:
-        raise AppException("没有找到可撤回的全员发放批次", 404)
-    revoked_exists = db.scalar(
-        select(FlowPointTransaction.id)
-        .where(
-            FlowPointTransaction.feature_type == "admin_grant_all_revoke",
-            FlowPointTransaction.description.like(f"{revoke_prefix}%"),
+        if not grant_exists:
+            raise AppException("没有找到可撤回的全员发放批次", 404)
+        revoked_exists = db.scalar(
+            select(FlowPointTransaction.id)
+            .where(
+                FlowPointTransaction.feature_type == "admin_grant_all_revoke",
+                FlowPointTransaction.description.like(f"{revoke_prefix}%", escape="\\"),
+            )
+            .limit(1)
         )
-        .limit(1)
-    )
-    if revoked_exists:
-        raise AppException("该全员发放批次已经撤回，不能重复撤回", 409)
+        if revoked_exists:
+            raise AppException("该全员发放批次已经撤回，不能重复撤回", 409)
 
-    description = payload.description.strip() or "管理员撤回误发放 Flow Points"
-    transaction_description = _batch_description(GRANT_ALL_REVOKE_PREFIX, batch_no, description)
-    total_count = 0
-    batch_count = 0
-    last_transaction_id = 0
+        description = payload.description.strip() or "管理员撤回误发放 Flow Points"
+        transaction_description = _batch_description(GRANT_ALL_REVOKE_PREFIX, batch_no, description)
+        total_count = 0
+        batch_count = 0
+        last_transaction_id = 0
 
-    while True:
-        grant_transactions = list(
-            db.scalars(
-                select(FlowPointTransaction)
-                .where(
-                    FlowPointTransaction.feature_type == "admin_grant_all",
-                    FlowPointTransaction.points_delta > 0,
-                    FlowPointTransaction.description.like(f"{grant_prefix}%"),
-                    FlowPointTransaction.id > last_transaction_id,
+        while True:
+            grant_transactions = list(
+                db.scalars(
+                    select(FlowPointTransaction)
+                    .where(
+                        FlowPointTransaction.feature_type == "admin_grant_all",
+                        FlowPointTransaction.points_delta > 0,
+                        FlowPointTransaction.description.like(f"{grant_prefix}%", escape="\\"),
+                        FlowPointTransaction.id > last_transaction_id,
+                    )
+                    .order_by(FlowPointTransaction.id.asc())
+                    .limit(payload.batch_size)
                 )
-                .order_by(FlowPointTransaction.id.asc())
-                .limit(payload.batch_size)
             )
+            if not grant_transactions:
+                break
+
+            users = {
+                user.id: user
+                for user in db.scalars(
+                    select(User).where(User.id.in_([item.user_id for item in grant_transactions]))
+                )
+            }
+            batch_count += 1
+            for grant_transaction in grant_transactions:
+                user = users.get(grant_transaction.user_id)
+                if not user:
+                    continue
+                revoke_points = point_amount(grant_transaction.points_delta)
+                # 撤回允许扣到 0 为止（allow_overdraft_to_zero）：余额不够时不发
+                # 负数，流水按实际扣减记账以保持账目闭环。
+                add_point_transaction(
+                    db,
+                    user,
+                    "admin_grant_all_revoke",
+                    -revoke_points,
+                    transaction_description,
+                    allow_overdraft_to_zero=True,
+                )
+                total_count += 1
+
+            last_transaction_id = int(grant_transactions[-1].id)
+            db.commit()
+            db.expunge_all()
+
+        return success(
+            {
+                "count": total_count,
+                "batch_size": payload.batch_size,
+                "batches": batch_count,
+                "batch_no": batch_no,
+            },
+            "全员发放批次已撤回",
         )
-        if not grant_transactions:
-            break
-
-        users = {
-            user.id: user
-            for user in db.scalars(
-                select(User).where(User.id.in_([item.user_id for item in grant_transactions]))
-            )
-        }
-        batch_count += 1
-        for grant_transaction in grant_transactions:
-            user = users.get(grant_transaction.user_id)
-            if not user:
-                continue
-            revoke_points = point_amount(grant_transaction.points_delta)
-            # 撤回允许扣到 0 为止（allow_overdraft_to_zero）：余额不够时不发
-            # 负数，但仍记全额 -revoke_points，保留「本该撤回多少」的事实。
-            add_point_transaction(
-                db,
-                user,
-                "admin_grant_all_revoke",
-                -revoke_points,
-                transaction_description,
-                allow_overdraft_to_zero=True,
-            )
-            total_count += 1
-
-        last_transaction_id = int(grant_transactions[-1].id)
-        db.commit()
-        db.expunge_all()
-
-    return success(
-        {
-            "count": total_count,
-            "batch_size": payload.batch_size,
-            "batches": batch_count,
-            "batch_no": batch_no,
-        },
-        "全员发放批次已撤回",
-    )
+    finally:
+        _release_points_lock(lock_name, lock_token)
 
 
 @router.get("/flow-point-transactions")
@@ -269,12 +321,12 @@ def flow_point_transactions(
     )
     filters = []
     if keyword.strip():
-        pattern = f"%{keyword.strip()}%"
+        pattern = f"%{escape_like(keyword.strip())}%"
         filters.append(
             or_(
-                User.username.like(pattern),
-                User.email.like(pattern),
-                FlowPointTransaction.description.like(pattern),
+                User.username.like(pattern, escape="\\"),
+                User.email.like(pattern, escape="\\"),
+                FlowPointTransaction.description.like(pattern, escape="\\"),
             )
         )
     if direction == "consume":
@@ -310,7 +362,7 @@ def flow_point_transactions(
     revoked_batch_nos: set[str] = set()
     if grant_batch_nos:
         revoke_filters = [
-            FlowPointTransaction.description.like(f"{GRANT_ALL_REVOKE_PREFIX}{batch_no}｜%")
+            FlowPointTransaction.description.like(f"{escape_like(f'{GRANT_ALL_REVOKE_PREFIX}{batch_no}｜')}%", escape="\\")
             for batch_no in grant_batch_nos
         ]
         revoked_descriptions = db.scalars(

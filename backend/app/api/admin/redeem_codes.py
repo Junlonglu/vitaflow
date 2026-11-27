@@ -6,7 +6,8 @@ from typing import Literal, Optional
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.exceptions import AppException
@@ -15,7 +16,9 @@ from app.core.security import get_current_admin
 from app.models.ai_config import FlowPointRedeemCode, FlowPointRedeemRecord
 from app.models.user import User
 from app.services.flow_points_service import _normalize_redeem_code, generate_redeem_codes, import_redeem_codes, point_amount, point_number
-from app.api.admin.common import page_data
+from app.api.admin.common import escape_like, page_data
+
+_REDEEM_CODE_EXPORT_LIMIT = 50_000
 
 
 router = APIRouter(prefix="", tags=["admin"], dependencies=[Depends(get_current_admin)])
@@ -102,9 +105,9 @@ def redeem_codes(
         query = query.where(FlowPointRedeemCode.points == point_amount(points))
         count_query = count_query.where(FlowPointRedeemCode.points == point_amount(points))
     if keyword.strip():
-        like = f"%{keyword.strip().upper()}%"
-        query = query.where(FlowPointRedeemCode.code.like(like))
-        count_query = count_query.where(FlowPointRedeemCode.code.like(like))
+        like = f"%{escape_like(keyword.strip().upper())}%"
+        query = query.where(FlowPointRedeemCode.code.like(like, escape="\\"))
+        count_query = count_query.where(FlowPointRedeemCode.code.like(like, escape="\\"))
     total = db.scalar(count_query) or 0
     rows = list(
         db.scalars(
@@ -132,8 +135,13 @@ def export_redeem_codes(
     if points is not None:
         query = query.where(FlowPointRedeemCode.points == point_amount(points))
     if keyword.strip():
-        query = query.where(FlowPointRedeemCode.code.like(f"%{keyword.strip().upper()}%"))
-    items = list(db.scalars(query.order_by(FlowPointRedeemCode.create_time.desc(), FlowPointRedeemCode.id.desc())))
+        query = query.where(FlowPointRedeemCode.code.like(f"%{escape_like(keyword.strip().upper())}%", escape="\\"))
+    items = list(
+        db.scalars(
+            query.order_by(FlowPointRedeemCode.create_time.desc(), FlowPointRedeemCode.id.desc())
+            .limit(_REDEEM_CODE_EXPORT_LIMIT)
+        )
+    )
     text = "\n".join(item.code for item in items)
     headers = {"Content-Disposition": 'attachment; filename="flow-point-codes.txt"'}
     return PlainTextResponse(text, media_type="text/plain; charset=utf-8", headers=headers)
@@ -201,28 +209,31 @@ def update_redeem_code_batch_price(
         filters.append(FlowPointRedeemCode.note == note)
     if batch_no:
         filters.append(FlowPointRedeemCode.batch_no == batch_no)
-    query = select(FlowPointRedeemCode).where(*filters)
-    items = list(db.scalars(query))
-    if not items:
+    code_ids = list(db.scalars(select(FlowPointRedeemCode.id).where(*filters)))
+    if not code_ids:
         raise AppException("没有找到对应的兑换码", 404)
-    code_ids = [item.id for item in items]
-    for item in items:
-        item.price = price
-        db.add(item)
-    records = list(db.scalars(select(FlowPointRedeemRecord).where(FlowPointRedeemRecord.code_id.in_(code_ids))))
-    for record in records:
-        record.price = price
-        db.add(record)
+    db.execute(
+        update(FlowPointRedeemCode)
+        .where(FlowPointRedeemCode.id.in_(code_ids))
+        .values(price=price)
+        .execution_options(synchronize_session=False)
+    )
+    redeemed_res = db.execute(
+        update(FlowPointRedeemRecord)
+        .where(FlowPointRedeemRecord.code_id.in_(code_ids))
+        .values(price=price)
+        .execution_options(synchronize_session=False)
+    )
     db.commit()
     return success(
         {
             "note": note,
             "batch_no": batch_no,
             "price": point_number(price),
-            "codes": len(items),
-            "redeemed": len(records),
+            "codes": len(code_ids),
+            "redeemed": int(redeemed_res.rowcount or 0),
         },
-        f"已更新 {len(items)} 个兑换码价格",
+        f"已更新 {len(code_ids)} 个兑换码价格",
     )
 
 
@@ -247,7 +258,7 @@ def update_redeem_code(
     payload: RedeemCodeUpdate,
     db: Session = Depends(get_db),
 ):
-    item = db.get(FlowPointRedeemCode, code_id)
+    item = db.scalar(select(FlowPointRedeemCode).where(FlowPointRedeemCode.id == code_id).with_for_update())
     if not item:
         raise AppException("兑换码不存在", 404)
 
@@ -274,11 +285,17 @@ def update_redeem_code(
     item.status = payload.status
     item.note = payload.note.strip() if payload.note and payload.note.strip() else None
     db.add(item)
-    records = list(db.scalars(select(FlowPointRedeemRecord).where(FlowPointRedeemRecord.code_id == item.id)))
-    for record in records:
-        record.price = item.price
-        db.add(record)
-    db.commit()
+    db.execute(
+        update(FlowPointRedeemRecord)
+        .where(FlowPointRedeemRecord.code_id == item.id)
+        .values(price=item.price)
+        .execution_options(synchronize_session=False)
+    )
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise AppException("兑换码已存在", 409) from exc
     db.refresh(item)
     return success(redeem_code_data(item), "兑换码已更新")
 
@@ -288,7 +305,7 @@ def delete_redeem_code(
     code_id: int,
     db: Session = Depends(get_db),
 ):
-    item = db.get(FlowPointRedeemCode, code_id)
+    item = db.scalar(select(FlowPointRedeemCode).where(FlowPointRedeemCode.id == code_id).with_for_update())
     if not item:
         raise AppException("兑换码不存在", 404)
     if item.used_count > 0:

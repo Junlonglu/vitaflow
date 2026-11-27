@@ -7,11 +7,7 @@ from sqlalchemy import BigInteger, Boolean, DateTime, Index, Integer, JSON, Stri
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.contracts import RESUME_TITLE_MAX
-from app.core.database import Base
-
-# SQLite 只认 INTEGER PRIMARY KEY 的自增；with_variant 让单测能跑真实 ORM
-# （否则 BigInteger 主键插入必然 NOT NULL 失败）。
-BIGINT_PK = BigInteger().with_variant(Integer, "sqlite")
+from app.core.database import BIGINT_PK, Base
 
 
 class Resume(Base):
@@ -22,6 +18,8 @@ class Resume(Base):
         # 简历库的默认查询是「我的 + 按时间排序 + 分页」，单列索引只能命中过滤，
         # 排序仍要回表排序；组合索引让「过滤 + 排序」一次走完（RF-061）。
         Index("ix_resumes_user_created", "user_id", "create_time"),
+        Index("ix_resumes_update_time", "update_time"),
+        Index("ix_resumes_share_created_time", "share_created_time"),
     )
 
     id: Mapped[int] = mapped_column(BIGINT_PK, primary_key=True, autoincrement=True)
@@ -72,6 +70,7 @@ class ResumeVersion(Base):
 
 class UploadedFile(Base):
     __tablename__ = "uploaded_files"
+    __table_args__ = (Index("ix_uploaded_files_user_type_create", "user_id", "file_type", "create_time"),)
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(BigInteger, index=True)

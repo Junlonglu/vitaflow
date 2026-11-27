@@ -3,18 +3,15 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Optional
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Integer, JSON, String, Text
+from sqlalchemy import BigInteger, Boolean, DateTime, Index, JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.database import Base
-
-# SQLite 只认 INTEGER PRIMARY KEY 的自增；with_variant 让单测能跑真实 ORM
-# （消息由服务端插入、不带 id，BigInteger 主键在 SQLite 上必然 NOT NULL 失败）。
-BIGINT_PK = BigInteger().with_variant(Integer, "sqlite")
+from app.core.database import BIGINT_PK, Base
 
 
 class AiChatSession(Base):
     __tablename__ = "ai_chat_sessions"
+    __table_args__ = (Index("ix_ai_chat_sessions_user_resume", "user_id", "resume_id"),)
 
     id: Mapped[int] = mapped_column(BIGINT_PK, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(BigInteger, index=True)
@@ -32,6 +29,10 @@ class AiChatSession(Base):
 
 class AiChatMessage(Base):
     __tablename__ = "ai_chat_messages"
+    __table_args__ = (
+        Index("ix_ai_chat_messages_session_role_id", "session_id", "role", "id"),
+        Index("ix_ai_chat_messages_status_create", "action_status", "create_time"),
+    )
 
     id: Mapped[int] = mapped_column(BIGINT_PK, primary_key=True, autoincrement=True)
     session_id: Mapped[int] = mapped_column(BigInteger, index=True)

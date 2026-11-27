@@ -51,7 +51,11 @@ def templates(
 ):
     usage_rows = db.execute(select(Resume.template_id, func.count(Resume.id)).group_by(Resume.template_id)).all()
     usage = {template_id: int(count) for template_id, count in usage_rows}
-    all_items = [
+    ordered = ordered_template_records(db, include_hidden=True)
+    total = len(ordered)
+    start = (page - 1) * page_size
+    page_records = ordered[start : start + page_size]
+    items = [
         {
             "template_id": item["template_id"],
             "name": item["name"],
@@ -62,10 +66,9 @@ def templates(
             "usage_count": usage.get(item["template_id"], 0),
             "preview_html": _with_preview(item)["preview_html"],
         }
-        for item in ordered_template_records(db, include_hidden=True)
+        for item in page_records
     ]
-    start = (page - 1) * page_size
-    return success(page_data(all_items[start : start + page_size], len(all_items), page, page_size))
+    return success(page_data(items, total, page, page_size))
 
 
 @router.patch("/templates/{template_id}")

@@ -1,11 +1,29 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+import re
+from urllib.parse import quote
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
+from app.core.exceptions import AppException
 from app.models.ai_task import AiTask
 from app.models.ai_config import AiModelConfig
+
+_SAFE_CATALOG_KEY_RE = re.compile(r"^[A-Za-z0-9._:@-]{1,120}$")
+
+
+def escape_like(value: str) -> str:
+    """转义 SQL LIKE 通配符，配合 escape='\\\\' 使用。"""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def safe_catalog_segment(value: str, label: str = "参数") -> str:
+    """校验并 URL 编码代理给 ai-service 的路径段，防止路径穿越或参数注入。"""
+    cleaned = (value or "").strip()
+    if not cleaned or ".." in cleaned or "/" in cleaned or "\\" in cleaned or not _SAFE_CATALOG_KEY_RE.fullmatch(cleaned):
+        raise AppException(f"非法的{label}", 400)
+    return quote(cleaned, safe="")
 
 
 OTHER_MODEL_FILTER_VALUE = "__other__"

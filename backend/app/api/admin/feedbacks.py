@@ -54,7 +54,7 @@ def feedbacks(
     db: Session = Depends(get_db),
 ):
     query = select(UserFeedback, User.username, User.email).join(User, User.id == UserFeedback.user_id)
-    count_query = select(func.count()).select_from(UserFeedback)
+    count_query = select(func.count()).select_from(UserFeedback).join(User, User.id == UserFeedback.user_id)
     if status:
         query = query.where(UserFeedback.status == status)
         count_query = count_query.where(UserFeedback.status == status)

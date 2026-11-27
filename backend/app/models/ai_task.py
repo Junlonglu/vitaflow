@@ -17,11 +17,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.database import Base
-
-# SQLite 只认 INTEGER PRIMARY KEY 的自增；with_variant 让单测能跑真实 ORM
-# （清扫器要插入任务行，BigInteger 主键在 SQLite 上必然 NOT NULL 失败）。
-BIGINT_PK = BigInteger().with_variant(Integer, "sqlite")
+from app.core.database import BIGINT_PK, Base
 
 
 class AiTask(Base):
@@ -33,6 +29,8 @@ class AiTask(Base):
         # 「我的 AI 记录」与「我的点数流水」都是 user_id 过滤 + create_time 倒序，
         # 单列索引会让每次翻页都做一次 filesort（RF-061）。
         Index("ix_ai_tasks_user_created", "user_id", "create_time"),
+        Index("ix_ai_tasks_status_expires", "status", "expires_at"),
+        Index("ix_ai_tasks_status_billing", "status", "billing_status"),
     )
 
     id: Mapped[int] = mapped_column(BIGINT_PK, primary_key=True, autoincrement=True)

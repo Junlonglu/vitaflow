@@ -13,7 +13,7 @@ from app.core.security import get_current_admin
 from app.models.resume import Resume
 from app.models.user import User
 from app.services.flow_points_service import add_point_transaction, point_number
-from app.api.admin.common import page_data
+from app.api.admin.common import escape_like, page_data
 
 
 router = APIRouter(prefix="", tags=["admin"], dependencies=[Depends(get_current_admin)])
@@ -43,8 +43,8 @@ def users(
     count_query = select(func.count()).select_from(User)
     filters = []
     if keyword.strip():
-        pattern = f"%{keyword.strip()}%"
-        filters.append(or_(User.username.like(pattern), User.email.like(pattern)))
+        pattern = f"%{escape_like(keyword.strip())}%"
+        filters.append(or_(User.username.like(pattern, escape="\\"), User.email.like(pattern, escape="\\")))
     if status:
         filters.append(User.status == status)
     if filters:
@@ -132,12 +132,16 @@ def resumes(
     db: Session = Depends(get_db),
 ):
     query = select(Resume, User.username, User.email).join(User, User.id == Resume.user_id)
-    count_query = select(func.count()).select_from(Resume)
+    count_query = select(func.count()).select_from(Resume).join(User, User.id == Resume.user_id)
     if keyword.strip():
-        pattern = f"%{keyword.strip()}%"
-        condition = or_(Resume.title.like(pattern), User.username.like(pattern), User.email.like(pattern))
+        pattern = f"%{escape_like(keyword.strip())}%"
+        condition = or_(
+            Resume.title.like(pattern, escape="\\"),
+            User.username.like(pattern, escape="\\"),
+            User.email.like(pattern, escape="\\"),
+        )
         query = query.where(condition)
-        count_query = count_query.join(User, User.id == Resume.user_id).where(condition)
+        count_query = count_query.where(condition)
     total = db.scalar(count_query) or 0
     rows = db.execute(query.order_by(Resume.update_time.desc()).offset((page - 1) * page_size).limit(page_size)).all()
     items = [

@@ -51,7 +51,7 @@ const emit = defineEmits<{ "update:modelValue": [value: string] }>()
       {{ item.label
       }}<span
         v-if="item.count"
-        class="ml-1 text-[11px] tabular-nums"
+        class="ml-1 text-xs tabular-nums"
         :class="item.value === props.modelValue ? 'text-zinc-500' : 'text-zinc-400'"
         >{{ item.count }}</span
       >

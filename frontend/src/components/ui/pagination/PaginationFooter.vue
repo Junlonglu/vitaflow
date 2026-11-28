@@ -54,7 +54,8 @@ const onPageChange = (p: number) => {
         :model-value="pageSize"
         :options="defaultPageSizeOptions"
         ghost
-        class="w-auto px-2 py-1 text-xs sm:text-sm font-medium text-zinc-600 hover:bg-zinc-100 rounded-lg transition-colors shrink-0"
+        size="sm"
+        class="w-auto px-2 py-1 font-medium text-zinc-600 hover:bg-zinc-100 rounded-lg transition-colors shrink-0"
         @update:model-value="onPageSizeChange"
       />
     </div>

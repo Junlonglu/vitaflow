@@ -49,7 +49,8 @@ const iconAccent = computed(() => "#2563eb")
       <circle cx="34" cy="35.2" r="2.2" :fill="iconAccent" />
     </svg>
     <span v-if="showText" class="leading-none">
-      <span class="block font-semibold tracking-normal" :class="[titleClass, textToneClass]">ResumeFlow</span>
+      <!-- text-* 自带行高会覆盖外层 leading-none，必须显式压回，否则两行撑出 sizeClass 的盒子 -->
+      <span class="block font-semibold leading-none tracking-normal" :class="[titleClass, textToneClass]">ResumeFlow</span>
       <span class="mt-1 block font-medium tracking-normal" :class="[subtitleClass, subToneClass]">简历流</span>
     </span>
   </span>

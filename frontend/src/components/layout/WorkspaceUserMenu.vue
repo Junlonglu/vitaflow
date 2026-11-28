@@ -65,7 +65,7 @@ function logout() {
       </span>
       <span class="min-w-0 flex-1">
         <span class="block truncate text-[13.5px] font-medium text-zinc-900">{{ displayName }}</span>
-        <span class="flex items-center gap-1 truncate text-[11px] text-zinc-500">
+        <span class="flex items-center gap-1 truncate text-xs text-zinc-500">
           <FlowPointIcon class="h-3 w-3 shrink-0" />
           <span v-if="balance !== null">{{ balance }} 点</span>
           <span v-else>Flow Points</span>
@@ -88,7 +88,7 @@ function logout() {
           <span>{{ item.label }}</span>
         </RouterLink>
         <div class="my-1 h-px bg-zinc-100"></div>
-        <!-- 外观：三档分段控件，命中区 32×28（图标按钮放不下三个词，所以用图标 + title 兜底） -->
+        <!-- 外观：三档分段控件，暗色下 zinc-900 自动翻为亮字，不要再写 dark:text-zinc-50 -->
         <div class="px-2.5 py-1.5">
           <div class="mb-1.5 flex items-center gap-2.5 text-[13.5px] font-medium text-zinc-600">
             <Sun class="h-4 w-4 shrink-0 text-zinc-400" />
@@ -99,12 +99,11 @@ function logout() {
               v-for="option in themeOptions"
               :key="option.value"
               type="button"
-              class="flex h-7 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-md px-1 text-[11.5px] font-medium transition-colors"
+              class="flex h-7 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-md px-1 text-xs font-medium transition-colors"
               :class="themeMode === option.value
-                ? 'bg-white text-zinc-900 shadow-[0_1px_2px_rgb(0_0_0/8%)] dark:bg-zinc-200 dark:text-zinc-50 dark:shadow-none'
+                ? 'bg-white text-zinc-900 dark:bg-zinc-200'
                 : 'text-zinc-500 hover:text-zinc-900'"
               :aria-pressed="themeMode === option.value"
-              :title="`切换到${option.hint || option.label}`"
               @click="setThemeMode(option.value)"
             >
               <component :is="option.icon" class="h-3.5 w-3.5 shrink-0" />

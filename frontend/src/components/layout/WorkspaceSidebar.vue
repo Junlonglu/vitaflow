@@ -65,32 +65,56 @@ const navItems = computed<{ label: string; to: string; icon: Component }[]>(() =
 const loading = ref(false)
 const activeId = computed(() => Number(route.params.id) || null)
 
-// 展开的简历（手风琴）：同一时刻只展开一份，会话列表再长也不会挤掉下面的简历。
-const expandedId = ref<number | null>(null)
+// 展开的简历集合：支持同时展开多份，切到另一份简历或其对话时不收起其他简历，避免侧栏上下跳跃。
+const expandedIds = ref<Set<number>>(new Set())
 const creatingSessionFor = ref<number | null>(null)
 const editingSessionId = ref<number | null>(null)
 const editingTitle = ref("")
 const renameInput = ref<HTMLInputElement[] | null>(null)
 
 function isExpanded(resumeId: number) {
-  return expandedId.value === resumeId
+  return expandedIds.value.has(resumeId)
+}
+
+function setExpanded(resumeId: number, open: boolean) {
+  const next = new Set(expandedIds.value)
+  if (open) next.add(resumeId)
+  else next.delete(resumeId)
+  expandedIds.value = next
 }
 
 function toggleExpanded(resumeId: number) {
-  if (expandedId.value === resumeId) {
-    expandedId.value = null
+  if (isExpanded(resumeId)) {
+    setExpanded(resumeId, false)
     return
   }
-  expandedId.value = resumeId
+  setExpanded(resumeId, true)
   if (!chatStore.isLoaded(resumeId)) void chatStore.fetchSessions(resumeId).catch(() => undefined)
 }
 
 // —— 会话折叠 ——
 // 与 WorkBuddy 一致：一份简历默认只露出最近 5 条对话，其余折到「查看更多 (N)」。
-// 手风琴只保证「同时展开一份简历」，但那份简历下若有几十条对话，仍会把下面的
-// 简历挤出视口；这里再给单份简历的会话列表加一道上限。
+// 即使同时展开多份简历，每份也只先露 5 条，不会一下子把下面的简历挤出视口。
 const SIDEBAR_SESSION_PREVIEW = 5
 const sessionOverflow = ref<Record<number, boolean>>({})
+
+// 通过搜索或快捷键落到第 6 条及以后时，直接记住展开态，避免切回前 5 条时列表在鼠标下突然缩回。
+watch(
+  () => {
+    const id = activeId.value
+    if (!id) return null
+    const list = chatStore.sessions(id)
+    const active = chatStore.activeSessionId(id)
+    const idx = list.findIndex((item) => item.id === active)
+    return idx >= SIDEBAR_SESSION_PREVIEW ? id : null
+  },
+  (id) => {
+    if (id && !sessionOverflow.value[id]) {
+      sessionOverflow.value = { ...sessionOverflow.value, [id]: true }
+    }
+  },
+  { immediate: true },
+)
 
 type SessionPreview = {
   list: AiChatSession[]
@@ -132,10 +156,10 @@ function isActiveSession(resumeId: number, sessionId: number) {
   return activeId.value === resumeId && chatStore.activeSessionId(resumeId) === sessionId
 }
 
-/** 子级会话选中时父行只铺极淡底（不跟子行抢视觉），hover 再加深到与子行同档，保证父行始终有可点反馈。 */
+/** 子级会话选中且可见时，选中信号只给子行；父行仅保留 hover 反馈。收起后子行不可见，父行才承担选中底色。 */
 function resumeRowClass(resumeId: number) {
   if (activeId.value !== resumeId) return "text-zinc-700 hover:bg-zinc-200/50"
-  if (isExpanded(resumeId) && chatStore.activeSessionId(resumeId)) return "bg-zinc-200/25 text-zinc-900 hover:bg-zinc-200/60"
+  if (isExpanded(resumeId) && chatStore.activeSessionId(resumeId)) return "text-zinc-900 hover:bg-zinc-200/50"
   return "bg-zinc-200/60 text-zinc-900"
 }
 
@@ -197,7 +221,7 @@ async function togglePin(resumeId: number, session: AiChatSession) {
 async function openSearchSession(item: AiChatSessionSearchItem) {
   if (!chatStore.isLoaded(item.resume_id)) await chatStore.fetchSessions(item.resume_id).catch(() => undefined)
   searchQuery.value = ""
-  expandedId.value = item.resume_id
+  setExpanded(item.resume_id, true)
   await openSession(item.resume_id, item.id)
 }
 
@@ -226,7 +250,7 @@ onUnmounted(() => {
 })
 
 async function expandActive(resumeId: number) {
-  expandedId.value = resumeId
+  setExpanded(resumeId, true)
   if (!chatStore.isLoaded(resumeId)) await chatStore.fetchSessions(resumeId).catch(() => undefined)
 }
 
@@ -280,7 +304,7 @@ async function newSession(resumeId: number) {
   try {
     await flushSave()
     await chatStore.createSession(resumeId)
-    expandedId.value = resumeId
+    setExpanded(resumeId, true)
     closeDrawer()
     if (activeId.value !== resumeId) router.push(`/workspace/${resumeId}`)
   } catch {
@@ -386,7 +410,12 @@ async function confirmDelete() {
     if (activeId.value === target.resumeId) await flushSave()
     await store.deleteResume(target.resumeId)
     chatStore.forgetResume(target.resumeId)
-    if (expandedId.value === target.resumeId) expandedId.value = null
+    setExpanded(target.resumeId, false)
+    if (target.resumeId in sessionOverflow.value) {
+      const nextOverflow = { ...sessionOverflow.value }
+      delete nextOverflow[target.resumeId]
+      sessionOverflow.value = nextOverflow
+    }
     if (activeId.value === target.resumeId) await router.push("/workspace")
     showGlobalToast("简历已删除", "success")
   } catch {
@@ -476,10 +505,6 @@ async function commitRename(resumeId: number, sessionId: number) {
   }
 }
 
-function sessionSnippet(session: { last_message?: string; message_count?: number }) {
-  if (!session.message_count) return "还没有对话"
-  return session.last_message || "查看对话"
-}
 </script>
 
 <template>
@@ -491,8 +516,8 @@ function sessionSnippet(session: { last_message?: string; message_count?: number
     :class="drawerOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'"
   >
     <div class="shrink-0 px-3 pt-3">
-      <div class="flex h-9 items-center">
-        <RouterLink to="/workspace" class="flex h-9 flex-1 items-center rounded-md px-1.5 transition-colors hover:bg-zinc-200/50" @click.prevent="goWorkspaceHome">
+      <div class="flex items-center">
+        <RouterLink to="/workspace" class="flex flex-1 items-center rounded-lg px-2 py-1.5 transition-colors hover:bg-zinc-200/50" @click.prevent="goWorkspaceHome">
           <BrandLogo size="sm" />
         </RouterLink>
         <button
@@ -564,7 +589,7 @@ function sessionSnippet(session: { last_message?: string; message_count?: number
 
     <!-- 分组标题独占一行、不带图标：文字落在 20 轨，与下面条目的图标对齐；
          图标属于条目而不是分组（WorkBuddy 的空间标题同样是无图标的一行）。 -->
-    <div v-if="!isSearching" class="mt-4 flex h-6 shrink-0 items-center gap-2 px-5 text-[11.5px] font-medium text-zinc-500">
+    <div v-if="!isSearching" class="mt-4 flex h-6 shrink-0 items-center gap-2 px-5 text-xs font-medium text-zinc-500">
       <span>简历</span>
       <span v-if="store.resumeListTotal" class="tabular-nums text-zinc-400">{{ store.resumeListTotal }}</span>
     </div>
@@ -612,7 +637,7 @@ function sessionSnippet(session: { last_message?: string; message_count?: number
               type="button"
               data-new-session
               data-tooltip-placement="top"
-              class="hit-area touch-always-visible absolute right-2 top-0 grid h-5 w-5 place-items-center rounded text-zinc-400 opacity-0 transition-opacity hover:bg-zinc-200/70 hover:text-zinc-700 focus-visible:opacity-100 group-hover:opacity-100"
+              class="hit-area touch-always-visible absolute right-2 top-0 grid h-5 w-5 place-items-center rounded text-zinc-400 opacity-0 transition-opacity hover:text-zinc-800 focus-visible:opacity-100 group-hover:opacity-100"
               title="新建对话"
               aria-label="新建对话"
               @click.stop="newSession(item.id)"
@@ -624,7 +649,7 @@ function sessionSnippet(session: { last_message?: string; message_count?: number
                还要被「+」的加号挡在同一格里；带 title 只会在指针停住后被浏览器弹原生白框。 -->
           <button
             type="button"
-            class="hit-area flex h-5 w-5 shrink-0 items-center justify-center rounded text-zinc-400 transition-colors hover:bg-zinc-200/70 hover:text-zinc-700"
+            class="hit-area flex h-5 w-5 shrink-0 items-center justify-center rounded text-zinc-400 transition-colors hover:text-zinc-800"
             :aria-label="isExpanded(item.id) ? '收起对话' : '展开对话'"
             :aria-expanded="isExpanded(item.id)"
             @click.stop="toggleExpanded(item.id)"
@@ -645,7 +670,6 @@ function sessionSnippet(session: { last_message?: string; message_count?: number
             data-session-row
             class="group/session relative mb-1 flex w-full cursor-pointer items-center gap-1.5 rounded-md py-1.5 pl-8 pr-2 text-left transition-colors"
             :class="isActiveSession(item.id, session.id) ? 'bg-zinc-200/60 text-zinc-900' : 'text-zinc-600 hover:bg-zinc-200/40 hover:text-zinc-900'"
-            :title="sessionSnippet(session)"
             @click="openSession(item.id, session.id)"
             @dblclick.stop="startRename(item.id, session.id, session.title)"
           >
@@ -662,13 +686,19 @@ function sessionSnippet(session: { last_message?: string; message_count?: number
                 @keydown.esc.prevent="editingSessionId = null"
                 @blur="commitRename(item.id, session.id)"
               />
-              <span
+              <button
                 v-else
-                class="block truncate text-[13px] leading-5"
-                :class="isActiveSession(item.id, session.id) ? 'font-semibold' : ''"
-              >{{ session.title || "无标题对话" }}</span>
+                type="button"
+                class="block w-full min-w-0 text-left"
+                :aria-label="session.title || '无标题对话'"
+              >
+                <span
+                  class="block truncate text-[13px] leading-5"
+                  :class="isActiveSession(item.id, session.id) ? 'font-semibold' : ''"
+                >{{ session.title || "无标题对话" }}</span>
+              </button>
             </span>
-            <span class="shrink-0 text-[11px] tabular-nums text-zinc-400 group-hover/session:hidden">{{ formatRelativeTime(session.update_time) }}</span>
+            <span class="shrink-0 text-[11.5px] tabular-nums text-zinc-400 group-hover/session:hidden">{{ formatRelativeTime(session.update_time) }}</span>
             <!-- 右侧 16px 槽 + 6px gap 抵消父行常驻展开箭头占的 22px：父子两行的时间戳右缘落在同一列。
                  hover 时收起这个槽，让位给置顶 / 删除按钮，标题宽度变化反而比改前更小。 -->
             <span class="w-4 shrink-0 group-hover/session:hidden" aria-hidden="true"></span>
@@ -678,7 +708,7 @@ function sessionSnippet(session: { last_message?: string; message_count?: number
                 type="button"
                 class="hit-area hidden h-5 w-5 shrink-0 items-center justify-center rounded text-zinc-400 transition-colors hover:bg-amber-50 hover:text-amber-600 group-hover/session:flex"
                 :class="session.is_pinned ? 'text-amber-500' : ''"
-                :title="session.is_pinned ? '取消置顶' : '置顶对话'"
+                :aria-label="session.is_pinned ? '取消置顶' : '置顶对话'"
                 :disabled="pinningId === session.id"
                 @click.stop="togglePin(item.id, session)"
               >
@@ -687,7 +717,7 @@ function sessionSnippet(session: { last_message?: string; message_count?: number
               <button
                 type="button"
                 class="hit-area hidden h-5 w-5 shrink-0 items-center justify-center rounded text-zinc-400 transition-colors hover:bg-red-50 hover:text-red-500 group-hover/session:flex"
-                title="删除对话"
+                aria-label="删除对话"
                 @click.stop="askRemoveSession($event, item.id, session)"
               >
                 <Trash2 class="h-3 w-3" />
@@ -732,7 +762,7 @@ function sessionSnippet(session: { last_message?: string; message_count?: number
       </p>
 
       <div v-if="matchedResumes.length" class="mb-3">
-        <div class="flex items-center gap-2 px-3 pb-1 text-[11.5px] font-medium text-zinc-500">
+        <div class="flex items-center gap-2 px-3 pb-1 text-xs font-medium text-zinc-500">
           <span>简历</span>
           <span class="tabular-nums text-zinc-400">{{ matchedResumes.length }}</span>
         </div>
@@ -745,12 +775,12 @@ function sessionSnippet(session: { last_message?: string; message_count?: number
         >
           <Files class="h-3.5 w-3.5 shrink-0 text-zinc-600" />
           <span class="min-w-0 flex-1 truncate text-[13px] font-medium">{{ item.title || "无标题简历" }}</span>
-          <span v-if="activeId === item.id" class="shrink-0 text-[11px] text-zinc-400">当前</span>
+          <span v-if="activeId === item.id" class="shrink-0 text-xs text-zinc-400">当前</span>
         </button>
       </div>
 
       <div>
-        <div class="flex items-center gap-2 px-3 pb-1 text-[11.5px] font-medium text-zinc-500">
+        <div class="flex items-center gap-2 px-3 pb-1 text-xs font-medium text-zinc-500">
           <span>对话</span>
           <span v-if="searchResults.length" class="tabular-nums text-zinc-400">{{ searchResults.length }}</span>
         </div>
@@ -771,7 +801,7 @@ function sessionSnippet(session: { last_message?: string; message_count?: number
             <MessageSquare v-else class="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-600" />
             <span class="min-w-0 flex-1">
               <span class="block truncate text-[13px] font-medium leading-4 text-zinc-800">{{ item.title || "无标题对话" }}</span>
-              <span class="block truncate text-[11px] leading-4 text-zinc-400">{{ item.resume_title || "未知简历" }}</span>
+              <span class="block truncate text-xs leading-4 text-zinc-400">{{ item.resume_title || "未知简历" }}</span>
             </span>
           </button>
           <p v-if="!searchResults.length" class="px-3 py-3 text-center text-[12px] text-zinc-400">没有匹配的对话</p>

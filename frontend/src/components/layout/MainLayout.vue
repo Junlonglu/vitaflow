@@ -106,7 +106,7 @@ function logout() {
           <template v-else>
             <RouterLink to="/workspace" class="ml-2 shrink-0">
               <Button size="sm" class="h-9 px-4 rounded-lg shrink-0">
-                <Sparkles class="h-4 w-4 mr-1.5 shrink-0" />
+                <Sparkles class="h-4 w-4 shrink-0" />
                 <span class="whitespace-nowrap">开始使用</span>
               </Button>
             </RouterLink>
@@ -125,8 +125,8 @@ function logout() {
               <span>模板</span>
             </RouterLink>
             <RouterLink to="/workspace" class="shrink-0">
-              <Button size="sm" class="h-8 px-2 min-[420px]:px-3 rounded-lg text-xs shrink-0" title="开始使用">
-                <Sparkles class="h-3.5 w-3.5 shrink-0 min-[420px]:mr-1" />
+              <Button size="sm" class="h-8 px-2 min-[420px]:px-3 rounded-lg text-xs shrink-0" aria-label="开始使用">
+                <Sparkles class="h-3.5 w-3.5 shrink-0" />
                 <span class="hidden whitespace-nowrap min-[420px]:inline">开始使用</span>
               </Button>
             </RouterLink>

@@ -53,7 +53,7 @@ function toggleGroup(label: string) {
               <button
                 v-for="item in group.items"
                 :key="item.id"
-                class="mb-1 flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-[13px] transition-colors"
+                class="mb-1 flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-[13.5px] transition-colors"
                 :class="section === item.id ? 'bg-zinc-200/60 font-semibold text-zinc-900' : 'text-zinc-600 hover:bg-zinc-200/40 hover:text-zinc-900'"
                 @click="$emit('switchSection', item.id)"
               >
@@ -62,7 +62,7 @@ function toggleGroup(label: string) {
             </template>
             <template v-else>
               <button
-                class="mt-3 flex w-full items-center justify-between rounded-md px-2.5 py-1 text-left text-[11.5px] font-medium tracking-wider text-zinc-400 transition-colors hover:text-zinc-700"
+                class="mt-3 flex w-full items-center justify-between rounded-md px-2.5 py-1 text-left text-xs font-medium tracking-wider text-zinc-400 transition-colors hover:text-zinc-700"
                 :aria-expanded="openGroups.has(group.label)"
                 @click="toggleGroup(group.label)"
               >
@@ -73,7 +73,7 @@ function toggleGroup(label: string) {
                 <button
                   v-for="item in group.items"
                   :key="item.id"
-                  class="flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-[13px] transition-colors"
+                  class="flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-[13.5px] transition-colors"
                   :class="section === item.id ? 'bg-zinc-200/60 font-semibold text-zinc-900' : 'text-zinc-600 hover:bg-zinc-200/40 hover:text-zinc-900'"
                   @click="$emit('switchSection', item.id)"
                 >

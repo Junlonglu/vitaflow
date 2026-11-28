@@ -267,8 +267,8 @@ void loadEnvKeys()
     <div class="flex items-center justify-between gap-3">
       <h3 class="font-semibold text-zinc-900">服务商接入</h3>
       <div class="flex shrink-0 items-center gap-2">
-        <Button variant="outline" size="sm" class="shrink-0 whitespace-nowrap" :disabled="saving" @click="onRefresh"><RefreshCw class="mr-1.5 h-3.5 w-3.5" />刷新</Button>
-        <Button v-if="!fauxProvider" size="sm" class="shrink-0 whitespace-nowrap" :disabled="saving || Boolean(createSeed)" @click="openCreateProvider"><Plus class="mr-1.5 h-4 w-4" />新增服务商</Button>
+        <Button variant="outline" size="sm" class="shrink-0 whitespace-nowrap" :disabled="saving" @click="onRefresh"><RefreshCw class="h-3.5 w-3.5 shrink-0" />刷新</Button>
+        <Button v-if="!fauxProvider" size="sm" class="shrink-0 whitespace-nowrap" :disabled="saving || Boolean(createSeed)" @click="openCreateProvider"><Plus class="h-4 w-4 shrink-0" />新增服务商</Button>
       </div>
     </div>
 
@@ -312,11 +312,11 @@ void loadEnvKeys()
         <div class="flex min-w-0 items-center gap-2">
           <Server class="h-4 w-4 shrink-0 text-zinc-400" />
           <span class="truncate text-sm font-semibold text-zinc-900">{{ provider.name }}</span>
-          <span class="shrink-0 rounded-md border border-zinc-200/50 bg-zinc-100/80 px-2 py-0.5 text-[10px] font-medium text-zinc-600">{{ provider.key }}</span>
-          <span class="shrink-0 rounded-md border border-zinc-200/50 bg-zinc-100/80 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500">只读</span>
-          <span class="ml-auto shrink-0 text-[11px] text-zinc-400">{{ provider.models.length }} 个模型</span>
+          <span class="shrink-0 rounded-md border border-zinc-200/50 bg-zinc-100/80 px-2 py-0.5 text-xs font-medium text-zinc-600">{{ provider.key }}</span>
+          <span class="shrink-0 rounded-md border border-zinc-200/50 bg-zinc-100/80 px-1.5 py-0.5 text-xs font-medium text-zinc-500">只读</span>
+          <span class="ml-auto shrink-0 text-xs text-zinc-400">{{ provider.models.length }} 个模型</span>
         </div>
-        <p v-if="provider.models.length" class="mt-1 truncate pl-6 text-[11px] text-zinc-400" :title="provider.models.map((model) => model.name).join('、')">
+        <p v-if="provider.models.length" class="mt-1 truncate pl-6 text-xs text-zinc-400" :title="provider.models.map((model) => model.name).join('、')">
           {{ provider.models.map((model) => model.name).join("、") }}
         </p>
       </article>
@@ -331,12 +331,12 @@ void loadEnvKeys()
           路由组
           <FieldTip text="把几个模型绑成一个 group/ 引用：上游故障时自动换到组内其他模型，同一会话内保持同一模型，避免浪费提示词缓存。" />
         </h3>
-        <Button size="sm" class="shrink-0 whitespace-nowrap" @click="openCreateGroup"><Plus class="mr-1.5 h-4 w-4" />新增路由组</Button>
+        <Button size="sm" class="shrink-0 whitespace-nowrap" @click="openCreateGroup"><Plus class="h-4 w-4 shrink-0" />新增路由组</Button>
       </div>
       <div class="space-y-2 p-4">
         <div v-for="group in groups" :key="group.id" class="flex items-center justify-between gap-3 rounded-xl border border-zinc-100 bg-zinc-50/60 px-3 py-2.5">
           <div class="min-w-0">
-            <p class="truncate text-sm font-medium text-zinc-800">group/{{ group.id }}<span class="ml-2 inline-flex items-center whitespace-nowrap rounded-md border border-zinc-200/50 bg-white px-2 py-0.5 text-[10px] font-medium text-zinc-600">{{ STRATEGY_OPTIONS.find((s) => s.value === group.strategy)?.label ?? group.strategy }}</span></p>
+            <p class="truncate text-sm font-medium text-zinc-800">group/{{ group.id }}<span class="ml-2 inline-flex items-center whitespace-nowrap rounded-md border border-zinc-200/50 bg-white px-2 py-0.5 text-xs font-medium text-zinc-600">{{ STRATEGY_OPTIONS.find((s) => s.value === group.strategy)?.label ?? group.strategy }}</span></p>
             <p class="mt-0.5 truncate text-xs text-zinc-400" :title="group.members.join(', ')">{{ group.members.join('，') }}</p>
           </div>
           <div class="flex shrink-0 items-center gap-1">
@@ -364,7 +364,7 @@ void loadEnvKeys()
                 <div class="relative flex h-4 w-4 shrink-0 items-center justify-center rounded border" :class="groupForm.members.includes(option.ref) ? 'border-zinc-900 bg-zinc-900' : 'border-zinc-300 bg-white'"><Check v-if="groupForm.members.includes(option.ref)" class="h-3 w-3 text-white stroke-[3]" /></div>
                 <input type="checkbox" class="sr-only" :checked="groupForm.members.includes(option.ref)" @change="toggleGroupMember(option.ref)" />
                 <span class="truncate text-zinc-800">{{ option.label }}</span>
-                <span class="ml-auto shrink-0 text-[10px] font-medium text-zinc-400">{{ option.ref }}</span>
+                <span class="ml-auto shrink-0 text-xs font-medium text-zinc-400">{{ option.ref }}</span>
               </label>
               <p v-if="!memberOptions.length" class="rounded-lg border border-dashed border-zinc-200 bg-zinc-50 py-4 text-center text-xs text-zinc-400">目录里还没有已保存的模型</p>
             </div>
@@ -374,7 +374,7 @@ void loadEnvKeys()
         </div>
         <div class="mt-5 flex justify-end gap-2">
           <Button variant="outline" size="sm" @click="groupDialogOpen = false">取消</Button>
-          <Button size="sm" :disabled="saving" @click="submitGroup"><Check class="mr-1 h-4 w-4" />保存</Button>
+          <Button size="sm" :disabled="saving" @click="submitGroup"><Check class="h-4 w-4 shrink-0" />保存</Button>
         </div>
       </div>
     </div>

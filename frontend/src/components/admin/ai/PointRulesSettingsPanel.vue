@@ -18,7 +18,7 @@ defineEmits<{
   <div class="space-y-4">
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div></div>
-      <Button size="sm" class="h-10 w-full sm:w-auto" :disabled="saving" @click="$emit('save')"><CheckCircle2 class="mr-2 h-4 w-4" />保存规则</Button>
+      <Button size="sm" class="h-10 w-full sm:w-auto" :disabled="saving" @click="$emit('save')"><CheckCircle2 class="h-4 w-4 shrink-0" />保存规则</Button>
     </div>
     <article class="overflow-hidden rounded-xl border border-zinc-200 bg-white">
       <div class="overflow-x-auto">

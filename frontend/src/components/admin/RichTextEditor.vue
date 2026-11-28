@@ -253,10 +253,10 @@ onUnmounted(() => {
       <div class="h-3.5 md:h-4 w-[1px] bg-zinc-200 shrink-0 hidden sm:block"></div>
       <div class="flex flex-wrap sm:flex-nowrap items-center gap-0.5 md:gap-1 shrink-0" @mousedown.prevent>
         <div class="w-16 md:w-24 shrink-0">
-          <Select v-model="currentBlockType" :options="blockTypeOptions" ghost class="!h-7 md:!h-8 !text-xs !bg-transparent !border-none !shadow-none !px-1 md:!px-2 !rounded-lg !font-medium !text-zinc-600 hover:!bg-zinc-300 hover:!text-zinc-950 data-[state=open]:!bg-zinc-300 data-[state=open]:!text-zinc-950 data-[state=open]:!ring-0 !transition" @change="handleBlockTypeChange" />
+          <Select v-model="currentBlockType" :options="blockTypeOptions" ghost size="sm" class="!h-7 md:!h-8 !bg-transparent !border-none !shadow-none !px-1 md:!px-2 !rounded-lg !font-medium !text-zinc-600 hover:!bg-zinc-300 hover:!text-zinc-950 data-[state=open]:!bg-zinc-300 data-[state=open]:!text-zinc-950 data-[state=open]:!ring-0 !transition" @change="handleBlockTypeChange" />
         </div>
         <div class="w-[3.25rem] md:w-20 shrink-0">
-          <Select v-model="currentFontSize" :options="fontSizeOptions" ghost class="!h-7 md:!h-8 !text-xs !bg-transparent !border-none !shadow-none !px-1 md:!px-2 !rounded-lg !font-medium !text-zinc-600 hover:!bg-zinc-300 hover:!text-zinc-950 data-[state=open]:!bg-zinc-300 data-[state=open]:!text-zinc-950 data-[state=open]:!ring-0 !transition" @change="handleFontSizeChange" />
+          <Select v-model="currentFontSize" :options="fontSizeOptions" ghost size="sm" class="!h-7 md:!h-8 !bg-transparent !border-none !shadow-none !px-1 md:!px-2 !rounded-lg !font-medium !text-zinc-600 hover:!bg-zinc-300 hover:!text-zinc-950 data-[state=open]:!bg-zinc-300 data-[state=open]:!text-zinc-950 data-[state=open]:!ring-0 !transition" @change="handleFontSizeChange" />
         </div>
         <label class="editor-button !rounded-lg relative cursor-pointer" title="文字颜色" @mousedown.prevent><span class="text-xs md:text-sm font-bold">A</span><span class="absolute bottom-1 h-0.5 w-3 md:w-4 bg-gradient-to-r from-red-500 via-green-500 to-blue-500"></span><input type="color" class="absolute inset-0 cursor-pointer opacity-0" @input="command('foreColor', ($event.target as HTMLInputElement).value)" /></label>
       </div>

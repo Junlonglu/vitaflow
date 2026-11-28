@@ -154,7 +154,7 @@ function submit() {
       <div class="min-w-0">
         <div class="flex items-center gap-2">
           <h3 class="font-semibold text-zinc-900">模型定价</h3>
-          <span class="rounded-md border border-zinc-200/50 bg-zinc-100/80 px-2 py-0.5 text-[10px] font-medium text-zinc-600">
+          <span class="rounded-md border border-zinc-200/50 bg-zinc-100/80 px-2 py-0.5 text-xs font-medium text-zinc-600">
             上架 {{ onlineCount }} / {{ rows.length }}
           </span>
         </div>
@@ -172,7 +172,7 @@ function submit() {
           placeholder="搜索模型或标识"
         />
         <Button v-if="suggestionCount" variant="outline" size="sm" class="h-9 whitespace-nowrap" :disabled="saving" @click="applyAllSuggestions">
-          <Sparkles class="mr-1.5 h-4 w-4" />按上游价补全 ({{ suggestionCount }})
+          <Sparkles class="h-4 w-4 shrink-0" />按上游价补全 ({{ suggestionCount }})
         </Button>
         <Button size="sm" class="h-9 whitespace-nowrap" :disabled="saving || !dirty" @click="submit">
           {{ saving ? "保存中..." : "保存定价" }}
@@ -197,7 +197,7 @@ function submit() {
     <div v-else class="overflow-x-auto">
       <table class="w-full min-w-[640px] border-collapse text-sm lg:min-w-[820px]">
         <thead>
-          <tr class="text-[11px] font-medium text-zinc-400">
+          <tr class="text-xs font-medium text-zinc-500">
             <th class="px-5 py-2.5 text-left font-medium">模型</th>
             <th class="w-[92px] px-2 py-2.5 text-right font-medium">
               <span class="inline-flex items-center gap-1">起扣 / 次<FieldTip text="一次对话的最低扣点，约等于一轮系统提示的 token 成本。无论问题多短都按它起算，避免短问题白送一次调用。" /></span>
@@ -229,10 +229,10 @@ function submit() {
                     <p class="truncate font-medium text-zinc-900" :title="row.name">{{ row.name }}</p>
                     <p class="truncate text-xs text-zinc-400" :title="row.ref">{{ row.ref }}</p>
                   </button>
-                  <span v-if="row.missing" class="shrink-0 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">目录中已不存在</span>
-                  <span v-else-if="row.kind === 'group'" class="shrink-0 rounded border border-zinc-200/50 bg-zinc-100/80 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600">路由组 {{ row.memberCount }} 个</span>
-                  <span v-if="row.multimodal" class="shrink-0 rounded border border-purple-200/60 bg-purple-50 px-1.5 py-0.5 text-[10px] font-medium text-purple-700">多模态</span>
-                  <span v-if="formatContextWindow(row.contextWindow)" class="shrink-0 text-[10px] tabular-nums text-zinc-400">{{ formatContextWindow(row.contextWindow) }} 上下文</span>
+                  <span v-if="row.missing" class="shrink-0 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-xs font-medium text-amber-700">目录中已不存在</span>
+                  <span v-else-if="row.kind === 'group'" class="shrink-0 rounded border border-zinc-200/50 bg-zinc-100/80 px-1.5 py-0.5 text-xs font-medium text-zinc-600">路由组 {{ row.memberCount }} 个</span>
+                  <span v-if="row.multimodal" class="shrink-0 rounded border border-purple-200/60 bg-purple-50 px-1.5 py-0.5 text-xs font-medium text-purple-700">多模态</span>
+                  <span v-if="formatContextWindow(row.contextWindow)" class="shrink-0 text-xs tabular-nums text-zinc-400">{{ formatContextWindow(row.contextWindow) }} 上下文</span>
                 </div>
               </td>
               <td class="px-2 py-2.5">
@@ -300,7 +300,7 @@ function submit() {
     <div v-if="rows.length" class="flex flex-col gap-3 border-t border-zinc-100 bg-zinc-50/60 px-5 py-3 sm:flex-row sm:items-center sm:justify-end">
       <div class="flex shrink-0 items-center gap-2">
         <span v-if="dirty" class="text-xs font-medium text-amber-600">有未保存的改动</span>
-        <Button variant="outline" size="sm" class="h-9" :disabled="saving || !dirty" @click="discard"><Undo2 class="mr-1.5 h-4 w-4" />放弃</Button>
+        <Button variant="outline" size="sm" class="h-9" :disabled="saving || !dirty" @click="discard"><Undo2 class="h-4 w-4 shrink-0" />放弃</Button>
         <Button size="sm" class="h-9" :disabled="saving || !dirty" @click="submit">{{ saving ? "保存中..." : "保存定价" }}</Button>
       </div>
     </div>

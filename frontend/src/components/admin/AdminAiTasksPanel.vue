@@ -169,11 +169,11 @@ onMounted(async () => {
     </div>
 
     <div class="overflow-hidden rounded-xl border border-zinc-200 bg-white">
-      <div v-if="loading" class="flex h-64 items-center justify-center text-[13px] text-zinc-400"><RefreshCw class="mr-2 h-4 w-4 animate-spin" />正在加载</div>
+      <div v-if="loading" class="flex h-64 items-center justify-center text-sm text-zinc-400"><RefreshCw class="mr-2 h-4 w-4 animate-spin" />正在加载</div>
       <div v-else class="overflow-x-auto">
-        <table class="w-full min-w-[880px] text-left text-[13px]">
+        <table class="w-full min-w-[880px] text-left text-sm">
           <thead>
-            <tr class="border-b border-zinc-100 bg-zinc-50 text-[11.5px] whitespace-nowrap text-zinc-500">
+            <tr class="border-b border-zinc-100 bg-zinc-50 text-xs whitespace-nowrap text-zinc-500">
               <th class="px-4 py-2.5 font-medium">时间</th>
               <th class="px-4 py-2.5 font-medium">用户 / 简历</th>
               <th class="px-4 py-2.5 font-medium">AI 功能</th>
@@ -195,37 +195,37 @@ onMounted(async () => {
               <td class="px-4 py-3 whitespace-nowrap text-zinc-500">{{ formatDate(item.create_time) }}</td>
               <td class="max-w-[180px] px-4 py-3">
                 <p class="truncate font-medium text-zinc-800">{{ item.username }}</p>
-                <p class="mt-0.5 truncate text-[11px] text-zinc-400">
+                <p class="mt-0.5 truncate text-xs text-zinc-400">
                   {{ aiTaskResumeText(item) }}
                 </p>
               </td>
               <td class="max-w-[180px] px-4 py-3">
                 <p class="truncate text-zinc-800">{{ aiTaskFeatureText(item) }}</p>
-                <p v-if="aiTaskModuleText(item) !== '—'" class="mt-0.5 truncate text-[11px] text-zinc-400">{{ aiTaskModuleText(item) }}</p>
+                <p v-if="aiTaskModuleText(item) !== '—'" class="mt-0.5 truncate text-xs text-zinc-400">{{ aiTaskModuleText(item) }}</p>
               </td>
               <td class="w-[200px] px-4 py-3">
                 <p class="truncate text-zinc-800" :title="modelDisplay(item).display">{{ modelDisplay(item).display || "—" }}</p>
-                <p v-if="modelSecondaryText(item)" class="mt-0.5 truncate text-[11px] text-zinc-400" :title="modelDisplay(item).raw">
+                <p v-if="modelSecondaryText(item)" class="mt-0.5 truncate text-xs text-zinc-400" :title="modelDisplay(item).raw">
                   {{ modelSecondaryText(item) }}
                 </p>
               </td>
               <td class="px-4 py-3 whitespace-nowrap">
                 <p class="tabular-nums text-zinc-800">{{ formatNumber(item.points_used) }} 点</p>
-                <p class="mt-0.5 text-[11px] tabular-nums text-zinc-400">{{ formatTokenNumber(tokenUsage(item).total) }} tokens</p>
+                <p class="mt-0.5 text-xs tabular-nums text-zinc-400">{{ formatTokenNumber(tokenUsage(item).total) }} tokens</p>
               </td>
               <td class="px-4 py-3 whitespace-nowrap">
-                <span class="rounded-md px-1.5 py-0.5 text-[11px] font-medium ring-1 ring-inset" :class="statusClass(item.status)">{{ statusText(item.status) }}</span>
-                <p class="mt-1 text-[11px] tabular-nums text-zinc-400">{{ formatMs(item.duration_ms) }}</p>
+                <span class="rounded-md px-1.5 py-0.5 text-xs font-medium ring-1 ring-inset" :class="statusClass(item.status)">{{ statusText(item.status) }}</span>
+                <p class="mt-1 text-xs tabular-nums text-zinc-400">{{ formatMs(item.duration_ms) }}</p>
               </td>
               <td v-if="view === 'failed'" class="max-w-[240px] px-4 py-3">
-                <p class="truncate text-[12.5px] text-red-600" :title="item.error_message">{{ item.error_message || "—" }}</p>
+                <p class="truncate text-[13px] text-red-600" :title="item.error_message">{{ item.error_message || "—" }}</p>
               </td>
             </tr>
           </tbody>
         </table>
         <div v-if="!data.items.length" class="flex flex-col items-center justify-center gap-2 py-16">
-          <p class="text-[13px] text-zinc-400">{{ view === "failed" ? "这段时间没有失败任务" : "没有符合条件的任务" }}</p>
-          <button v-if="view === 'failed'" type="button" class="text-[12.5px] text-zinc-500 underline-offset-2 hover:text-zinc-900 hover:underline" @click="switchView('all')">
+          <p class="text-sm text-zinc-400">{{ view === "failed" ? "这段时间没有失败任务" : "没有符合条件的任务" }}</p>
+          <button v-if="view === 'failed'" type="button" class="text-[13px] text-zinc-500 underline-offset-2 hover:text-zinc-900 hover:underline" @click="switchView('all')">
             查看全部记录
           </button>
         </div>
@@ -252,12 +252,12 @@ onMounted(async () => {
     >
       <template v-if="detail">
         <div class="flex items-center gap-2">
-          <h3 class="text-sm font-semibold text-zinc-900">{{ aiTaskFeatureText(detail) }}</h3>
-          <span class="rounded-md px-1.5 py-0.5 text-[11px] font-medium ring-1 ring-inset" :class="statusClass(detail.status)">{{ statusText(detail.status) }}</span>
-          <span class="text-[11px] tabular-nums text-zinc-400">#{{ detail.id }}</span>
+          <h3 class="text-[15px] font-semibold text-zinc-900">{{ aiTaskFeatureText(detail) }}</h3>
+          <span class="rounded-md px-1.5 py-0.5 text-xs font-medium ring-1 ring-inset" :class="statusClass(detail.status)">{{ statusText(detail.status) }}</span>
+          <span class="text-xs tabular-nums text-zinc-400">#{{ detail.id }}</span>
         </div>
 
-        <dl class="mt-4 grid grid-cols-1 gap-x-6 gap-y-2 text-[12.5px] sm:grid-cols-2">
+        <dl class="mt-4 grid grid-cols-1 gap-x-6 gap-y-2 text-[13px] sm:grid-cols-2">
           <div class="flex gap-2"><dt class="w-16 shrink-0 text-zinc-400">用户</dt><dd class="min-w-0 truncate text-zinc-800">{{ detail.username }}（#{{ detail.user_id }}）</dd></div>
           <div class="flex gap-2"><dt class="w-16 shrink-0 text-zinc-400">简历</dt><dd class="min-w-0 truncate text-zinc-800">{{ aiTaskResumeText(detail) }}</dd></div>
           <div class="flex gap-2"><dt class="w-16 shrink-0 text-zinc-400">模型</dt><dd class="min-w-0 truncate text-zinc-800" :title="modelDisplay(detail).raw">{{ modelDisplay(detail).display || "—" }}</dd></div>
@@ -267,8 +267,8 @@ onMounted(async () => {
         </dl>
 
         <div class="mt-4 rounded-lg bg-zinc-50 p-3">
-          <p class="text-[11px] text-zinc-400">计费</p>
-          <div class="mt-1.5 flex flex-wrap items-baseline gap-x-5 gap-y-1 text-[12.5px]">
+          <p class="text-xs text-zinc-500">计费</p>
+          <div class="mt-1.5 flex flex-wrap items-baseline gap-x-5 gap-y-1 text-[13px]">
             <span class="text-zinc-800">扣点 <strong class="tabular-nums">{{ formatNumber(detail.points_used) }}</strong></span>
             <span class="text-zinc-800">Token <strong class="tabular-nums">{{ formatTokenNumber(tokenUsage(detail).total) }}</strong></span>
             <span class="text-zinc-500">入 <strong class="tabular-nums text-zinc-800">{{ formatTokenNumber(tokenUsage(detail).input) }}</strong></span>
@@ -277,8 +277,8 @@ onMounted(async () => {
         </div>
 
         <div v-if="detail.error_message" class="mt-4">
-          <p class="text-[11px] text-zinc-400">错误信息</p>
-          <pre class="mt-1.5 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-red-50 p-3 text-[12px] leading-relaxed text-red-700">{{ detail.error_message }}</pre>
+          <p class="text-xs text-zinc-500">错误信息</p>
+          <pre class="mt-1.5 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-red-50 p-3 text-xs leading-relaxed text-red-700">{{ detail.error_message }}</pre>
         </div>
       </template>
     </AppDialog>

@@ -48,8 +48,8 @@ const scaleItems = computed(() => [
       <div class="@container">
         <div class="grid grid-cols-2 gap-3 @2xl:grid-cols-3 @4xl:grid-cols-6">
           <div v-for="item in scaleItems" :key="item.label" class="min-w-0 rounded-lg bg-zinc-50 p-3">
-            <p class="truncate text-[11px] text-zinc-400">{{ item.label }}</p>
-            <p class="mt-1 truncate text-[15px] font-semibold tabular-nums text-zinc-900">{{ item.value }}</p>
+            <p class="truncate text-xs text-zinc-500">{{ item.label }}</p>
+            <p class="mt-1 truncate text-base font-semibold tabular-nums text-zinc-900">{{ item.value }}</p>
           </div>
         </div>
       </div>

@@ -56,14 +56,14 @@ const summary = computed(() => [
     <div class="@container">
       <div class="grid grid-cols-2 gap-3 @3xl:grid-cols-4">
         <article v-for="item in summary" :key="item.label" class="min-w-0 rounded-xl border border-zinc-200 bg-white p-3.5 sm:p-4">
-          <p class="truncate text-[12.5px] text-zinc-500">{{ item.label }}</p>
+          <p class="truncate text-[13px] text-zinc-500">{{ item.label }}</p>
           <p class="mt-1.5 truncate text-[20px] font-semibold tracking-tight tabular-nums text-zinc-900" :title="item.value">{{ item.value }}</p>
-          <p class="mt-1 truncate text-[11px] text-zinc-400">{{ item.note }}</p>
+          <p class="mt-1 truncate text-xs text-zinc-500">{{ item.note }}</p>
         </article>
       </div>
     </div>
 
-    <p v-if="economics.unpriced_calls" class="rounded-xl border border-amber-200/60 bg-amber-50 px-4 py-2.5 text-[12.5px] text-amber-700">
+    <p v-if="economics.unpriced_calls" class="rounded-xl border border-amber-200/60 bg-amber-50 px-4 py-2.5 text-[13px] text-amber-700">
       有 {{ economics.unpriced_calls }} 次调用所属模型未配置输入/输出单价，未计入成本估算；补齐「模型配置」的定价后这里会覆盖全量。
     </p>
 
@@ -75,9 +75,9 @@ const summary = computed(() => [
       <DashboardBreakdownTable v-if="dimension === 'feature'" :rows="dashboard.ai_breakdown" />
 
       <div v-else class="overflow-x-auto">
-        <table class="w-full min-w-[520px] text-left text-[13px]">
+        <table class="w-full min-w-[520px] text-left text-sm">
           <thead>
-            <tr class="border-b border-zinc-100 text-[11.5px] text-zinc-400">
+            <tr class="border-b border-zinc-100 text-xs text-zinc-500">
               <th class="py-2 text-left font-medium">模型</th>
               <th class="py-2 text-right font-medium">调用</th>
               <th class="py-2 text-right font-medium">点数</th>
@@ -88,7 +88,7 @@ const summary = computed(() => [
             <tr v-for="row in modelRows" :key="row.model_name" class="border-b border-zinc-50 last:border-0">
               <td class="max-w-[260px] py-2.5 pr-3">
                 <p class="truncate font-medium text-zinc-800" :title="row.model_name">{{ row.model_name }}</p>
-                <p v-if="row.config_names?.length" class="mt-0.5 truncate text-[11px] text-zinc-400">{{ row.config_names.join(" · ") }}</p>
+                <p v-if="row.config_names?.length" class="mt-0.5 truncate text-xs text-zinc-400">{{ row.config_names.join(" · ") }}</p>
               </td>
               <td class="py-2.5 text-right tabular-nums text-zinc-700">{{ formatNumber(row.total) }}</td>
               <td class="py-2.5 text-right tabular-nums text-zinc-700">{{ formatNumber(row.points_used) }}</td>
@@ -98,7 +98,7 @@ const summary = computed(() => [
             </tr>
           </tbody>
         </table>
-        <p v-if="!modelRows.length" class="py-8 text-center text-[13px] text-zinc-400">当前时间范围内没有模型调用</p>
+        <p v-if="!modelRows.length" class="py-8 text-center text-sm text-zinc-400">当前时间范围内没有模型调用</p>
       </div>
     </DashboardCard>
   </div>

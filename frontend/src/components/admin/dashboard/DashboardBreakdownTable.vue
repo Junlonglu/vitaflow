@@ -41,9 +41,9 @@ const COLUMNS = computed<Array<{ key: SortKey | null; label: string; align: "lef
 
 <template>
   <div class="overflow-x-auto">
-    <table class="w-full text-left text-[13px]" :class="compact ? 'min-w-[320px]' : 'min-w-[520px]'">
+    <table class="w-full text-left text-sm" :class="compact ? 'min-w-[320px]' : 'min-w-[520px]'">
       <thead>
-        <tr class="border-b border-zinc-100 text-[11.5px] text-zinc-400">
+        <tr class="border-b border-zinc-100 text-xs text-zinc-500">
           <th
             v-for="column in COLUMNS"
             :key="column.label"
@@ -67,7 +67,7 @@ const COLUMNS = computed<Array<{ key: SortKey | null; label: string; align: "lef
           </td>
           <td class="py-2.5 text-right tabular-nums text-zinc-700">{{ formatNumber(row.total) }}</td>
           <td class="py-2.5 text-right tabular-nums" :class="successClass(row.success_rate)">
-            {{ row.success_rate }}%<span v-if="row.failed && !compact" class="ml-1 text-[11px] text-zinc-400">({{ row.failed }} 失败)</span>
+            {{ row.success_rate }}%<span v-if="row.failed && !compact" class="ml-1 text-xs text-zinc-400">({{ row.failed }} 失败)</span>
           </td>
           <td v-if="!compact" class="py-2.5 text-right tabular-nums text-zinc-700">{{ formatNumber(row.points_used) }}</td>
           <td class="py-2.5 text-right tabular-nums whitespace-nowrap text-zinc-500" :title="`输入 ${formatTokenNumber(row.input_tokens)} · 输出 ${formatTokenNumber(row.output_tokens)}`">
@@ -77,6 +77,6 @@ const COLUMNS = computed<Array<{ key: SortKey | null; label: string; align: "lef
         </tr>
       </tbody>
     </table>
-    <p v-if="!visible.length" class="py-8 text-center text-[13px] text-zinc-400">当前时间范围内没有 AI 调用</p>
+    <p v-if="!visible.length" class="py-8 text-center text-sm text-zinc-400">当前时间范围内没有 AI 调用</p>
   </div>
 </template>

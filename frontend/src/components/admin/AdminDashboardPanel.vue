@@ -70,7 +70,7 @@ watch(tab, (value) => {
         label="时间范围"
         @update:model-value="emit('update:range', $event)"
       />
-      <p class="text-[11px] tabular-nums text-zinc-400">
+      <p class="text-xs tabular-nums text-zinc-500">
         累计 {{ formatNumber(dashboard.totals.users) }} 用户 · {{ formatNumber(dashboard.totals.resumes) }} 份简历 · 上线
         {{ dashboard.totals.operating_days }} 天
       </p>

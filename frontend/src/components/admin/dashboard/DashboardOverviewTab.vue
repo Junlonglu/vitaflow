@@ -35,16 +35,16 @@ const hasTrend = computed(() => props.dashboard.daily.some((day) => day.resumes 
       >
         <div v-if="dashboard.funnel.steps.length" class="space-y-3">
           <div v-for="step in dashboard.funnel.steps" :key="step.key" class="flex items-center gap-3">
-            <span class="w-16 shrink-0 text-[12.5px] text-zinc-600">{{ step.label }}</span>
+            <span class="w-16 shrink-0 text-[13px] text-zinc-600">{{ step.label }}</span>
             <div class="h-6 min-w-0 flex-1 overflow-hidden rounded-md bg-zinc-100">
               <div class="h-full rounded-md bg-zinc-900/85" :style="{ width: `${Math.max((step.value / funnelMax) * 100, 2)}%` }"></div>
             </div>
-            <span class="w-14 shrink-0 text-right text-[12.5px] font-semibold tabular-nums text-zinc-900">{{ formatNumber(step.value) }}</span>
-            <span class="w-11 shrink-0 text-right text-[11px] tabular-nums text-zinc-400">{{ step.rate }}%</span>
+            <span class="w-14 shrink-0 text-right text-[13px] font-semibold tabular-nums text-zinc-900">{{ formatNumber(step.value) }}</span>
+            <span class="w-11 shrink-0 text-right text-xs tabular-nums text-zinc-400">{{ step.rate }}%</span>
           </div>
-          <p class="pt-1 text-[11px] text-zinc-400">{{ dashboard.funnel.basis === "cohort" ? "基数：当前时间范围内新注册用户" : "基数：全站注册用户" }}</p>
+          <p class="pt-1 text-xs text-zinc-400">{{ dashboard.funnel.basis === "cohort" ? "基数：当前时间范围内新注册用户" : "基数：全站注册用户" }}</p>
         </div>
-        <p v-else class="py-8 text-center text-[13px] text-zinc-400">暂无注册用户</p>
+        <p v-else class="py-8 text-center text-sm text-zinc-400">暂无注册用户</p>
       </DashboardCard>
 
       <DashboardCard class="lg:col-span-3" title="每日趋势">
@@ -58,7 +58,7 @@ const hasTrend = computed(() => props.dashboard.daily.some((day) => day.resumes 
         <template #actions>
           <button
             type="button"
-            class="flex items-center gap-1 text-[12.5px] text-zinc-500 transition-colors hover:text-zinc-900"
+            class="flex items-center gap-1 text-[13px] text-zinc-500 transition-colors hover:text-zinc-900"
             @click="emit('open-tab', 'cost')"
           >
             完整明细<ArrowRight class="h-3.5 w-3.5" />
@@ -70,11 +70,11 @@ const hasTrend = computed(() => props.dashboard.daily.some((day) => day.resumes 
       <DashboardCard class="lg:col-span-2" title="失败原因 Top" tip="按任务级 error_message 归一化后合并计数。">
         <ul v-if="dashboard.failure_reasons.length" class="divide-y divide-zinc-50">
           <li v-for="item in dashboard.failure_reasons.slice(0, 5)" :key="item.reason" class="flex items-start justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
-            <p class="min-w-0 flex-1 text-[12.5px] leading-relaxed text-zinc-700" :title="item.reason">{{ item.reason }}</p>
-            <span class="shrink-0 text-[11px] tabular-nums text-zinc-400">{{ item.count }} 次 · {{ item.share }}%</span>
+            <p class="min-w-0 flex-1 text-[13px] leading-relaxed text-zinc-700" :title="item.reason">{{ item.reason }}</p>
+            <span class="shrink-0 text-xs tabular-nums text-zinc-400">{{ item.count }} 次 · {{ item.share }}%</span>
           </li>
         </ul>
-        <p v-else class="py-4 text-center text-[13px] text-zinc-400">本周期没有失败调用</p>
+        <p v-else class="py-4 text-center text-sm text-zinc-400">本周期没有失败调用</p>
       </DashboardCard>
     </div>
   </div>

@@ -125,33 +125,33 @@ const activeStageFailures = (stage: StageEntry) => (stage.failures ?? []).filter
       <div class="@container">
         <div class="grid grid-cols-1 gap-3 @2xl:grid-cols-3">
           <div class="min-w-0 rounded-lg bg-zinc-50 p-3.5">
-            <p class="text-[11px] text-zinc-400">AI 调用成功率</p>
+            <p class="text-[13px] text-zinc-500">AI 调用成功率</p>
             <p class="mt-1 text-[20px] font-semibold tabular-nums" :class="hasAiCalls ? rateClass(dashboard.rates.ai_success) : 'text-zinc-400'">
               {{ hasAiCalls ? `${dashboard.rates.ai_success}%` : "—" }}
             </p>
-            <p class="mt-0.5 text-[11px] text-zinc-400">本周期失败 {{ formatNumber(dashboard.kpi.failed_calls.value) }} 次</p>
+            <p class="mt-1 text-xs text-zinc-500">本周期失败 {{ formatNumber(dashboard.kpi.failed_calls.value) }} 次</p>
             <!-- 行口径只算「任务」；多模型回合会拉低它。回合口径才是「用户点了一次有没有结果」 -->
-            <p class="mt-0.5 text-[11px] text-zinc-400">
+            <p class="mt-0.5 text-xs text-zinc-500">
               回合口径 {{ dashboard.turns.total ? `${dashboard.rates.ai_turn_success}%` : "—" }}
               <span v-if="dashboard.turns.total">（{{ formatNumber(dashboard.turns.total) }} 回合）</span>
             </p>
           </div>
           <div class="min-w-0 rounded-lg bg-zinc-50 p-3.5">
-            <p class="text-[11px] text-zinc-400">文件导出成功率</p>
+            <p class="text-[13px] text-zinc-500">文件导出成功率</p>
             <p class="mt-1 text-[20px] font-semibold tabular-nums" :class="hasExports ? rateClass(dashboard.rates.export_success) : 'text-zinc-400'">
               {{ hasExports ? `${dashboard.rates.export_success}%` : "—" }}
             </p>
-            <p class="mt-0.5 text-[11px] text-zinc-400">本周期导出 {{ formatNumber(dashboard.kpi.exports.value) }} 次</p>
+            <p class="mt-1 text-xs text-zinc-500">本周期导出 {{ formatNumber(dashboard.kpi.exports.value) }} 次</p>
           </div>
           <div class="min-w-0 rounded-lg bg-zinc-50 p-3.5">
-            <p class="text-[11px] text-zinc-400">对话回合失败率</p>
+            <p class="text-[13px] text-zinc-500">对话回合失败率</p>
             <p
               class="mt-1 text-[20px] font-semibold tabular-nums"
               :class="(dashboard.stage_quality?.turn_failure_rate || 0) > 0 ? 'text-red-600' : 'text-zinc-900'"
             >
               {{ dashboard.stage_quality?.turn_failure_rate ?? 0 }}%
             </p>
-            <p class="mt-0.5 text-[11px] text-zinc-400">近 500 回合样本 {{ formatNumber(dashboard.stage_quality?.turns) }}</p>
+            <p class="mt-1 text-xs text-zinc-500">近 500 回合样本 {{ formatNumber(dashboard.stage_quality?.turns) }}</p>
           </div>
         </div>
       </div>
@@ -161,15 +161,15 @@ const activeStageFailures = (stage: StageEntry) => (stage.failures ?? []).filter
       <ul v-if="failureReasons.length" class="divide-y divide-zinc-50">
         <li v-for="item in failureReasons" :key="item.reason" class="py-2.5 first:pt-0 last:pb-0">
           <div class="flex items-baseline justify-between gap-3">
-            <p class="min-w-0 flex-1 text-[12.5px] leading-relaxed text-zinc-700" :title="item.reason">{{ item.reason }}</p>
-            <span class="shrink-0 text-[11px] tabular-nums text-zinc-400">{{ item.count }} 次 · {{ item.share }}%</span>
+            <p class="min-w-0 flex-1 text-[13px] leading-relaxed text-zinc-700" :title="item.reason">{{ item.reason }}</p>
+            <span class="shrink-0 text-xs tabular-nums text-zinc-400">{{ item.count }} 次 · {{ item.share }}%</span>
           </div>
           <div class="mt-1.5 h-1 overflow-hidden rounded-full bg-zinc-100">
             <div class="h-full rounded-full bg-red-500/70" :style="{ width: `${Math.max(item.share, 2)}%` }"></div>
           </div>
         </li>
       </ul>
-      <p v-else class="py-8 text-center text-[13px] text-zinc-400">本周期没有失败调用</p>
+      <p v-else class="py-8 text-center text-sm text-zinc-400">本周期没有失败调用</p>
     </DashboardCard>
 
     <DashboardCard title="对话环节质量" tip="固定取最近 500 条对话回合，不受上方时间范围影响；样本不足 20 次时不给 P95。">
@@ -182,32 +182,32 @@ const activeStageFailures = (stage: StageEntry) => (stage.failures ?? []).filter
               :aria-expanded="openStages.has(stage.key)"
               @click="toggleStage(stage.key)"
             >
-              <span class="min-w-0 flex-1 truncate text-[12.5px] font-medium text-zinc-900 sm:text-[13px]">{{ stageNameText(stage.key) }}</span>
-              <span class="shrink-0 text-[11px] tabular-nums text-zinc-400">{{ stage.samples }} 次</span>
-              <span class="shrink-0 text-[12.5px] font-semibold tabular-nums text-zinc-900 sm:text-[13px]">{{ formatMs(stage.avg_ms) }}</span>
+              <span class="min-w-0 flex-1 truncate text-[13px] font-medium text-zinc-900 sm:text-sm">{{ stageNameText(stage.key) }}</span>
+              <span class="shrink-0 text-xs tabular-nums text-zinc-400">{{ stage.samples }} 次</span>
+              <span class="shrink-0 text-[13px] font-semibold tabular-nums text-zinc-900 sm:text-sm">{{ formatMs(stage.avg_ms) }}</span>
               <span
-                class="w-16 shrink-0 text-right text-[11px] tabular-nums"
+                class="w-16 shrink-0 text-right text-xs tabular-nums"
                 :class="!stage.recent_delta_pct ? 'text-zinc-400' : stage.recent_delta_pct > 0 ? 'text-red-600' : 'text-emerald-600'"
                 :title="`近 10 次平均 ${formatMs(stage.recent_avg_ms)} · 较总体 ${deltaText(stage.recent_delta_pct)}`"
                 >近10 {{ deltaText(stage.recent_delta_pct) }}</span
               >
-              <span class="w-16 shrink-0 text-right text-[11px] tabular-nums" :class="(stageFailureRate(stage) || 0) > 0 ? 'text-red-600' : 'text-zinc-400'">{{
+              <span class="w-16 shrink-0 text-right text-xs tabular-nums" :class="(stageFailureRate(stage) || 0) > 0 ? 'text-red-600' : 'text-zinc-400'">{{
                 stageFailureRate(stage) === null ? "" : `失败 ${stageFailureRate(stage)}%`
               }}</span>
               <ChevronDown class="h-3.5 w-3.5 shrink-0 text-zinc-400 transition-transform" :class="openStages.has(stage.key) ? '' : '-rotate-90'" />
             </button>
             <div v-show="openStages.has(stage.key)" class="space-y-3 border-t border-zinc-100 bg-zinc-50/60 px-3 py-3">
-              <div class="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-3 sm:text-[12.5px] lg:grid-cols-6">
-                <div><p class="text-zinc-400">样本</p><p class="mt-0.5 font-semibold text-zinc-900">{{ stage.samples }}</p></div>
-                <div><p class="text-zinc-400">平均</p><p class="mt-0.5 font-semibold text-zinc-900">{{ formatMs(stage.avg_ms) }}</p></div>
-                <div><p class="text-zinc-400">P50</p><p class="mt-0.5 font-semibold text-zinc-900">{{ formatMs(stage.p50_ms) }}</p></div>
-                <div><p class="text-zinc-400">P95</p><p class="mt-0.5 font-semibold text-zinc-900">{{ formatMs(stage.p95_ms) }}</p></div>
-                <div><p class="text-zinc-400">最长</p><p class="mt-0.5 font-semibold text-zinc-900">{{ formatMs(stage.max_ms) }}</p></div>
-                <div><p class="text-zinc-400">近 10 次平均</p><p class="mt-0.5 font-semibold text-zinc-900">{{ formatMs(stage.recent_avg_ms) }}</p></div>
+              <div class="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3 sm:text-[13px] lg:grid-cols-6">
+                <div><p class="text-zinc-500">样本</p><p class="mt-0.5 font-semibold text-zinc-900">{{ stage.samples }}</p></div>
+                <div><p class="text-zinc-500">平均</p><p class="mt-0.5 font-semibold text-zinc-900">{{ formatMs(stage.avg_ms) }}</p></div>
+                <div><p class="text-zinc-500">P50</p><p class="mt-0.5 font-semibold text-zinc-900">{{ formatMs(stage.p50_ms) }}</p></div>
+                <div><p class="text-zinc-500">P95</p><p class="mt-0.5 font-semibold text-zinc-900">{{ formatMs(stage.p95_ms) }}</p></div>
+                <div><p class="text-zinc-500">最长</p><p class="mt-0.5 font-semibold text-zinc-900">{{ formatMs(stage.max_ms) }}</p></div>
+                <div><p class="text-zinc-500">近 10 次平均</p><p class="mt-0.5 font-semibold text-zinc-900">{{ formatMs(stage.recent_avg_ms) }}</p></div>
               </div>
               <div v-if="stage.key === 'first_token_ms' && firstTokenSubstages.length" class="space-y-1.5">
-                <p class="text-[11.5px] font-medium text-zinc-500">首字延迟细分</p>
-                <div v-for="sub in firstTokenSubstages" :key="sub.key" class="flex items-center justify-between gap-2 whitespace-nowrap rounded-md bg-white px-2.5 py-2 text-[11px] sm:text-[12.5px]">
+                <p class="text-xs font-medium text-zinc-500">首字延迟细分</p>
+                <div v-for="sub in firstTokenSubstages" :key="sub.key" class="flex items-center justify-between gap-2 whitespace-nowrap rounded-md bg-white px-2.5 py-2 text-xs sm:text-[13px]">
                   <span class="text-zinc-600">{{ stageNameText(sub.key) }}</span>
                   <span class="text-zinc-500">平均 <strong class="text-zinc-900">{{ formatMs(sub.avg_ms) }}</strong> · 最长 <strong class="text-zinc-900">{{ formatMs(sub.max_ms) }}</strong></span>
                 </div>
@@ -217,15 +217,15 @@ const activeStageFailures = (stage: StageEntry) => (stage.failures ?? []).filter
                   <span
                     v-for="item in activeStageFailures(stage)"
                     :key="item.category"
-                    class="rounded-md bg-red-50 px-2 py-0.5 text-[11px] font-medium text-red-700 ring-1 ring-inset ring-red-200"
+                    class="rounded-md bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700 ring-1 ring-inset ring-red-200"
                     >{{ traceCategoryText(item.category) }} × {{ item.count }}</span
                   >
-                  <span v-if="!activeStageFailures(stage).length" class="text-[11px] text-zinc-400 sm:text-[12.5px]">无失败记录</span>
+                  <span v-if="!activeStageFailures(stage).length" class="text-xs text-zinc-400 sm:text-[13px]">无失败记录</span>
                 </div>
                 <div v-if="(stage.recent_reasons || []).length" class="rounded-md bg-white px-2.5 py-2">
-                  <p class="text-[11px] text-zinc-400">最近失败原因</p>
+                  <p class="text-xs text-zinc-500">最近失败原因</p>
                   <ul class="mt-1 space-y-0.5">
-                    <li v-for="reason in stage.recent_reasons" :key="reason" class="truncate text-[11px] text-zinc-600 sm:text-[12.5px]">· {{ reason }}</li>
+                    <li v-for="reason in stage.recent_reasons" :key="reason" class="truncate text-xs text-zinc-600 sm:text-[13px]">· {{ reason }}</li>
                   </ul>
                 </div>
               </div>
@@ -233,7 +233,7 @@ const activeStageFailures = (stage: StageEntry) => (stage.failures ?? []).filter
           </div>
         </div>
       </template>
-      <p v-else class="py-8 text-center text-[13px] text-zinc-400">暂无对话记录</p>
+      <p v-else class="py-8 text-center text-sm text-zinc-400">暂无对话记录</p>
     </DashboardCard>
   </div>
 </template>

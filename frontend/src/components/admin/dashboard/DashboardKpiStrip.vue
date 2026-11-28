@@ -49,7 +49,7 @@ const cards = computed<KpiCard[]>(() => [
         class="flex min-w-0 flex-col rounded-xl border border-zinc-200 bg-white p-3.5 sm:p-4"
         :class="card.span ? 'col-span-2 @3xl:col-span-1' : ''"
       >
-        <p class="truncate text-[12.5px] text-zinc-500" :title="card.label">{{ card.label }}</p>
+        <p class="truncate text-[13px] text-zinc-500" :title="card.label">{{ card.label }}</p>
         <p
           class="mt-1.5 truncate text-[20px] font-semibold tracking-tight tabular-nums"
           :class="card.inverted && card.raw.value > 0 ? 'text-red-600' : 'text-zinc-900'"
@@ -57,7 +57,7 @@ const cards = computed<KpiCard[]>(() => [
         >
           {{ card.text }}
         </p>
-        <p class="mt-1 flex items-center gap-1 text-[11px] whitespace-nowrap">
+        <p class="mt-1 flex items-center gap-1 text-xs whitespace-nowrap">
           <span class="tabular-nums" :class="deltaToneClass(card.raw.delta_pct, card.inverted)">{{ formatDeltaPct(card.raw.delta_pct) }}</span>
           <span class="text-zinc-400">较前 {{ days }} 天</span>
         </p>

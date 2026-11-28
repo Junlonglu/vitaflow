@@ -10,7 +10,7 @@
  * 十张表再自己下判断。
  */
 import { computed, onMounted, ref, watch } from "vue"
-import { RefreshCw, ShieldCheck, ShieldAlert } from "lucide-vue-next"
+import { ShieldCheck, ShieldAlert } from "lucide-vue-next"
 import Button from "@/components/ui/button/Button.vue"
 import Select from "@/components/ui/select/Select.vue"
 import DashboardCard from "@/components/admin/dashboard/DashboardCard.vue"
@@ -28,6 +28,7 @@ import { showGlobalToast } from "@/utils/toast"
 
 // 外壳的「刷新」按钮只改 token，页面自己决定拉什么（这里要拉两个接口）
 const props = defineProps<{ refreshToken?: number }>()
+const emit = defineEmits<{ "loading-change": [loading: boolean] }>()
 
 const metrics = ref<AdminMetrics | null>(null)
 const reconciliation = ref<AdminReconciliation | null>(null)
@@ -35,6 +36,13 @@ const loading = ref(false)
 const sweeping = ref(false)
 const error = ref("")
 const hours = ref(24)
+let loadSeq = 0
+
+function setLoading(value: boolean) {
+  if (loading.value === value) return
+  loading.value = value
+  emit("loading-change", value)
+}
 
 const hourOptions = [
   { label: "最近 24 小时", value: 24 },
@@ -129,17 +137,21 @@ const cards = computed(() => {
 })
 
 async function load() {
-  loading.value = true
+  const seq = ++loadSeq
+  setLoading(true)
   error.value = ""
   try {
     // 两个接口一起等：指标要秒回，但页面只在打开/刷新时拉一次，没有必要拆两段骨架
     const [runtime, ledger] = await Promise.all([getAdminMetricsApi(), getAdminReconciliationApi(hours.value)])
+    // 丢弃慢返回的旧窗口响应，避免快速切换时间范围或连点刷新时被旧数据覆写
+    if (seq !== loadSeq) return
     metrics.value = runtime
     reconciliation.value = ledger
   } catch (err: unknown) {
+    if (seq !== loadSeq) return
     error.value = errorMessage(err, "健康数据加载失败")
   } finally {
-    loading.value = false
+    if (seq === loadSeq) setLoading(false)
   }
 }
 
@@ -167,13 +179,9 @@ onMounted(load)
 
 <template>
   <section class="space-y-4 @container">
+    <!-- 页头右上角 AdminShell 已有「刷新」（通过 refreshToken 触发 load），这里不再重复放第二个刷新按钮 -->
     <div class="flex flex-wrap items-center justify-between gap-3">
-      <div class="flex items-center gap-2">
-        <Select v-model="hours" :options="hourOptions" class="h-10 w-40" @change="changeHours(Number($event))" />
-        <Button variant="outline" :disabled="loading" @click="load">
-          <RefreshCw class="mr-1.5 h-3.5 w-3.5" :class="loading ? 'animate-spin' : ''" />刷新
-        </Button>
-      </div>
+      <Select v-model="hours" :options="hourOptions" class="h-10 w-40 shrink-0" @change="changeHours(Number($event))" />
       <Button variant="outline" :disabled="sweeping" @click="sweep">
         {{ sweeping ? "清扫中…" : "立即清扫一轮" }}
       </Button>
@@ -193,26 +201,27 @@ onMounted(load)
         <p class="font-medium">
           {{ reconciliation.healthy ? "账目对得上" : `${unhealthyItems.length} 项需要人看` }}
         </p>
-        <p v-if="reconciliation.healthy" class="mt-0.5 text-[12.5px] opacity-80">
+        <p v-if="reconciliation.healthy" class="mt-0.5 text-[13px] opacity-85">
           最近 {{ reconciliation.window.hours }} 小时：{{ formatNumber(reconciliation.turns.summary.total) }} 个回合，没有发现残缺。
         </p>
-        <ul v-else class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[12.5px]">
+        <ul v-else class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[13px]">
           <li v-for="item in unhealthyItems" :key="item.key">{{ item.label }}：<span class="font-semibold tabular-nums">{{ formatNumber(item.value) }}</span></li>
         </ul>
       </div>
     </div>
 
-    <div v-if="cards.length" class="grid grid-cols-2 gap-3 @3xl:grid-cols-3 @5xl:grid-cols-6">
+    <!-- 3×2 排布：每张卡有足够宽度，辅助行不再截断成省略号 -->
+    <div v-if="cards.length" class="grid grid-cols-1 gap-3 @xl:grid-cols-2 @3xl:grid-cols-3">
       <article
         v-for="card in cards"
         :key="card.key"
-        class="flex min-w-0 flex-col rounded-xl border border-zinc-200 bg-white p-3.5"
+        class="flex min-w-0 flex-col rounded-xl border border-zinc-200 bg-white p-4"
       >
-        <p class="truncate text-[12.5px] text-zinc-500">{{ card.label }}</p>
-        <p class="mt-1.5 truncate text-[18px] font-semibold tracking-tight tabular-nums" :class="card.bad ? 'text-red-600' : 'text-zinc-900'">
+        <p class="truncate text-[13px] text-zinc-500">{{ card.label }}</p>
+        <p class="mt-1.5 truncate text-[20px] font-semibold tracking-tight tabular-nums" :class="card.bad ? 'text-red-600' : 'text-zinc-900'">
           {{ card.value }}
         </p>
-        <p class="mt-1 truncate text-[11px] text-zinc-400" :title="card.hint">{{ card.hint }}</p>
+        <p class="mt-1 truncate text-xs text-zinc-500" :title="card.hint">{{ card.hint }}</p>
       </article>
     </div>
 
@@ -223,18 +232,18 @@ onMounted(load)
           <table class="w-full min-w-[520px] text-left text-sm">
             <thead class="sticky top-0 bg-white">
               <tr class="border-b text-xs text-zinc-500">
-                <th class="py-2 pr-3">回合</th>
-                <th class="py-2 pr-3">状态</th>
-                <th class="py-2 pr-3">回复</th>
-                <th class="py-2 pr-3">任务</th>
-                <th class="py-2 pr-3">扣点差额</th>
-                <th class="py-2">时间</th>
+                <th class="py-2 pr-3 font-medium">回合</th>
+                <th class="py-2 pr-3 font-medium">状态</th>
+                <th class="py-2 pr-3 font-medium">回复</th>
+                <th class="py-2 pr-3 font-medium">任务</th>
+                <th class="py-2 pr-3 font-medium">扣点差额</th>
+                <th class="py-2 font-medium">时间</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="row in abnormalTurns" :key="row.turn_id" class="border-b border-zinc-100 last:border-0">
-                <td class="py-2 pr-3 font-mono text-xs">{{ row.turn_id }}</td>
-                <td class="py-2 pr-3"><span class="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] text-amber-800">{{ stateText[row.state] }}</span></td>
+                <td class="py-2 pr-3 font-mono text-[13px]">{{ row.turn_id }}</td>
+                <td class="py-2 pr-3"><span class="rounded-md bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">{{ stateText[row.state] }}</span></td>
                 <td class="py-2 pr-3 tabular-nums">{{ row.replies }}</td>
                 <td class="py-2 pr-3 tabular-nums">{{ row.tasks }}</td>
                 <td class="py-2 pr-3 tabular-nums" :class="row.points_gap ? 'text-red-600' : 'text-zinc-400'">{{ row.points_gap || "0" }}</td>
@@ -269,8 +278,8 @@ onMounted(load)
       <DashboardCard title="上一轮清扫" tip="清扫器每 5 分钟跑一轮。持续为 0 是正常的；某项长期为 -1 说明那块在报错。">
         <p v-if="!metrics?.maintenance?.finished_at" class="text-sm text-zinc-500">还没有跑过（清扫器可能未启用）。</p>
         <template v-else>
-          <p class="text-[12.5px] text-zinc-500">完成于 {{ formatDate(metrics.maintenance.finished_at) }}</p>
-          <ul class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+          <p class="text-[13px] text-zinc-500">完成于 {{ formatDate(metrics.maintenance.finished_at) }}</p>
+          <ul class="mt-2 flex flex-wrap gap-x-4 gap-y-1.5 text-sm">
             <li v-for="(value, key) in metrics.maintenance.counts" :key="key" class="tabular-nums">
               <span class="text-zinc-500">{{ key }}</span>
               <span class="ml-1 font-medium" :class="value < 0 ? 'text-red-600' : ''">{{ value }}</span>

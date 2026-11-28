@@ -577,16 +577,16 @@ function duplicate() {
         <div class="flex min-w-0 items-center gap-2">
           <Server class="h-4 w-4 shrink-0 text-zinc-400" />
           <span class="truncate text-sm font-semibold text-zinc-900">{{ draft.name || "新增服务商" }}</span>
-          <span v-if="provider" class="shrink-0 rounded-md border border-zinc-200/50 bg-zinc-100/80 px-2 py-0.5 text-[10px] font-medium text-zinc-600">{{ provider.key }}</span>
-          <span v-else class="shrink-0 rounded-md border border-dashed border-zinc-300 px-2 py-0.5 text-[10px] font-medium text-zinc-500">草稿</span>
+          <span v-if="provider" class="shrink-0 rounded-md border border-zinc-200/50 bg-zinc-100/80 px-2 py-0.5 text-xs font-medium text-zinc-600">{{ provider.key }}</span>
+          <span v-else class="shrink-0 rounded-md border border-dashed border-zinc-300 px-2 py-0.5 text-xs font-medium text-zinc-500">草稿</span>
           <!-- 同名域名下三家火山（Coding / Agent / 按量）在收起状态也能分开 -->
-          <span v-if="activePlan && activePlan.key !== 'payg'" class="shrink-0 rounded-md border border-zinc-200/50 bg-zinc-50 px-2 py-0.5 text-[10px] font-medium text-zinc-500">{{ activePlan.label }}</span>
-          <span v-if="provider && dirty" class="shrink-0 text-[11px] font-medium text-amber-600">未保存的改动</span>
-          <span v-else-if="provider && !provider.api_key_masked" class="shrink-0 text-[11px] font-medium text-amber-600">未配置密钥</span>
+          <span v-if="activePlan && activePlan.key !== 'payg'" class="shrink-0 rounded-md border border-zinc-200/50 bg-zinc-50 px-2 py-0.5 text-xs font-medium text-zinc-500">{{ activePlan.label }}</span>
+          <span v-if="provider && dirty" class="shrink-0 text-xs font-medium text-amber-600">未保存的改动</span>
+          <span v-else-if="provider && !provider.api_key_masked" class="shrink-0 text-xs font-medium text-amber-600">未配置密钥</span>
         </div>
-        <span class="block truncate pl-6 text-[11px] text-zinc-400" :title="metaLine">{{ metaLine }}</span>
+        <span class="block truncate pl-6 text-xs text-zinc-400" :title="metaLine">{{ metaLine }}</span>
       </div>
-      <div class="flex shrink-0 items-center gap-3 text-[11px] text-zinc-400">
+      <div class="flex shrink-0 items-center gap-3 text-xs text-zinc-400">
         <span v-if="balanceLine" class="flex items-center gap-1 whitespace-nowrap"><Wallet class="h-3 w-3" />{{ balanceLine }}</span>
         <span v-if="planLine" class="whitespace-nowrap">{{ planLine }}</span>
         <ChevronRight v-if="provider" class="h-4 w-4 shrink-0 text-zinc-400 transition-transform" :class="open ? 'rotate-90' : ''" />
@@ -601,7 +601,7 @@ function duplicate() {
             v-for="preset in PROVIDER_PRESETS"
             :key="preset.key"
             type="button"
-            class="rounded-md border px-2 py-1 text-[11px] font-medium transition-colors"
+            class="rounded-md border px-2 py-1 text-xs font-medium transition-colors"
             :class="draft.key === preset.key ? 'border-zinc-300 bg-zinc-100 text-zinc-900' : 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-900'"
             @click="applyPreset(preset)"
           >
@@ -648,14 +648,14 @@ function duplicate() {
             <div class="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50/60 px-3 py-2">
               <KeyRound class="h-3.5 w-3.5 shrink-0 text-zinc-400" />
               <span class="font-mono text-xs text-zinc-600">{{ provider.api_key_masked || "未配置" }}</span>
-              <span v-if="provider.api_key_masked" class="rounded-md border border-emerald-200/60 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">使用中</span>
-              <button type="button" class="ml-auto text-[11px] font-medium text-zinc-500 transition-colors hover:text-zinc-900" @click="startKeyReplace">{{ provider.api_key_masked ? "替换密钥" : "配置密钥" }}</button>
+              <span v-if="provider.api_key_masked" class="rounded-md border border-emerald-200/60 bg-emerald-50 px-1.5 py-0.5 text-xs font-medium text-emerald-700">使用中</span>
+              <button type="button" class="ml-auto text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-900" @click="startKeyReplace">{{ provider.api_key_masked ? "替换密钥" : "配置密钥" }}</button>
             </div>
           </template>
 
           <template v-else>
             <div class="flex flex-wrap items-center gap-2">
-              <span class="flex gap-0.5 rounded-lg bg-zinc-100 p-0.5 text-[11px] font-medium">
+              <span class="flex gap-0.5 rounded-lg bg-zinc-100 p-0.5 text-xs font-medium">
                 <button
                   type="button"
                   class="rounded-md px-2.5 py-1 transition-colors"
@@ -673,7 +673,7 @@ function duplicate() {
                   明文
                 </button>
               </span>
-              <button v-if="provider" type="button" class="text-[11px] font-medium text-zinc-500 transition-colors hover:text-zinc-900" @click="cancelKeyReplace">取消</button>
+              <button v-if="provider" type="button" class="text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-900" @click="cancelKeyReplace">取消</button>
             </div>
             <Select
               v-if="draft.keyMode === 'env' && envKeyOptions.length"
@@ -709,7 +709,7 @@ function duplicate() {
       <div v-if="plans" class="grid grid-cols-[56px_minmax(0,1fr)] items-center gap-3">
         <p class="text-xs font-medium text-zinc-500">套餐</p>
         <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <span class="flex shrink-0 gap-0.5 rounded-lg bg-zinc-100 p-0.5 text-[11px] font-medium">
+          <span class="flex shrink-0 gap-0.5 rounded-lg bg-zinc-100 p-0.5 text-xs font-medium">
             <button
               v-for="plan in plans"
               :key="plan.key"
@@ -721,7 +721,7 @@ function duplicate() {
               {{ plan.label }}
             </button>
           </span>
-          <span class="min-w-0 text-[11px] leading-snug text-zinc-400">
+          <span class="min-w-0 text-xs leading-snug text-zinc-400">
             {{ activePlan?.note || "当前地址不是上面三档之一：套餐额度不会抵扣，按量计费照常扣" }}
           </span>
         </div>
@@ -732,7 +732,7 @@ function duplicate() {
         <p class="pt-2 text-xs font-medium text-zinc-500">端点</p>
         <div class="min-w-0 space-y-2">
           <div class="flex flex-wrap items-center gap-2">
-            <span class="shrink-0 rounded-md border border-zinc-200/50 bg-zinc-100/80 px-2 py-1 text-[10px] font-medium text-zinc-600">OpenAI 兼容</span>
+            <span class="shrink-0 rounded-md border border-zinc-200/50 bg-zinc-100/80 px-2 py-1 text-xs font-medium text-zinc-600">OpenAI 兼容</span>
             <input
               v-model="draft.base_url"
               class="block h-10 min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-3 font-mono text-xs outline-none transition-colors focus:border-zinc-900"
@@ -749,7 +749,7 @@ function duplicate() {
         <p class="pt-2 text-xs font-medium text-zinc-500">模型</p>
         <div class="min-w-0 space-y-2">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex gap-0.5 text-[11px] font-medium">
+            <div class="flex gap-0.5 text-xs font-medium">
               <button
                 type="button"
                 class="h-7 rounded-lg px-2.5 transition-colors"
@@ -768,8 +768,8 @@ function duplicate() {
               </button>
             </div>
             <div class="flex items-center gap-1">
-              <button type="button" class="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900" @click="selectAll">全选</button>
-              <button type="button" class="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900" @click="selectNone">全不选</button>
+              <button type="button" class="rounded-md px-1.5 py-0.5 text-xs font-medium text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900" @click="selectAll">全选</button>
+              <button type="button" class="rounded-md px-1.5 py-0.5 text-xs font-medium text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900" @click="selectNone">全不选</button>
             </div>
           </div>
 
@@ -779,13 +779,13 @@ function duplicate() {
                 v-for="id in draft.modelIds"
                 :key="id"
                 type="button"
-                class="inline-flex max-w-full items-center gap-1.5 rounded-md border border-zinc-300 bg-zinc-100 px-2 py-1 text-[11px] font-medium text-zinc-900 transition-colors"
+                class="inline-flex max-w-full items-center gap-1.5 rounded-md border border-zinc-300 bg-zinc-100 px-2 py-1 text-xs font-medium text-zinc-900 transition-colors"
                 :title="`${draft.key}/${id}`"
                 @click="toggleModel(id)"
               >
                 <Check class="h-3 w-3 shrink-0" />
                 <span class="truncate">{{ modelLabel(id) }}</span>
-                <span v-if="contextLabel(id)" class="shrink-0 tabular-nums text-[10px] text-zinc-500">{{ contextLabel(id) }}</span>
+                <span v-if="contextLabel(id)" class="shrink-0 tabular-nums text-xs text-zinc-500">{{ contextLabel(id) }}</span>
                 <span
                   v-if="probes[id]"
                   class="h-1.5 w-1.5 shrink-0 rounded-full"
@@ -810,14 +810,14 @@ function duplicate() {
                   class="block h-8 min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 text-xs outline-none transition-colors focus:border-zinc-900"
                   :placeholder="`从 ${remoteModels.length} 个模型里找…`"
                 />
-                <span class="shrink-0 text-[11px] text-zinc-400">已勾选 {{ selected.size }} 个</span>
+                <span class="shrink-0 text-xs text-zinc-400">已勾选 {{ selected.size }} 个</span>
               </div>
               <div class="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto pr-1">
                 <button
                   v-for="model in remoteShown"
                   :key="model.id"
                   type="button"
-                  class="inline-flex max-w-full items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors"
+                  class="inline-flex max-w-full items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium transition-colors"
                   :class="selected.has(model.id) ? 'border-zinc-300 bg-zinc-100 text-zinc-900' : 'border-zinc-200 bg-white text-zinc-500 hover:border-zinc-300 hover:text-zinc-900'"
                   :title="model.id"
                   @click="toggleModel(model.id)"
@@ -855,12 +855,12 @@ function duplicate() {
               <Button variant="ghost" size="sm" class="px-2" :disabled="!draft.modelIds.length" @click="clearAll">清除</Button>
             </div>
           </div>
-          <p v-if="probeSummary" class="text-[11px] text-zinc-400">{{ probeSummary }}（新勾选的模型保存后才能测）</p>
+          <p v-if="probeSummary" class="text-xs text-zinc-400">{{ probeSummary }}（新勾选的模型保存后才能测）</p>
           <p v-if="errors.models" class="text-xs text-red-600">{{ errors.models }}</p>
 
           <div v-if="settingsOpen" class="space-y-2 rounded-lg border border-zinc-200 bg-zinc-50/50 p-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <p class="flex items-center gap-1.5 text-[11px] font-medium text-zinc-500">
+              <p class="flex items-center gap-1.5 text-xs font-medium text-zinc-500">
                 模型资料
                 <FieldTip text="上下文与最大输出填 tokens 数。推理强度用上游原词，default 不下发 reasoning_effort；选了具体档位会同时把这个模型标成推理模型。" />
               </p>
@@ -870,19 +870,19 @@ function duplicate() {
             </div>
             <div v-for="id in draft.modelIds" :key="`meta-${id}`" class="flex flex-wrap items-end gap-2">
               <label class="flex min-w-[140px] flex-1 flex-col gap-1">
-                <span class="text-[10px] text-zinc-400">显示名称</span>
+                <span class="text-xs text-zinc-400">显示名称</span>
                 <input v-model="draft.models[id].name" class="block h-9 w-full rounded-lg border border-zinc-200 bg-white px-2.5 text-xs outline-none transition-colors focus:border-zinc-900" :placeholder="id" />
               </label>
               <label class="flex w-24 flex-col gap-1">
-                <span class="text-[10px] text-zinc-400">上下文</span>
+                <span class="text-xs text-zinc-400">上下文</span>
                 <input v-model="draft.models[id].context_window" inputmode="numeric" class="block h-9 w-full rounded-lg border border-zinc-200 bg-white px-2.5 text-xs tabular-nums outline-none transition-colors focus:border-zinc-900" placeholder="128000" />
               </label>
               <label class="flex w-24 flex-col gap-1">
-                <span class="text-[10px] text-zinc-400">最大输出</span>
+                <span class="text-xs text-zinc-400">最大输出</span>
                 <input v-model="draft.models[id].max_tokens" inputmode="numeric" class="block h-9 w-full rounded-lg border border-zinc-200 bg-white px-2.5 text-xs tabular-nums outline-none transition-colors focus:border-zinc-900" placeholder="8192" />
               </label>
               <label class="flex w-[104px] flex-col gap-1">
-                <span class="text-[10px] text-zinc-400">推理强度</span>
+                <span class="text-xs text-zinc-400">推理强度</span>
                 <Select
                   v-model="draft.models[id].reasoning_effort"
                   :options="REASONING_EFFORT_OPTIONS"
@@ -890,7 +890,7 @@ function duplicate() {
                   class="!h-9 !text-xs"
                 />
               </label>
-              <label class="flex h-9 cursor-pointer select-none items-center gap-1.5 text-[11px] text-zinc-600">
+              <label class="flex h-9 cursor-pointer select-none items-center gap-1.5 text-xs text-zinc-600">
                 <span class="relative flex h-4 w-4 items-center justify-center rounded border border-zinc-300 bg-white" :class="{ '!border-zinc-900 !bg-zinc-900': draft.models[id].input.includes('image') }">
                   <Check v-if="draft.models[id].input.includes('image')" class="h-3 w-3 text-white stroke-[3]" />
                 </span>
@@ -906,13 +906,13 @@ function duplicate() {
       <div v-if="accessKeySpec" class="grid grid-cols-[56px_minmax(0,1fr)] items-start gap-3">
         <p class="pt-2 text-xs font-medium text-zinc-500">用量</p>
         <div class="min-w-0 space-y-2 rounded-lg border border-zinc-200 bg-zinc-50/50 p-3">
-          <p class="flex items-center gap-1.5 text-[11px] font-medium text-zinc-600">
+          <p class="flex items-center gap-1.5 text-xs font-medium text-zinc-600">
             {{ accessKeyTitle }}
             <FieldTip :text="accessKeyHint" />
           </p>
           <div class="grid gap-2 sm:grid-cols-2">
             <label class="block space-y-1">
-              <span class="text-[11px] text-zinc-500">{{ accessKeySpec.idLabel }}</span>
+              <span class="text-xs text-zinc-500">{{ accessKeySpec.idLabel }}</span>
               <input
                 v-model="draft.access_key_id"
                 class="block h-9 w-full rounded-lg border border-zinc-200 bg-white px-2.5 text-xs outline-none transition-colors focus:border-zinc-900"
@@ -920,7 +920,7 @@ function duplicate() {
               />
             </label>
             <label class="block space-y-1">
-              <span class="text-[11px] text-zinc-500">{{ accessKeySpec.secretLabel }}</span>
+              <span class="text-xs text-zinc-500">{{ accessKeySpec.secretLabel }}</span>
               <input
                 v-model="draft.secret_access_key"
                 type="password"
@@ -931,22 +931,22 @@ function duplicate() {
             </label>
           </div>
 
-          <p v-if="!provider" class="text-[11px] text-zinc-400">{{ activePlan?.key === "payg" ? "按量付费不需要填写" : "保存后会用这对密钥读一次用量" }}</p>
-          <p v-else-if="planLoading" class="text-[11px] text-zinc-400">套餐用量查询中…</p>
+          <p v-if="!provider" class="text-xs text-zinc-400">{{ activePlan?.key === "payg" ? "按量付费不需要填写" : "保存后会用这对密钥读一次用量" }}</p>
+          <p v-else-if="planLoading" class="text-xs text-zinc-400">套餐用量查询中…</p>
           <div v-else-if="planUsage" class="space-y-2">
-            <p v-if="planUsage.needs_access_key" class="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-700">
+            <p v-if="planUsage.needs_access_key" class="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-700">
               {{ planUsage.plan }}（{{ planUsage.region }}）的用量需要上面这对密钥，填好保存即可查看
             </p>
-            <p v-else-if="planUsage.error" class="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] text-red-700">{{ planUsage.error }}</p>
+            <p v-else-if="planUsage.error" class="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-red-700">{{ planUsage.error }}</p>
             <div v-else class="space-y-2">
               <div v-for="entry in planUsage.plans" :key="entry.name ?? 'plan'" class="space-y-1">
-                <p class="text-[11px] font-medium text-zinc-700">
+                <p class="text-xs font-medium text-zinc-700">
                   {{ planUsage.plan }}<span v-if="entry.name && planUsage.plans.length > 1" class="text-zinc-400"> · {{ entry.name }}</span>
-                  <span v-if="entry.status_note" class="ml-1 rounded border border-amber-200 bg-amber-50 px-1 py-0.5 text-[10px] text-amber-700">{{ entry.status_note }}</span>
+                  <span v-if="entry.status_note" class="ml-1 rounded border border-amber-200 bg-amber-50 px-1 py-0.5 text-xs text-amber-700">{{ entry.status_note }}</span>
                 </p>
-                <p v-if="entry.error" class="text-[11px] text-red-600">{{ entry.error }}</p>
+                <p v-if="entry.error" class="text-xs text-red-600">{{ entry.error }}</p>
                 <div v-for="win in entry.windows" :key="win.name" class="space-y-1">
-                  <div class="flex items-center justify-between gap-2 text-[11px] text-zinc-600">
+                  <div class="flex items-center justify-between gap-2 text-xs text-zinc-600">
                     <span>{{ win.name }} 已用 <span class="font-semibold text-zinc-900">{{ win.used_percent.toFixed(0) }}%</span><span v-if="win.amount != null && win.limit != null">（{{ win.amount.toLocaleString() }} / {{ win.limit.toLocaleString() }} {{ win.unit }}）</span></span>
                     <span class="text-zinc-400">{{ win.resets_at ? new Date(win.resets_at).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "" }}</span>
                   </div>
@@ -969,8 +969,8 @@ function duplicate() {
         </template>
       </div>
       <div class="flex flex-wrap items-center gap-2">
-        <span v-if="removedCount" class="text-[11px] font-medium text-amber-600">保存将移除 {{ removedCount }} 个模型</span>
-        <span v-else-if="addedCount" class="text-[11px] text-zinc-400">保存将接入 {{ addedCount }} 个模型</span>
+        <span v-if="removedCount" class="text-xs font-medium text-amber-600">保存将移除 {{ removedCount }} 个模型</span>
+        <span v-else-if="addedCount" class="text-xs text-zinc-400">保存将接入 {{ addedCount }} 个模型</span>
         <Button variant="outline" size="sm" :disabled="saving" @click="cancel">{{ isCreate ? "放弃" : "取消" }}</Button>
         <Button size="sm" :disabled="!canSave" @click="submit">
           <Loader2 v-if="saving" class="h-3.5 w-3.5 animate-spin" />

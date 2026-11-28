@@ -249,7 +249,7 @@ onMounted(() => load())
                 <div>
                   <label class="mb-1.5 block text-xs font-medium text-zinc-600">用户可见回复</label>
                   <Textarea v-model="replyForm.admin_reply" :rows="6" placeholder="写给用户看的处理结果或说明" />
-                  <p v-if="replyTarget?.reply_time" class="mt-1.5 text-[11px] text-zinc-400">上次回复：{{ formatDate(replyTarget.reply_time) }}</p>
+                  <p v-if="replyTarget?.reply_time" class="mt-1.5 text-xs text-zinc-400">上次回复：{{ formatDate(replyTarget.reply_time) }}</p>
                 </div>
                 <div>
                   <label class="mb-1.5 block text-xs font-medium text-zinc-600">内部处理备注</label>

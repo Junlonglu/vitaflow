@@ -111,10 +111,10 @@ defineEmits<{
         </div>
       </div>
       <div class="flex shrink-0 flex-wrap gap-2 sm:justify-end">
-        <Button variant="outline" size="sm" class="h-10 w-full sm:w-auto" :disabled="exportingCodes" @click="$emit('exportCodes')"><Download class="mr-2 h-4 w-4" />{{ exportingCodes ? "导出中" : "导出 TXT" }}</Button>
-        <Button variant="outline" size="sm" class="h-10 w-full sm:w-auto" @click="showBatchPriceModal = true"><Settings2 class="mr-2 h-4 w-4" />按备注调价</Button>
-        <Button variant="outline" size="sm" class="h-10 w-full sm:w-auto" @click="showImportModal = true"><Upload class="mr-2 h-4 w-4" />导入 TXT</Button>
-        <Button size="sm" class="h-10 w-full sm:w-auto" @click="showGenerateModal = true"><Plus class="mr-2 h-4 w-4" />生成兑换码</Button>
+        <Button variant="outline" size="sm" class="h-10 w-full sm:w-auto" :disabled="exportingCodes" @click="$emit('exportCodes')"><Download class="h-4 w-4 shrink-0" />{{ exportingCodes ? "导出中" : "导出 TXT" }}</Button>
+        <Button variant="outline" size="sm" class="h-10 w-full sm:w-auto" @click="showBatchPriceModal = true"><Settings2 class="h-4 w-4 shrink-0" />按备注调价</Button>
+        <Button variant="outline" size="sm" class="h-10 w-full sm:w-auto" @click="showImportModal = true"><Upload class="h-4 w-4 shrink-0" />导入 TXT</Button>
+        <Button size="sm" class="h-10 w-full sm:w-auto" @click="showGenerateModal = true"><Plus class="h-4 w-4 shrink-0" />生成兑换码</Button>
       </div>
     </div>
 
@@ -127,7 +127,7 @@ defineEmits<{
               <td class="px-5 py-4">
                 <div class="flex items-center gap-2"><code class="rounded bg-zinc-100 px-2 py-1 text-xs">{{ item.code }}</code><button class="text-zinc-400 hover:text-zinc-900" title="复制兑换码" @click="$emit('copyCode', item.code)"><Copy class="h-4 w-4" /></button></div>
                 <p class="mt-1 text-xs text-zinc-400">{{ item.note || "无备注" }}</p>
-                <p class="mt-0.5 text-[11px] text-zinc-400">批次 {{ item.batch_no }}</p>
+                <p class="mt-0.5 text-xs text-zinc-400">批次 {{ item.batch_no }}</p>
               </td>
               <td class="px-5 py-4 font-medium">{{ item.points }}</td>
               <td class="px-5 py-4 font-medium">¥{{ Number(item.price || 0).toFixed(2) }}</td>
@@ -185,7 +185,7 @@ defineEmits<{
             <div><span class="font-medium text-zinc-900">同一 IP 只能兑换一次</span></div>
             <input v-model="redeemForm.ip_once" type="checkbox" class="h-4 w-4 cursor-pointer rounded border-zinc-300 text-zinc-900 focus:ring-zinc-900" />
           </label>
-          <Button class="mt-2 h-11 w-full rounded-xl" :disabled="generatingCodes" @click="$emit('generateCodes')"><Ticket class="mr-2 h-4 w-4" />{{ generatingCodes ? "生成中..." : "立即生成兑换码" }}</Button>
+          <Button class="mt-2 h-11 w-full rounded-xl" :disabled="generatingCodes" @click="$emit('generateCodes')"><Ticket class="h-4 w-4 shrink-0" />{{ generatingCodes ? "生成中..." : "立即生成兑换码" }}</Button>
         </div>
       </div>
     </div>
@@ -209,7 +209,7 @@ defineEmits<{
           </div>
           <label class="flex items-center gap-3 rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-3 text-sm text-zinc-700"><input v-model="importForm.ip_once" type="checkbox" class="h-4 w-4 rounded border-zinc-300 text-zinc-900 focus:ring-zinc-900" /><span class="font-medium text-zinc-900">同一 IP 只能兑换一次</span></label>
           <label class="space-y-1.5 text-sm font-medium text-zinc-700">备注<input v-model="importForm.note" class="block h-11 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" placeholder="例如：线下活动导入" /></label>
-          <Button class="mt-2 h-11 rounded-xl" :disabled="importingCodes" @click="$emit('importCodes')"><Upload class="mr-2 h-4 w-4" />{{ importingCodes ? "导入中" : "确认导入" }}</Button>
+          <Button class="mt-2 h-11 rounded-xl" :disabled="importingCodes" @click="$emit('importCodes')"><Upload class="h-4 w-4 shrink-0" />{{ importingCodes ? "导入中" : "确认导入" }}</Button>
         </div>
       </div>
     </div>

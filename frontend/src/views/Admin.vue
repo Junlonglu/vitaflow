@@ -44,8 +44,9 @@ const dashboard = ref<DashboardData | null>(null)
 // 看板时间窗口由面板上的分段控件改，页面只负责按新窗口重新取数
 const dashboardRange = ref("7d")
 const templates = ref<PageData<AdminTemplate>>({ items: [], total: 0, page: 1, page_size: ADMIN_PAGE_SIZE_DEFAULT })
-// 健康与对账页自己拉两个接口，外壳只负责通知它「该刷新了」
+// 健康与对账页自己拉两个接口，外壳只负责通知它「该刷新了」并同步其加载态
 const healthRefresh = ref(0)
+const healthLoading = ref(false)
 
 const settingsForm = ref({
   signup_gift_points: 0,
@@ -206,7 +207,7 @@ onMounted(() => load())
     :nav-groups="navGroups"
     :section="section"
     :title="currentTitle"
-    :loading="loading"
+    :loading="loading || (section === 'health' && healthLoading)"
     :error="error"
     @switch-section="handleShellSection"
     @refresh="load(currentPage?.page || 1)"
@@ -290,7 +291,7 @@ onMounted(() => load())
 
             <!-- 独立的操作底部栏 -->
             <div class="sticky bottom-0 z-10 -mx-1 flex items-center justify-end border-t border-zinc-100 bg-zinc-50/95 px-1 py-3 backdrop-blur-sm">
-              <Button :disabled="savingSettings" @click="saveSettings" class="px-6 py-2.5"><Settings class="h-4 w-4 mr-2" />{{ savingSettings ? "保存中..." : "保存全部设置" }}</Button>
+              <Button :disabled="savingSettings" @click="saveSettings" class="px-6 py-2.5"><Settings class="h-4 w-4 shrink-0" />{{ savingSettings ? "保存中..." : "保存全部设置" }}</Button>
             </div>
           </div>
         </template>
@@ -303,7 +304,7 @@ onMounted(() => load())
         <AdminPointTransactionsPanel v-else-if="section === 'point-transactions'" />
 
         <AdminResumeStartersPanel v-else-if="section === 'industry-templates'" />
-        <AdminObservabilityPanel v-else-if="section === 'health'" :refresh-token="healthRefresh" />
+        <AdminObservabilityPanel v-else-if="section === 'health'" :refresh-token="healthRefresh" @loading-change="healthLoading = $event" />
 
         <template v-else>
           <div class="overflow-hidden rounded-xl border border-zinc-200 bg-white">
@@ -313,7 +314,7 @@ onMounted(() => load())
                 <article v-for="item in templates.items" :key="item.template_id" class="group relative flex flex-col rounded-xl bg-white p-4 border border-zinc-200/60 transition hover:border-zinc-300">
                   <div class="flex items-center justify-between gap-2">
                     <h2 class="text-sm font-medium text-zinc-800 truncate">{{ item.name }}</h2>
-                    <span class="rounded-md bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-600 shrink-0">{{ item.usage_count }} 人</span>
+                    <span class="rounded-md bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-600 shrink-0">{{ item.usage_count }} 人</span>
                   </div>
 
                   <!-- Pure Preview Area -->

@@ -418,15 +418,15 @@ function addPresetField(preset: (typeof basicInfoPresets)[number]) {
           </label>
 
           <!-- Delete Button (Top Right) -->
-          <button v-if="basics.avatar" class="absolute -right-2 -top-2 z-base flex h-5 w-5 md:h-6 md:w-6 items-center justify-center rounded-full bg-red-100 text-red-600 ring-2 ring-white transition-transform hover:scale-110 hover:bg-red-500 hover:text-wb-on-solid active:scale-95" @click="basics.avatar = ''; $emit('change')" title="删除头像">
+          <button v-if="basics.avatar" class="absolute -right-2 -top-2 z-base flex h-5 w-5 md:h-6 md:w-6 items-center justify-center rounded-full bg-red-100 text-red-600 ring-2 ring-white transition-transform hover:scale-110 hover:bg-red-500 hover:text-wb-on-solid active:scale-95" @click="basics.avatar = ''; $emit('change')" aria-label="删除头像">
             <X class="h-3 w-3 md:h-3.5 md:w-3.5" />
           </button>
         </div>
-        <div class="flex flex-col gap-0.5 md:gap-1 text-[11px] md:text-xs text-zinc-500">
+        <div class="flex flex-col gap-0.5 md:gap-1 text-xs text-zinc-500">
           <p>JPG / PNG，≤ {{ AVATAR_MAX_LABEL }}</p>
           <button
             type="button"
-            class="hit-area inline-flex w-fit items-center gap-1 rounded-md py-0.5 text-[11px] font-medium text-zinc-500 transition-colors hover:text-zinc-900 md:text-xs"
+            class="hit-area inline-flex w-fit items-center gap-1 rounded-md py-0.5 text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-900"
             :aria-expanded="libraryOpen"
             @click="toggleLibrary"
           >
@@ -439,14 +439,14 @@ function addPresetField(preset: (typeof basicInfoPresets)[number]) {
 
       <!-- 头像库：上传过的头像都留在这里，多份简历各挑一张 -->
       <div v-if="libraryOpen" class="mt-2.5 rounded-xl border border-zinc-200/80 bg-white p-2.5 md:p-3">
-        <div v-if="libraryLoading" class="flex items-center gap-1.5 text-[11px] text-zinc-500 md:text-xs">
+        <div v-if="libraryLoading" class="flex items-center gap-1.5 text-xs text-zinc-500">
           <LoaderCircle class="h-3.5 w-3.5 animate-spin" /> 正在读取头像库…
         </div>
-        <div v-else-if="libraryError" class="flex items-center justify-between gap-2 text-[11px] text-red-600 md:text-xs">
+        <div v-else-if="libraryError" class="flex items-center justify-between gap-2 text-xs text-red-600">
           <span>{{ libraryError }}</span>
           <button type="button" class="shrink-0 underline underline-offset-4" @click="refreshLibrary">重试</button>
         </div>
-        <p v-else-if="!libraryItems.length" class="text-[11px] text-zinc-500 md:text-xs">
+        <p v-else-if="!libraryItems.length" class="text-xs text-zinc-500">
           信息库里还没有头像。上传一张后会自动存进来，之后每份简历都能直接选用。
         </p>
         <div v-else class="flex flex-wrap gap-2">
@@ -467,11 +467,11 @@ function addPresetField(preset: (typeof basicInfoPresets)[number]) {
     <div class="rounded-xl border border-zinc-200/80 bg-white">
       <div class="flex items-center justify-between p-2.5 md:p-4 border-b border-zinc-100/80">
         <h3 class="text-xs md:text-sm font-semibold text-zinc-900">附加信息</h3>
-        <Button size="sm" variant="outline" class="h-7 md:h-8 text-xs md:text-sm border-zinc-200" @click="addCustom"><Plus class="h-3.5 w-3.5 md:h-4 md:w-4 md:mr-1" /><span class="hidden md:inline">添加字段</span></Button>
+        <Button size="sm" variant="outline" class="h-7 md:h-8 text-xs md:text-sm border-zinc-200" aria-label="添加字段" @click="addCustom"><Plus class="h-3.5 w-3.5 md:h-4 md:w-4 shrink-0" /><span class="hidden md:inline">添加字段</span></Button>
       </div>
       <div ref="fieldsCardEl" :key="remountKey" class="p-1.5 md:p-3 space-y-1.5 md:space-y-2">
         <template v-for="row in ROW_KEYS" :key="row">
-          <div class="px-1 text-[11px] font-medium text-zinc-400">第 {{ row }} 行</div>
+          <div class="px-1 text-xs font-medium text-zinc-400">第 {{ row }} 行</div>
           <div data-row-container :data-row="row" class="space-y-1.5 md:space-y-2 min-h-[46px] rounded-lg">
             <div
               v-for="item in rowItems[row]"
@@ -481,7 +481,7 @@ function addPresetField(preset: (typeof basicInfoPresets)[number]) {
               :class="activeIconPicker === itemPickerKey(item) ? 'z-raised relative' : 'z-base relative'"
             >
               <!-- Drag Handle -->
-              <span class="drag-handle shrink-0 cursor-grab text-zinc-300 hover:text-zinc-500 transition-colors active:cursor-grabbing" title="拖动排序">
+              <span class="drag-handle shrink-0 cursor-grab text-zinc-300 hover:text-zinc-500 transition-colors active:cursor-grabbing" aria-hidden="true">
                 <GripVertical class="h-4 w-4" />
               </span>
               <!-- Icon Picker -->
@@ -510,7 +510,7 @@ function addPresetField(preset: (typeof basicInfoPresets)[number]) {
                 <button
                   type="button"
                   class="absolute right-1.5 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-lg text-zinc-300 hover:text-red-600 hover:bg-red-50 transition-colors"
-                  title="删除该字段"
+                  aria-label="删除该字段"
                   @click="triggerDeleteField(item.index!)"
                 >
                   <Trash2 class="h-3.5 w-3.5" />

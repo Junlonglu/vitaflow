@@ -181,7 +181,7 @@ const faqs = [
           <div class="grid gap-8 lg:gap-10 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
             <div class="flex flex-col lg:pr-4">
               <div>
-                <p class="mb-1.5 sm:mb-2 text-[10px] sm:text-xs font-semibold uppercase tracking-[0.15em] sm:tracking-[0.18em] text-zinc-400">Help Center</p>
+                <p class="mb-1.5 sm:mb-2 text-xs font-semibold uppercase tracking-[0.15em] sm:tracking-[0.18em] text-zinc-400">Help Center</p>
                 <h1 class="text-2xl sm:text-3xl font-semibold text-zinc-950 tracking-tight">帮助中心</h1>
                 <p class="mt-1.5 sm:mt-2 text-xs sm:text-sm text-zinc-500 leading-relaxed">
                   查阅使用指南与常见问题解答，快速获取所需帮助。
@@ -212,7 +212,7 @@ const faqs = [
                 </div>
                 <h3 class="text-base font-semibold tracking-tight text-zinc-900">快捷入口</h3>
               </div>
-              <span class="text-[11px] font-bold uppercase tracking-[0.2em] text-zinc-400">Shortcuts</span>
+              <span class="text-xs font-bold uppercase tracking-[0.2em] text-zinc-400">Shortcuts</span>
             </div>
             
             <div class="flex flex-col gap-2">
@@ -266,7 +266,7 @@ const faqs = [
           <header class="border-b border-zinc-100 p-5 sm:p-8">
             <div class="flex flex-row items-start justify-between gap-4 sm:gap-5">
               <div>
-                <p class="text-[10px] font-semibold uppercase tracking-[0.18em] text-zinc-400">Guide</p>
+                <p class="text-xs font-semibold uppercase tracking-[0.18em] text-zinc-400">Guide</p>
                 <h2 class="mt-2 text-2xl font-semibold tracking-tight text-zinc-950">{{ activeTopic.title }}</h2>
                 <p class="mt-2 max-w-2xl text-sm leading-6 text-zinc-500">{{ activeTopic.description }}</p>
               </div>
@@ -296,7 +296,7 @@ const faqs = [
       <section class="mt-10">
         <div class="mb-5 flex items-end justify-between gap-4">
           <div>
-            <p class="text-[10px] font-semibold uppercase tracking-[0.18em] text-zinc-400">FAQ</p>
+            <p class="text-xs font-semibold uppercase tracking-[0.18em] text-zinc-400">FAQ</p>
             <h2 class="mt-2 text-xl font-semibold tracking-tight text-zinc-950">常见问题</h2>
           </div>
           <CircleHelp class="hidden h-5 w-5 text-zinc-300 sm:block" />
@@ -332,7 +332,7 @@ const faqs = [
           </div>
           <RouterLink to="/workspace/profile?tab=feedback" class="shrink-0 select-none">
             <Button class="h-11 rounded-xl bg-white px-5 text-zinc-950 hover:bg-zinc-100">
-              <MessageSquare class="mr-2 h-4 w-4" />
+              <MessageSquare class="h-4 w-4 shrink-0" />
               提交反馈
             </Button>
           </RouterLink>

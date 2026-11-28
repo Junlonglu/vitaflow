@@ -232,10 +232,10 @@ watch(
               </div>
               <div class="flex items-center gap-2 rounded-xl border border-blue-100 bg-white px-3 py-2.5">
                 <input :value="shareLink" readonly class="min-w-0 flex-1 bg-transparent text-xs text-zinc-600 outline-none" />
-                <button class="shrink-0 text-zinc-500 hover:text-zinc-900" title="复制分享内容" @click="copyShare"><Check v-if="copied" class="h-4 w-4 text-emerald-600" /><Copy v-else class="h-4 w-4" /></button>
+                <button class="shrink-0 text-zinc-500 hover:text-zinc-900" aria-label="复制分享内容" @click="copyShare"><Check v-if="copied" class="h-4 w-4 text-emerald-600" /><Copy v-else class="h-4 w-4" /></button>
               </div>
               <div class="flex justify-end">
-                <Button variant="outline" size="sm" class="h-9 bg-white" @click="openSharePage"><ExternalLink class="mr-1.5 h-4 w-4" />查看分享页</Button>
+                <Button variant="outline" size="sm" class="h-9 bg-white" @click="openSharePage"><ExternalLink class="h-4 w-4 shrink-0" />查看分享页</Button>
               </div>
             </div>
     </div>

@@ -143,7 +143,7 @@ function startFromTemplate(entry: "starter" | "import" | "blank") {
             v-for="item in categories"
             :key="item"
             type="button"
-            class="h-7 shrink-0 rounded-md px-2 text-[11.5px] font-medium transition-colors"
+            class="h-7 shrink-0 rounded-md px-2 text-xs font-medium transition-colors"
             :class="
               activeCategory === item
                 ? 'bg-zinc-200/70 text-zinc-900'
@@ -205,11 +205,11 @@ function startFromTemplate(entry: "starter" | "import" | "blank") {
           <div class="flex items-center justify-between gap-1 px-2.5 py-2">
             <div class="min-w-0">
               <p class="truncate text-[12.5px] font-medium text-zinc-900">{{ item.name }}</p>
-              <p class="mt-0.5 truncate text-[10.5px] text-zinc-400">{{ item.category }}</p>
+              <p class="mt-0.5 truncate text-xs text-zinc-400">{{ item.category }}</p>
             </div>
             <button
               type="button"
-              class="hit-area touch-always-visible h-6 shrink-0 rounded-md bg-wb-primary px-2 text-[11px] font-medium text-white transition-opacity hover:bg-wb-primary-hover sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
+              class="hit-area touch-always-visible h-6 shrink-0 rounded-md bg-wb-primary px-2 text-xs font-medium text-white transition-opacity hover:bg-wb-primary-hover sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
               @click.stop="useTemplate(item)"
             >
               使用
@@ -228,7 +228,7 @@ function startFromTemplate(entry: "starter" | "import" | "blank") {
             <TemplatePreview :html="selectedTemplate.preview_html" />
             <div class="mt-5">
               <p class="text-[13px] font-semibold text-zinc-900">{{ selectedTemplate.name }}</p>
-              <p class="mt-0.5 text-[11.5px] text-zinc-500">{{ selectedTemplate.category }}</p>
+              <p class="mt-0.5 text-xs text-zinc-500">{{ selectedTemplate.category }}</p>
             </div>
             <div class="mt-4 space-y-1.5">
               <button

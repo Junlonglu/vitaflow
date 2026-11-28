@@ -973,7 +973,7 @@ async function sendInitialPrompt() {
           />
           <Pencil class="absolute right-1.5 md:right-2.5 h-3.5 w-3.5 text-zinc-400 pointer-events-none opacity-40 transition-opacity group-hover:opacity-100 peer-focus:opacity-0" />
         </div>
-        <div class="flex shrink-0 items-center gap-1 md:gap-1.5 text-[10px] md:text-xs font-medium transition-colors whitespace-nowrap" :class="editor.saving ? 'text-amber-500' : editor.saveError ? 'text-red-500' : 'text-zinc-500'">
+        <div class="flex shrink-0 items-center gap-1 md:gap-1.5 text-xs font-medium transition-colors whitespace-nowrap" :class="editor.saving ? 'text-amber-500' : editor.saveError ? 'text-red-500' : 'text-zinc-500'">
           <Save v-if="editor.saving" class="h-3 w-3 md:h-3.5 md:w-3.5 animate-pulse shrink-0" /> 
           <CheckCircle2 v-else class="h-3 w-3 md:h-3.5 md:w-3.5 shrink-0" :class="editor.saveError ? 'text-red-500' : 'text-emerald-500'" />
           <span class="hidden sm:inline">{{ editor.saving ? '保存中...' : editor.saveError ? '保存失败' : '已自动保存' }}</span>
@@ -988,7 +988,6 @@ async function sendInitialPrompt() {
             variant="ghost"
             class="h-8 w-8 rounded-lg text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-30 disabled:hover:bg-transparent"
             :disabled="editor.applyingHistory || !editor.canUndo"
-            :title="editor.canUndo ? `撤销：${editor.undoLabel}` : '没有可撤销的操作'"
             aria-label="撤销上一步操作"
             @click="undoLastChange"
           >
@@ -999,7 +998,6 @@ async function sendInitialPrompt() {
             variant="ghost"
             class="h-8 w-8 rounded-lg text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-30 disabled:hover:bg-transparent"
             :disabled="editor.applyingHistory || !editor.canRedo"
-            :title="editor.canRedo ? `恢复：${editor.redoLabel}` : '没有可恢复的操作'"
             aria-label="恢复上一步操作"
             @click="redoLastChange"
           >
@@ -1010,40 +1008,41 @@ async function sendInitialPrompt() {
         <div v-if="!isMobile" class="h-6 w-[1px] bg-zinc-200 mx-0.5 md:mx-1"></div>
 
         <!-- Flow Points 账户余额展示（移动至右侧主功能区，支持点击保存并跳转） -->
-        <div 
-          v-if="flowPointSummary && !isMobile" 
-          class="flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-zinc-600 cursor-pointer transition-colors hover:bg-zinc-100 hover:text-zinc-900 active:scale-95"
-          title="点击保存并前往 Flow Points 兑换页"
+        <button
+          v-if="flowPointSummary && !isMobile"
+          type="button"
+          class="flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 active:scale-95"
+          :aria-label="`Flow Points 余额 ${flowPointSummary.balance}，前往兑换`"
           @click="saveAndGoToAiRecords"
         >
           <FlowPointIcon class="h-4 w-4 text-zinc-700" />
           <span>{{ flowPointSummary.balance }}</span>
-        </div>
+        </button>
 
         <div v-if="!isMobile" class="h-6 w-[1px] bg-zinc-200 mx-0.5 md:mx-1"></div>
 
         <!-- Desktop Action Buttons -->
         <!-- 版本放这一组：原来贴在撤销/重做旁边，三个圆形箭头挨在一起，用户找不到 -->
         <div v-if="!isMobile" class="flex items-center gap-2">
-          <Button size="sm" variant="outline" class="flex h-9 shrink-0 items-center justify-center border-zinc-200 px-3 text-[13px] font-medium text-zinc-600 hover:bg-wb-hover hover:text-zinc-900" @click="openTemplateModal" title="更换模板">
-            <LayoutTemplate class="h-4 w-4 shrink-0 mr-1.5" /> <span>模板</span>
+          <Button size="sm" variant="outline" class="flex h-9 shrink-0 items-center justify-center border-zinc-200 px-3 text-[13px] font-medium text-zinc-600 hover:bg-wb-hover hover:text-zinc-900" @click="openTemplateModal">
+            <LayoutTemplate class="h-4 w-4 shrink-0" /> <span>模板</span>
           </Button>
-          <Button size="sm" variant="outline" class="flex h-9 shrink-0 items-center justify-center border-zinc-200 px-3 text-[13px] font-medium text-zinc-600 hover:bg-wb-hover hover:text-zinc-900" @click="openStylePanel" title="主题设置">
-            <Settings class="h-4 w-4 shrink-0 mr-1.5" /> <span>设置</span>
+          <Button size="sm" variant="outline" class="flex h-9 shrink-0 items-center justify-center border-zinc-200 px-3 text-[13px] font-medium text-zinc-600 hover:bg-wb-hover hover:text-zinc-900" @click="openStylePanel">
+            <Settings class="h-4 w-4 shrink-0" /> <span>设置</span>
           </Button>
           <Button size="sm" variant="outline" class="flex h-9 shrink-0 items-center justify-center border-zinc-200 px-3 text-[13px] font-medium text-zinc-600 hover:bg-wb-hover hover:text-zinc-900" title="版本历史" aria-label="版本历史" @click="openVersionDialog">
-            <History class="h-4 w-4 shrink-0 xl:mr-1.5" /> <span class="hidden xl:inline">版本</span>
+            <History class="h-4 w-4 shrink-0" /> <span class="hidden xl:inline">版本</span>
           </Button>
-          <Button size="sm" variant="outline" class="flex h-9 shrink-0 items-center justify-center border-zinc-200 px-3 text-[13px] font-medium text-zinc-600 hover:bg-wb-hover hover:text-zinc-900" @click="openShareDialog" title="分享简历">
-            <Share2 class="h-4 w-4 shrink-0 mr-1.5" /> <span>分享</span>
+          <Button size="sm" variant="outline" class="flex h-9 shrink-0 items-center justify-center border-zinc-200 px-3 text-[13px] font-medium text-zinc-600 hover:bg-wb-hover hover:text-zinc-900" @click="openShareDialog">
+            <Share2 class="h-4 w-4 shrink-0" /> <span>分享</span>
           </Button>
           <ActionMenu :items="exportMenuItems" @select="handleExportSelect">
             <template #trigger>
               <Button size="sm" class="flex h-9 shrink-0 items-center justify-center whitespace-nowrap px-4 text-[13px] font-medium" :disabled="!!exportLoading" aria-label="导出简历" aria-haspopup="menu">
-                <LoaderCircle v-if="exportLoading" class="h-4 w-4 shrink-0 mr-1.5 animate-spin" />
-                <Download v-else class="h-4 w-4 shrink-0 mr-1.5" />
+                <LoaderCircle v-if="exportLoading" class="h-4 w-4 shrink-0 animate-spin" />
+                <Download v-else class="h-4 w-4 shrink-0" />
                 <span>导出</span>
-                <ChevronDown class="ml-1 h-3.5 w-3.5 shrink-0 opacity-70" />
+                <ChevronDown class="h-3.5 w-3.5 shrink-0 opacity-70" />
               </Button>
             </template>
           </ActionMenu>
@@ -1247,7 +1246,7 @@ async function sendInitialPrompt() {
         <!-- Preview Canvas -->
         <div ref="previewPaneRef" :class="['relative flex-1 bg-zinc-100/50 flex-col overflow-hidden', mobileTab === 'preview' ? 'flex' : (isMobile ? 'hidden' : 'flex')]">
           <A4Preview class="flex-1" :html="resumeStore.previewHtml" :scale="previewScale" :auto-fit="previewAutoFit" @zoom-in="zoomPreview(0.05)" @zoom-out="zoomPreview(-0.05)" @fit="editor.fitPreviewWidth()" />
-          <div v-if="previewRefreshing" class="pointer-events-none absolute right-5 top-16 rounded-md border border-zinc-200/80 bg-white px-2.5 py-1 text-[11.5px] font-medium text-zinc-500">
+          <div v-if="previewRefreshing" class="pointer-events-none absolute right-5 top-16 rounded-md border border-zinc-200/80 bg-white px-2.5 py-1 text-xs font-medium text-zinc-500">
             预览更新中
           </div>
         </div>
@@ -1290,6 +1289,45 @@ async function sendInitialPrompt() {
       />
     </div>
 
+    <!-- 紧凑模式底部分段条：作为 flex 底部栏占位，不再 fixed 悬浮压住输入区/表单，且在桌面侧栏展开时仍居中于编辑器主区 -->
+    <div
+      v-if="isMobile"
+      data-compact-bottom-nav
+      class="shrink-0 select-none border-t border-zinc-200/70 bg-white px-3 py-1.5"
+    >
+      <div class="mx-auto flex w-full max-w-[300px] items-center gap-1">
+        <button
+          type="button"
+          class="flex h-8 flex-1 items-center justify-center gap-1.5 rounded-md text-xs transition-colors"
+          :class="mobileTab === 'edit' ? 'bg-zinc-100 font-semibold text-zinc-900' : 'text-zinc-500 hover:bg-wb-hover hover:text-zinc-800'"
+          @click="mobileTab = 'edit'; mainMode = 'edit'"
+        >
+          <Edit3 class="h-3.5 w-3.5" />
+          <span>编辑</span>
+        </button>
+
+        <button
+          type="button"
+          class="flex h-8 flex-1 items-center justify-center gap-1.5 rounded-md text-xs transition-colors"
+          :class="mobileTab === 'ai' ? 'bg-zinc-100 font-semibold text-zinc-900' : 'text-zinc-500 hover:bg-wb-hover hover:text-zinc-800'"
+          @click="mobileTab = 'ai'; mainMode = 'ai'; if(sidePanel === 'none') sidePanel = 'chat'"
+        >
+          <FlowAgentIcon class="h-3.5 w-3.5" :class="mobileTab === 'ai' ? 'text-blue-600' : ''" />
+          <span>Agent</span>
+        </button>
+
+        <button
+          type="button"
+          class="flex h-8 flex-1 items-center justify-center gap-1.5 rounded-md text-xs transition-colors"
+          :class="mobileTab === 'preview' ? 'bg-zinc-100 font-semibold text-zinc-900' : 'text-zinc-500 hover:bg-wb-hover hover:text-zinc-800'"
+          @click="mobileTab = 'preview'"
+        >
+          <Eye class="h-3.5 w-3.5" />
+          <span>预览</span>
+        </button>
+      </div>
+    </div>
+
     <!-- Toast Notification -->
     <Teleport to="body">
       <Transition name="toast-slide">
@@ -1314,26 +1352,6 @@ async function sendInitialPrompt() {
         </div>
       </div>
     </Transition>
-
-    <!-- Mobile Bottom Nav -->
-    <div v-if="isMobile" class="fixed bottom-2.5 left-1/2 z-sticky w-[86%] max-w-[280px] -translate-x-1/2 rounded-lg border border-zinc-200 bg-white p-1 select-none" :class="drawerOpen ? 'hidden' : ''">
-      <div class="flex w-full items-center gap-0.5">
-        <button class="flex h-8 flex-1 items-center justify-center gap-1 rounded-md transition-colors" :class="mobileTab === 'edit' ? 'bg-zinc-100 text-zinc-900' : 'text-zinc-500'" @click="mobileTab = 'edit'; mainMode = 'edit'">
-          <Edit3 class="h-3.5 w-3.5" />
-          <span class="text-[12px]" :class="mobileTab === 'edit' ? 'font-medium' : ''">编辑</span>
-        </button>
-
-        <button class="flex h-8 flex-1 items-center justify-center gap-1 rounded-md transition-colors" :class="mobileTab === 'ai' ? 'bg-zinc-100 text-zinc-900' : 'text-zinc-500'" @click="mobileTab = 'ai'; mainMode = 'ai'; if(sidePanel === 'none') sidePanel = 'chat'">
-          <FlowAgentIcon class="h-3.5 w-3.5" :class="mobileTab === 'ai' ? 'text-blue-600' : ''" />
-          <span class="text-[12px]" :class="mobileTab === 'ai' ? 'font-medium' : ''">Agent</span>
-        </button>
-
-        <button class="flex h-8 flex-1 items-center justify-center gap-1 rounded-md transition-colors" :class="mobileTab === 'preview' ? 'bg-zinc-100 text-zinc-900' : 'text-zinc-500'" @click="mobileTab = 'preview'">
-          <Eye class="h-3.5 w-3.5" />
-          <span class="text-[12px]" :class="mobileTab === 'preview' ? 'font-medium' : ''">预览</span>
-        </button>
-      </div>
-    </div>
 
     <!-- Confirm Delete Resume Dialog -->
     <ConfirmDialog

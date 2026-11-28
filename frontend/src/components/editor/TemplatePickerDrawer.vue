@@ -53,10 +53,10 @@ const emit = defineEmits<{
             </div>
             <div class="mt-2.5 flex flex-1 flex-col gap-0.5 sm:mt-3 sm:gap-1">
               <h3 class="truncate text-xs font-medium text-zinc-900 sm:text-sm">{{ item.name }}</h3>
-              <p class="text-[10px] text-zinc-500 sm:text-xs">{{ item.category }}适用</p>
+              <p class="text-xs text-zinc-500">{{ item.category }}适用</p>
             </div>
             <div
-              class="mt-2.5 flex items-center justify-between border-t border-zinc-100 pt-2 text-[11px] font-semibold sm:mt-3 sm:pt-2.5 sm:text-xs"
+              class="mt-2.5 flex items-center justify-between border-t border-zinc-100 pt-2 text-xs font-semibold sm:mt-3 sm:pt-2.5"
               :class="currentTemplateId === item.template_id ? 'text-zinc-400' : 'text-zinc-900'"
             >
               <span>{{ currentTemplateId === item.template_id ? "当前使用" : "立即应用" }}</span>

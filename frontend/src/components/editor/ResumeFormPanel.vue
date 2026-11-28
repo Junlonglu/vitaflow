@@ -100,7 +100,7 @@ function customFieldLabels() {
       </div>
 
       <!-- Form Content -->
-      <div class="p-2.5 md:p-5 pb-20 md:pb-5 flex-1 shrink-0">
+      <div class="p-2.5 md:p-5 flex-1 shrink-0">
       <StyleConfigPanel v-if="showStyle" :config="config" class="mb-4" @change="$emit('change')" />
       <BasicInfoForm v-if="current === 'basics'" :basics="data.basics" @change="$emit('change')" />
       <SummaryForm v-else-if="current === 'summary'" :summary="data.summary" @change="$emit('change')" />

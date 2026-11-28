@@ -129,7 +129,7 @@ const openUnchanged = ref<Record<string, boolean>>({})
           @click="scrollToSection(section.key)"
         >
           {{ section.title }}
-          <span class="text-[10.5px] font-normal" :class="activeKey === section.key ? 'text-zinc-500' : 'text-zinc-400'">{{ section.changes.length }}</span>
+          <span class="text-xs font-normal" :class="activeKey === section.key ? 'text-zinc-500' : 'text-zinc-400'">{{ section.changes.length }}</span>
         </button>
       </div>
 
@@ -143,10 +143,10 @@ const openUnchanged = ref<Record<string, boolean>>({})
         >
           <header class="mb-2 flex items-center gap-2">
             <h4 class="break-words text-[12px] font-semibold text-zinc-800">{{ section.title }}</h4>
-            <span class="shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500">{{ section.changes.length }} 项</span>
+            <span class="shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 text-xs font-medium text-zinc-500">{{ section.changes.length }} 项</span>
             <button
               type="button"
-              class="ml-auto shrink-0 rounded px-1 py-0.5 text-[11px] text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700"
+              class="ml-auto shrink-0 rounded px-1 py-0.5 text-xs text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700"
               @click="emit('toggle-section', section.key)"
             >
               {{ sectionSelected(section) ? "取消本模块" : "选中本模块" }}
@@ -171,7 +171,7 @@ const openUnchanged = ref<Record<string, boolean>>({})
           <div v-if="section.unchanged.length" class="mt-2">
             <button
               type="button"
-              class="flex items-center gap-1 rounded px-1 py-0.5 text-[11px] text-zinc-400 transition-colors hover:text-zinc-600"
+              class="flex items-center gap-1 rounded px-1 py-0.5 text-xs text-zinc-400 transition-colors hover:text-zinc-600"
               :aria-expanded="!!openUnchanged[section.key]"
               @click="openUnchanged[section.key] = !openUnchanged[section.key]"
             >
@@ -180,8 +180,8 @@ const openUnchanged = ref<Record<string, boolean>>({})
             </button>
             <div v-if="openUnchanged[section.key]" class="mt-1.5 space-y-1.5">
               <div v-for="entry in section.unchanged" :key="entry.key" class="rounded-lg bg-zinc-50 px-2.5 py-1.5">
-                <p class="text-[11.5px] font-medium text-zinc-500">{{ entry.title }}</p>
-                <p class="mt-0.5 line-clamp-3 whitespace-pre-wrap break-words text-[11.5px] leading-relaxed text-zinc-400">{{ entry.text }}</p>
+                <p class="text-xs font-medium text-zinc-500">{{ entry.title }}</p>
+                <p class="mt-0.5 line-clamp-3 whitespace-pre-wrap break-words text-xs leading-relaxed text-zinc-400">{{ entry.text }}</p>
               </div>
             </div>
           </div>

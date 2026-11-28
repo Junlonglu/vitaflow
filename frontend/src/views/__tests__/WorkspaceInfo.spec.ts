@@ -157,7 +157,7 @@ describe("WorkspaceInfo", () => {
     const wrapper = await mountPage([defaultBasic, otherBasic])
 
     expect(wrapper.text()).toContain("默认")
-    const switches = wrapper.findAll('button[title="设为默认个人信息"]')
+    const switches = wrapper.findAll('button[aria-label="设为默认个人信息"]')
     expect(switches).toHaveLength(1)
     await switches[0].trigger("click")
     await flushPromises()
@@ -179,7 +179,7 @@ describe("WorkspaceInfo", () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain("VitaFlow 简历系统")
-    await wrapper.find('[title="编辑"]').trigger("click")
+    await wrapper.find('[aria-label="编辑"]').trigger("click")
     await flushPromises()
     const inputs = wrapper.find(".app-dialog").findAll("input")
     expect((inputs[1].element as HTMLInputElement).value).toBe("VitaFlow 简历系统")
@@ -196,7 +196,7 @@ describe("WorkspaceInfo", () => {
       payload: { name: "ACM 金牌" },
     }
     const wrapper = await mountPage([award])
-    await wrapper.find('[title="编辑"]').trigger("click")
+    await wrapper.find('[aria-label="编辑"]').trigger("click")
     await flushPromises()
 
     const dialog = wrapper.find(".app-dialog")
@@ -207,7 +207,7 @@ describe("WorkspaceInfo", () => {
 
   it("clears fields only when the user switches kind in the dialog", async () => {
     const wrapper = await mountPage()
-    await wrapper.find('[title="编辑"]').trigger("click")
+    await wrapper.find('[aria-label="编辑"]').trigger("click")
     await flushPromises()
 
     await wrapper.find(".app-dialog").find("select").setValue("award")
@@ -363,7 +363,7 @@ describe("WorkspaceInfo", () => {
 
   it("requires confirmation before deleting", async () => {
     const wrapper = await mountPage()
-    const deleteButton = wrapper.findAll("button").find((button) => button.attributes("title") === "删除")
+    const deleteButton = wrapper.findAll("button").find((button) => button.attributes("aria-label") === "删除")
     await deleteButton!.trigger("click")
     expect(wrapper.find(".confirm").exists()).toBe(true)
     expect(api.deleteInfoFragmentApi).not.toHaveBeenCalled()
@@ -395,7 +395,7 @@ describe("WorkspaceInfo", () => {
         create_time: "",
       },
     ])
-    const removeButton = wrapper.findAll("button").find((button) => button.attributes("title") === "从信息库移除")
+    const removeButton = wrapper.findAll("button").find((button) => button.attributes("aria-label") === "从信息库移除")
     await removeButton!.trigger("click")
     expect(wrapper.find(".confirm").exists()).toBe(true)
     // 删除只清索引：被简历引用的图片不会消失，所以这里不该有额外副作用。

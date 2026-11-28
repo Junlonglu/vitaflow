@@ -25,7 +25,6 @@ import AppDialog from "@/components/ui/dialog/AppDialog.vue"
 import ConfirmDialog from "@/components/ui/dialog/ConfirmDialog.vue"
 import Button from "@/components/ui/button/Button.vue"
 import Select from "@/components/ui/select/Select.vue"
-import FieldTip from "@/components/ui/tooltip/FieldTip.vue"
 import {
   applyInfoFragmentsApi,
   createInfoFragmentApi,
@@ -470,16 +469,16 @@ onUnmounted(() => window.clearTimeout(searchTimer))
           <h1 class="flex items-center gap-2 text-[20px] font-semibold tracking-tight text-zinc-900">
             <Database class="h-5 w-5 text-zinc-400" stroke-width="1.75" />
             信息库
-            <FieldTip text="把简历拆成一条条可复用的事实。对话里可让 AI 检索，或在整理出新信息时先存到这里。" />
           </h1>
+          <p class="mt-1 text-[13px] text-zinc-500">把简历拆成一条条可复用的事实，对话里 AI 可以直接检索。</p>
         </div>
         <div class="flex items-center gap-2">
           <Button type="button" variant="outline" class="h-9 px-3 text-[13px]" @click="openExtract">
-            <FileDown class="mr-1.5 h-4 w-4" />
+            <FileDown class="h-4 w-4 shrink-0" />
             从简历提取
           </Button>
           <Button type="button" class="h-9 px-3 text-[13px]" @click="openCreate()">
-            <Plus class="mr-1.5 h-4 w-4" />
+            <Plus class="h-4 w-4 shrink-0" />
             新增信息
           </Button>
         </div>
@@ -491,20 +490,19 @@ onUnmounted(() => window.clearTimeout(searchTimer))
           <h2 class="flex min-w-0 items-center gap-1.5 text-[13px] font-semibold text-zinc-900">
             <Images class="h-4 w-4 shrink-0 text-zinc-400" stroke-width="1.75" />
             头像
-            <FieldTip text="上传过的头像都存在这里，简历里随时切换。头像不随 JSON 导出，换设备/换账号后在这里重新选一张。" />
-            <span v-if="avatars.length" class="shrink-0 text-[11.5px] font-normal text-zinc-400">
+            <span v-if="avatars.length" class="shrink-0 text-xs font-normal text-zinc-400">
               {{ avatars.length }}<template v-if="avatarLimit">/{{ avatarLimit }}</template>
             </span>
           </h2>
           <Button
             type="button"
             variant="outline"
-            class="h-8 shrink-0 px-2.5 text-[12.5px]"
+            class="h-8 shrink-0 px-2.5 text-[13px]"
             :disabled="avatarUploading"
             @click="pickAvatarFile"
           >
-            <LoaderCircle v-if="avatarUploading" class="mr-1.5 h-3.5 w-3.5 animate-spin" />
-            <Upload v-else class="mr-1.5 h-3.5 w-3.5" />
+            <LoaderCircle v-if="avatarUploading" class="h-3.5 w-3.5 shrink-0 animate-spin" />
+            <Upload v-else class="h-3.5 w-3.5 shrink-0" />
             上传头像
           </Button>
           <input
@@ -515,6 +513,7 @@ onUnmounted(() => window.clearTimeout(searchTimer))
             @change="onAvatarFileChange"
           />
         </div>
+        <p class="mt-1 text-xs text-zinc-400">简历里随时切换；头像不随 JSON 导出，换设备后在这里重新选一张。</p>
 
         <div v-if="avatarsLoading" class="mt-2.5 flex items-center gap-1.5 text-[12px] text-zinc-500">
           <LoaderCircle class="h-3.5 w-3.5 animate-spin" /> 正在读取头像…
@@ -537,14 +536,14 @@ onUnmounted(() => window.clearTimeout(searchTimer))
             />
             <span
               v-if="avatar.usage_count"
-              class="pointer-events-none absolute bottom-1 left-1 rounded bg-wb-scrim/70 px-1 py-px text-[10px] leading-tight text-[#fff]"
+              class="pointer-events-none absolute bottom-1 left-1 rounded bg-wb-scrim/70 px-1 py-px text-xs leading-tight text-[#fff]"
             >
               {{ avatar.usage_count }} 份在用
             </span>
             <button
               type="button"
               class="absolute -right-1.5 -top-1.5 grid h-5 w-5 place-items-center rounded-full bg-red-100 text-red-600 opacity-0 ring-2 ring-white transition-opacity hover:bg-red-500 hover:text-wb-on-solid group-hover:opacity-100 focus-visible:opacity-100"
-              title="从信息库移除"
+              aria-label="从信息库移除"
               @click="avatarDeleteTarget = avatar"
             >
               <X class="h-3 w-3" />
@@ -579,23 +578,23 @@ onUnmounted(() => window.clearTimeout(searchTimer))
         <div v-scroll-hint class="scrollbar-none -mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pb-0.5">
           <button
             type="button"
-            class="h-8 shrink-0 rounded-lg px-2.5 text-[12.5px] font-medium transition-colors"
+            class="h-8 shrink-0 rounded-lg px-2.5 text-[13px] font-medium transition-colors"
             :class="!activeKind ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:bg-zinc-200/60 hover:text-zinc-900'"
             @click="activeKind = ''"
           >
             全部
-            <span class="ml-1 text-[11px]" :class="!activeKind ? 'text-white/60' : 'text-zinc-400'">{{ allCount }}</span>
+            <span class="ml-1 text-xs" :class="!activeKind ? 'text-white/60' : 'text-zinc-400'">{{ allCount }}</span>
           </button>
           <button
             v-for="kind in kinds"
             :key="kind.kind"
             type="button"
-            class="h-8 shrink-0 rounded-lg px-2.5 text-[12.5px] font-medium transition-colors"
+            class="h-8 shrink-0 rounded-lg px-2.5 text-[13px] font-medium transition-colors"
             :class="activeKind === kind.kind ? 'bg-zinc-900 text-white' : 'text-zinc-600 hover:bg-zinc-200/60 hover:text-zinc-900'"
             @click="activeKind = kind.kind"
           >
             {{ kind.label }}
-            <span class="ml-1 text-[11px]" :class="activeKind === kind.kind ? 'text-white/60' : 'text-zinc-400'">{{ counts[kind.kind] || 0 }}</span>
+            <span class="ml-1 text-xs" :class="activeKind === kind.kind ? 'text-white/60' : 'text-zinc-400'">{{ counts[kind.kind] || 0 }}</span>
           </button>
         </div>
       </div>
@@ -647,11 +646,10 @@ onUnmounted(() => window.clearTimeout(searchTimer))
           >
             <div class="flex items-start justify-between gap-2">
               <div class="flex items-center gap-1.5">
-                <span class="rounded-md bg-zinc-100 px-1.5 py-0.5 text-[11px] font-medium text-zinc-500">{{ kindLabel(item.kind) }}</span>
+                <span class="rounded-md bg-zinc-100 px-1.5 py-0.5 text-xs font-medium text-zinc-500">{{ kindLabel(item.kind) }}</span>
                 <span
                   v-if="item.is_default"
-                  class="inline-flex items-center gap-1 rounded-md bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-600"
-                  title="AI 自动补基本信息时使用这一条"
+                  class="inline-flex items-center gap-1 rounded-md bg-amber-50 px-1.5 py-0.5 text-xs font-medium text-amber-600"
                 >
                   <Star class="h-3 w-3" />默认
                 </span>
@@ -661,7 +659,7 @@ onUnmounted(() => window.clearTimeout(searchTimer))
                   v-if="item.kind === 'basic' && !item.is_default"
                   type="button"
                   class="grid h-7 w-7 place-items-center rounded-md text-zinc-400 transition-colors hover:bg-amber-50 hover:text-amber-600 disabled:opacity-40"
-                  title="设为默认个人信息"
+                  aria-label="设为默认个人信息"
                   :disabled="defaultingId === item.id"
                   @click="setDefaultFragment(item)"
                 >
@@ -671,7 +669,7 @@ onUnmounted(() => window.clearTimeout(searchTimer))
                 <button
                   type="button"
                   class="grid h-7 w-7 place-items-center rounded-md text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-900"
-                  title="编辑"
+                  aria-label="编辑"
                   @click="openEdit(item)"
                 >
                   <Pencil class="h-3.5 w-3.5" />
@@ -679,7 +677,7 @@ onUnmounted(() => window.clearTimeout(searchTimer))
                 <button
                   type="button"
                   class="grid h-7 w-7 place-items-center rounded-md text-zinc-400 transition-colors hover:bg-red-50 hover:text-red-600"
-                  title="删除"
+                  aria-label="删除"
                   @click="deleteTarget = item"
                 >
                   <Trash2 class="h-3.5 w-3.5" />
@@ -688,14 +686,14 @@ onUnmounted(() => window.clearTimeout(searchTimer))
             </div>
 
             <h2 class="mt-2 line-clamp-2 text-[14px] font-medium leading-5 text-zinc-900" :title="item.title || '未命名信息'">{{ item.title || "未命名信息" }}</h2>
-            <p v-if="item.summary" class="mt-1.5 line-clamp-2 text-[12.5px] leading-relaxed text-zinc-500" :title="toPlainText(item.summary)">{{ toPlainText(item.summary) }}</p>
+            <p v-if="item.summary" class="mt-1.5 line-clamp-2 text-[13px] leading-relaxed text-zinc-500" :title="toPlainText(item.summary)">{{ toPlainText(item.summary) }}</p>
 
             <div v-if="item.tags?.length" class="mt-2 flex flex-wrap gap-1">
-              <span v-for="tag in item.tags.slice(0, 4)" :key="tag" class="rounded bg-zinc-50 px-1.5 py-0.5 text-[11px] text-zinc-500">#{{ tag }}</span>
+              <span v-for="tag in item.tags.slice(0, 4)" :key="tag" class="rounded bg-zinc-50 px-1.5 py-0.5 text-xs text-zinc-500">#{{ tag }}</span>
             </div>
 
             <div class="mt-auto flex items-center justify-between gap-2 pt-3">
-              <span class="truncate text-[11.5px] text-zinc-400">
+              <span class="truncate text-xs text-zinc-400">
                 {{ item.usage_count ? `已用 ${item.usage_count} 次 · ` : "" }}{{ formatRelativeTime(item.update_time, { suffix: "更新" }) }}
               </span>
               <button
@@ -711,7 +709,7 @@ onUnmounted(() => window.clearTimeout(searchTimer))
         </div>
       </div>
 
-      <div v-if="totalPages > 1" class="mt-5 flex items-center justify-center gap-3 text-[12.5px] text-zinc-500">
+      <div v-if="totalPages > 1" class="mt-5 flex items-center justify-center gap-3 text-[13px] text-zinc-500">
         <button type="button" class="rounded-md px-2 py-1 transition-colors hover:bg-zinc-200/60 disabled:opacity-40" :disabled="page <= 1" @click="goPage(page - 1)">上一页</button>
         <span>{{ page }} / {{ totalPages }}</span>
         <button type="button" class="rounded-md px-2 py-1 transition-colors hover:bg-zinc-200/60 disabled:opacity-40" :disabled="page >= totalPages" @click="goPage(page + 1)">下一页</button>
@@ -729,13 +727,13 @@ onUnmounted(() => window.clearTimeout(searchTimer))
   >
     <div class="space-y-3.5">
       <div class="block">
-        <span class="mb-1.5 block text-[12.5px] font-medium text-zinc-600">分类</span>
+        <span class="mb-1.5 block text-[13px] font-medium text-zinc-600">分类</span>
         <Select v-model="editor.kind" :options="kindOptions" @change="resetValues" />
-        <span v-if="editorKind" class="mt-1 block text-[11.5px] text-zinc-400">{{ editorKind.description }}</span>
+        <span v-if="editorKind" class="mt-1 block text-xs text-zinc-400">{{ editorKind.description }}</span>
       </div>
 
       <label class="block">
-        <span class="mb-1.5 block text-[12.5px] font-medium text-zinc-600">标题<span class="ml-1 text-zinc-400">（可留空，按字段自动生成）</span></span>
+        <span class="mb-1.5 block text-[13px] font-medium text-zinc-600">标题<span class="ml-1 text-zinc-400">（可留空，按字段自动生成）</span></span>
         <input
           v-model="editor.title"
           type="text"
@@ -745,9 +743,9 @@ onUnmounted(() => window.clearTimeout(searchTimer))
       </label>
 
       <div v-for="field in editorKind?.fields || []" :key="field.key" class="block">
-        <span class="mb-1.5 block text-[12.5px] font-medium text-zinc-600">
+        <span class="mb-1.5 block text-[13px] font-medium text-zinc-600">
           {{ field.label }}<span v-if="field.required" class="ml-0.5 text-red-500">*</span>
-          <span v-if="field.type === 'list' || field.type === 'long_text'" class="ml-1 text-[11px] font-normal text-zinc-400">（一行一条）</span>
+          <span v-if="field.type === 'list' || field.type === 'long_text'" class="ml-1 text-xs font-normal text-zinc-400">（一行一条）</span>
         </span>
         <textarea
           v-if="field.type === 'long_text' || field.type === 'list'"
@@ -766,7 +764,7 @@ onUnmounted(() => window.clearTimeout(searchTimer))
       </div>
 
       <label class="block">
-        <span class="mb-1.5 block text-[12.5px] font-medium text-zinc-600">标签<span class="ml-1 text-zinc-400">（逗号分隔，便于检索）</span></span>
+        <span class="mb-1.5 block text-[13px] font-medium text-zinc-600">标签<span class="ml-1 text-zinc-400">（逗号分隔，便于检索）</span></span>
         <input
           v-model="editor.tags"
           type="text"
@@ -780,7 +778,7 @@ onUnmounted(() => window.clearTimeout(searchTimer))
       <div class="flex justify-end gap-2">
         <Button type="button" variant="ghost" class="h-9 px-3 text-[13px]" @click="editor.open = false">取消</Button>
         <Button type="button" class="h-9 px-4 text-[13px]" :disabled="saving" @click="saveFragment">
-          <LoaderCircle v-if="saving" class="mr-1.5 h-4 w-4 animate-spin" />
+          <LoaderCircle v-if="saving" class="h-4 w-4 shrink-0 animate-spin" />
           {{ editing ? "保存修改" : "保存" }}
         </Button>
       </div>
@@ -794,19 +792,19 @@ onUnmounted(() => window.clearTimeout(searchTimer))
     </div>
     <div v-else-if="!resumeOptions.length" class="space-y-2">
       <p class="text-[13px] text-zinc-500">{{ resumeLoadError || "还没有简历可以提取。" }}</p>
-      <button type="button" class="text-[12.5px] text-zinc-500 underline-offset-4 hover:text-zinc-800 hover:underline" @click="ensureResumes">
+      <button type="button" class="text-[13px] text-zinc-500 underline-offset-4 hover:text-zinc-800 hover:underline" @click="ensureResumes">
         重新读取
       </button>
     </div>
     <div v-else class="block">
-      <span class="mb-1.5 block text-[12.5px] font-medium text-zinc-600">选择简历</span>
+      <span class="mb-1.5 block text-[13px] font-medium text-zinc-600">选择简历</span>
       <Select v-model="extractResumeId" :options="resumeOptions" placeholder="选择简历" />
     </div>
     <template #footer>
       <div class="flex justify-end gap-2">
         <Button type="button" variant="ghost" class="h-9 px-3 text-[13px]" @click="extractOpen = false">取消</Button>
         <Button type="button" class="h-9 px-4 text-[13px]" :disabled="extracting || !extractResumeId" @click="runExtract">
-          <LoaderCircle v-if="extracting" class="mr-1.5 h-4 w-4 animate-spin" />
+          <LoaderCircle v-if="extracting" class="h-4 w-4 shrink-0 animate-spin" />
           开始提取
         </Button>
       </div>
@@ -820,19 +818,19 @@ onUnmounted(() => window.clearTimeout(searchTimer))
     </div>
     <div v-else-if="!resumeOptions.length" class="space-y-2">
       <p class="text-[13px] text-zinc-500">{{ resumeLoadError || "还没有可导入的简历。" }}</p>
-      <button type="button" class="text-[12.5px] text-zinc-500 underline-offset-4 hover:text-zinc-800 hover:underline" @click="ensureResumes">
+      <button type="button" class="text-[13px] text-zinc-500 underline-offset-4 hover:text-zinc-800 hover:underline" @click="ensureResumes">
         重新读取
       </button>
     </div>
     <div v-else class="block">
-      <span class="mb-1.5 block text-[12.5px] font-medium text-zinc-600">选择简历</span>
+      <span class="mb-1.5 block text-[13px] font-medium text-zinc-600">选择简历</span>
       <Select v-model="importResumeId" :options="resumeOptions" placeholder="选择简历" />
     </div>
     <template #footer>
       <div class="flex justify-end gap-2">
         <Button type="button" variant="ghost" class="h-9 px-3 text-[13px]" @click="importOpen = false">取消</Button>
         <Button type="button" class="h-9 px-4 text-[13px]" :disabled="importing || !importResumeId" @click="runImport">
-          <LoaderCircle v-if="importing" class="mr-1.5 h-4 w-4 animate-spin" />
+          <LoaderCircle v-if="importing" class="h-4 w-4 shrink-0 animate-spin" />
           导入
         </Button>
       </div>

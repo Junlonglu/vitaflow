@@ -17,7 +17,6 @@ const emit = defineEmits<{ "toggle-all": []; apply: []; discard: []; exit: [] }>
     <button
       type="button"
       class="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700"
-      title="返回编辑，建议先留着"
       aria-label="返回编辑，建议先留着"
       @click="emit('exit')"
     >
@@ -25,7 +24,7 @@ const emit = defineEmits<{ "toggle-all": []; apply: []; discard: []; exit: [] }>
     </button>
     <div class="mr-auto min-w-0">
       <p class="text-[13px] font-medium text-zinc-800">AI 修改待确认</p>
-      <p class="mt-0.5 truncate text-[11px] text-zinc-400">
+      <p class="mt-0.5 truncate text-xs text-zinc-400">
         已选 {{ props.selectedCount }}/{{ props.totalCount }} 项 · {{ props.sectionCount }} 个模块，右侧预览为已选结果
       </p>
     </div>
@@ -42,7 +41,6 @@ const emit = defineEmits<{ "toggle-all": []; apply: []; discard: []; exit: [] }>
         type="button"
         class="h-8 shrink-0 rounded-full px-2.5 text-xs font-medium text-zinc-500 transition-colors hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
         :disabled="props.applying"
-        title="放弃这次 AI 提出的全部修改"
         @click="emit('discard')"
       >
         放弃

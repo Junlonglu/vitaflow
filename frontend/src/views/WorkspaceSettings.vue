@@ -8,7 +8,6 @@ import ConfirmDialog from "@/components/ui/dialog/ConfirmDialog.vue"
 import Button from "@/components/ui/button/Button.vue"
 import Switch from "@/components/ui/switch/Switch.vue"
 import Select from "@/components/ui/select/Select.vue"
-import FieldTip from "@/components/ui/tooltip/FieldTip.vue"
 import {
   PROVIDER_PRESETS,
   arkPlanOf,
@@ -78,6 +77,10 @@ const activeModelCount = computed(() => models.value.filter((item) => item.enabl
 const modelEditorOpen = ref(false)
 const editingModel = ref<UserAiCredential | null>(null)
 const form = ref<UserAiCredentialInput>({ ...DEFAULT_MODEL })
+const selectedReasoningHint = computed(() => {
+  const hint = REASONING_EFFORT_OPTIONS.find((option) => option.value === form.value.reasoning_effort)?.hint
+  return hint ? `${hint}。档位原样交给接入点，由上游决定是否生效。` : ""
+})
 const saving = ref(false)
 const testing = ref(false)
 const testResult = ref<CredentialTestResult | null>(null)
@@ -525,8 +528,8 @@ async function handleSkillFolder(event: Event) {
       <header class="mb-6">
         <h1 class="flex items-center gap-1.5 text-[20px] font-semibold tracking-tight text-zinc-900 sm:text-[22px]">
           模型与技能
-          <FieldTip text="只作用于简历 Agent 对话；简历生成、导入等一次性任务仍使用平台模型。" />
         </h1>
+        <p class="mt-1 text-[13px] text-zinc-500">只作用于简历 Agent 对话；简历生成、导入等一次性任务仍使用平台模型。</p>
       </header>
 
       <div v-if="loading" class="grid place-items-center py-20 text-[13px] text-zinc-400">
@@ -544,7 +547,7 @@ async function handleSkillFolder(event: Event) {
                 <h2 class="text-[15px] font-medium text-zinc-900">自定义模型接入</h2>
                 <span class="ml-1 text-[12px] text-zinc-400">{{ activeModelCount }} / {{ models.length }} 启用 · 上限 {{ MAX_MODELS }}</span>
               </div>
-              <p class="mt-1.5 text-[12.5px] leading-relaxed text-zinc-500">
+              <p class="mt-1.5 text-[13px] leading-relaxed text-zinc-500">
                 兼容 OpenAI Chat Completions；不扣 Flow Points。
               </p>
             </div>
@@ -563,13 +566,13 @@ async function handleSkillFolder(event: Event) {
               <div class="min-w-0 flex-1">
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="truncate text-[13px] font-medium" :class="item.enabled ? 'text-zinc-900' : 'text-zinc-400'">{{ item.provider_label }}</span>
-                  <span class="truncate font-mono text-[11.5px] text-zinc-400">{{ item.model }}</span>
-                  <span v-if="item.is_default" class="shrink-0 rounded-md bg-zinc-100 px-1.5 py-0.5 text-[10.5px] text-zinc-600">默认</span>
-                  <span class="shrink-0 rounded-md bg-zinc-50 px-1.5 py-0.5 text-[10.5px] text-zinc-500">推理 {{ effortLabel(item.reasoning_effort) }}</span>
+                  <span class="truncate font-mono text-xs text-zinc-400">{{ item.model }}</span>
+                  <span v-if="item.is_default" class="shrink-0 rounded-md bg-zinc-100 px-1.5 py-0.5 text-xs text-zinc-600">默认</span>
+                  <span class="shrink-0 rounded-md bg-zinc-50 px-1.5 py-0.5 text-xs text-zinc-500">推理 {{ effortLabel(item.reasoning_effort) }}</span>
                 </div>
                 <p class="mt-0.5 truncate text-[12px] text-zinc-500">{{ item.base_url }}</p>
               </div>
-              <button v-if="!item.is_default" type="button" class="grid h-8 w-8 place-items-center rounded-lg text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-900" :aria-label="`设为默认模型 ${item.provider_label}`" title="设为默认" @click="setDefault(item)">
+              <button v-if="!item.is_default" type="button" class="grid h-8 w-8 place-items-center rounded-lg text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-900" :aria-label="`设为默认模型 ${item.provider_label}`" @click="setDefault(item)">
                 <Star class="h-3.5 w-3.5" />
               </button>
               <Switch :model-value="item.enabled" :aria-label="`${item.enabled ? '停用' : '启用'}模型 ${item.provider_label}`" @update:model-value="(value) => toggleModel(item, value)" />
@@ -631,7 +634,7 @@ async function handleSkillFolder(event: Event) {
                 >
                   {{ plan.label }}
                 </button>
-                <span class="text-[11.5px] leading-relaxed text-zinc-400">
+                <span class="text-xs leading-relaxed text-zinc-400">
                   {{ activePlan?.note || "当前地址不是上面三档之一：套餐额度不会抵扣，按量计费照常扣" }}
                 </span>
               </div>
@@ -649,12 +652,12 @@ async function handleSkillFolder(event: Event) {
               <label class="block sm:col-span-2">
                 <span class="mb-1.5 flex items-center justify-between text-[12px] font-medium text-zinc-700">
                   <span>API Key</span>
-                  <button type="button" class="text-[11.5px] font-normal text-zinc-400 transition-colors hover:text-zinc-700" @click.prevent="showKey = !showKey">
+                  <button type="button" class="text-xs font-normal text-zinc-400 transition-colors hover:text-zinc-700" @click.prevent="showKey = !showKey">
                     {{ showKey ? "隐藏输入" : "显示输入" }}
                   </button>
                 </span>
                 <input v-model="form.api_key" :type="showKey ? 'text' : 'password'" :placeholder="editingModel?.has_api_key ? '留空表示继续使用已保存的密钥' : 'sk-...'" aria-label="API Key" autocomplete="off" class="h-9 w-full rounded-lg border border-zinc-200 bg-white px-3 text-[13px] text-zinc-900 outline-none transition-colors placeholder:text-zinc-400 hover:border-zinc-300 focus:border-zinc-500" />
-                <span v-if="editingModel?.has_api_key" class="mt-1.5 block text-[11.5px] text-zinc-400">已保存：{{ editingModel.api_key_masked }}</span>
+                <span v-if="editingModel?.has_api_key" class="mt-1.5 block text-xs text-zinc-400">已保存：{{ editingModel.api_key_masked }}</span>
               </label>
             </div>
 
@@ -662,10 +665,10 @@ async function handleSkillFolder(event: Event) {
             <div class="mt-4 rounded-lg border border-zinc-200 bg-white p-3">
               <div class="flex flex-wrap items-center gap-x-2 gap-y-1.5">
                 <span class="text-[12px] font-medium text-zinc-700">模型</span>
-                <span v-if="form.model" class="min-w-0 truncate font-mono text-[11.5px] text-zinc-500">{{ form.model }}</span>
-                <span v-else class="text-[11.5px] text-zinc-400">还没选</span>
-                <span v-if="currentModel?.context_window" class="shrink-0 rounded-md bg-zinc-50 px-1.5 py-0.5 text-[10.5px] text-zinc-500">{{ formatContextWindow(currentModel.context_window) }} 上下文</span>
-                <span v-if="currentModel?.input?.includes('image')" class="shrink-0 rounded-md bg-zinc-50 px-1.5 py-0.5 text-[10.5px] text-zinc-500">支持图片</span>
+                <span v-if="form.model" class="min-w-0 truncate font-mono text-xs text-zinc-500">{{ form.model }}</span>
+                <span v-else class="text-xs text-zinc-400">还没选</span>
+                <span v-if="currentModel?.context_window" class="shrink-0 rounded-md bg-zinc-50 px-1.5 py-0.5 text-xs text-zinc-500">{{ formatContextWindow(currentModel.context_window) }} 上下文</span>
+                <span v-if="currentModel?.input?.includes('image')" class="shrink-0 rounded-md bg-zinc-50 px-1.5 py-0.5 text-xs text-zinc-500">支持图片</span>
                 <Button size="sm" variant="outline" class="ml-auto h-8 whitespace-nowrap" :disabled="remoteLoading" @click="loadRemoteModels">
                   <LoaderCircle v-if="remoteLoading" class="h-3.5 w-3.5 animate-spin" />
                   {{ remoteModels.length ? "重新获取" : "获取模型列表" }}
@@ -673,12 +676,12 @@ async function handleSkillFolder(event: Event) {
               </div>
 
               <div v-if="remoteModels.length" class="mt-2.5">
-                <p v-if="modelNotInList" class="mb-2 flex items-start gap-1.5 rounded-lg bg-amber-50 px-2 py-1.5 text-[11.5px] leading-relaxed text-amber-700">
+                <p v-if="modelNotInList" class="mb-2 flex items-start gap-1.5 rounded-lg bg-amber-50 px-2 py-1.5 text-xs leading-relaxed text-amber-700">
                   当前模型名不在上游列表里
                 </p>
                 <label class="relative block">
                   <Search class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
-                  <input v-model="remoteQuery" type="text" placeholder="搜索模型" aria-label="搜索模型" class="h-8 w-full rounded-lg border border-zinc-200 bg-white pl-8 pr-2 text-[12.5px] text-zinc-900 outline-none transition-colors placeholder:text-zinc-400 hover:border-zinc-300 focus:border-zinc-500" />
+                  <input v-model="remoteQuery" type="text" placeholder="搜索模型" aria-label="搜索模型" class="h-8 w-full rounded-lg border border-zinc-200 bg-white pl-8 pr-2 text-[13px] text-zinc-900 outline-none transition-colors placeholder:text-zinc-400 hover:border-zinc-300 focus:border-zinc-500" />
                 </label>
                 <div class="mt-1.5 max-h-52 overflow-y-auto rounded-lg border border-zinc-100">
                   <button
@@ -692,18 +695,18 @@ async function handleSkillFolder(event: Event) {
                   >
                     <Check v-if="option.id === form.model" class="h-3.5 w-3.5 shrink-0 text-zinc-900" />
                     <span class="min-w-0 flex-1 truncate font-mono text-[12px]" :class="option.id === form.model ? 'text-zinc-900' : 'text-zinc-600'">{{ option.id }}</span>
-                    <span v-if="option.context_window" class="shrink-0 text-[11px] tabular-nums text-zinc-400">{{ formatContextWindow(option.context_window) }}</span>
-                    <span v-if="option.input?.includes('image')" class="shrink-0 text-[11px] text-zinc-400">图片</span>
+                    <span v-if="option.context_window" class="shrink-0 text-xs tabular-nums text-zinc-400">{{ formatContextWindow(option.context_window) }}</span>
+                    <span v-if="option.input?.includes('image')" class="shrink-0 text-xs text-zinc-400">图片</span>
                   </button>
                   <p v-if="!filteredRemoteModels.length" class="px-2.5 py-3 text-center text-[12px] text-zinc-400">没有匹配的模型</p>
                 </div>
               </div>
 
               <p v-else-if="remoteError" class="mt-2 text-[12px] leading-relaxed text-red-600">{{ remoteError }}</p>
-              <p v-else class="mt-2 text-[11.5px] leading-relaxed text-zinc-400">点「获取模型列表」从上游拉取，选中即填好资料</p>
+              <p v-else class="mt-2 text-xs leading-relaxed text-zinc-400">点「获取模型列表」从上游拉取，选中即填好资料</p>
 
               <label class="mt-2.5 block">
-                <span class="mb-1 block text-[11.5px] text-zinc-400">模型名</span>
+                <span class="mb-1 block text-xs text-zinc-400">模型名</span>
                 <input v-model="form.model" type="text" placeholder="例如 deepseek-chat" aria-label="模型名称" class="h-8 w-full rounded-lg border border-zinc-200 bg-white px-2.5 font-mono text-[12px] text-zinc-900 outline-none transition-colors placeholder:font-sans placeholder:text-zinc-400 hover:border-zinc-300 focus:border-zinc-500" />
               </label>
             </div>
@@ -712,7 +715,7 @@ async function handleSkillFolder(event: Event) {
             <button type="button" class="mt-3 flex items-center gap-1 text-[12px] text-zinc-500 transition-colors hover:text-zinc-900" :aria-expanded="showAdvanced" @click="showAdvanced = !showAdvanced">
               <ChevronRight class="h-3.5 w-3.5 transition-transform" :class="{ 'rotate-90': showAdvanced }" />
               更多设置
-              <span class="text-[11.5px] text-zinc-400">上下文 {{ form.context_window }} · 最大输出 {{ form.max_tokens }} · 推理 {{ effortLabel(form.reasoning_effort) }}</span>
+              <span class="text-xs text-zinc-400">上下文 {{ form.context_window }} · 最大输出 {{ form.max_tokens }} · 推理 {{ effortLabel(form.reasoning_effort) }}</span>
             </button>
 
             <div v-if="showAdvanced" class="mt-3 grid grid-cols-1 gap-4 rounded-lg border border-zinc-200 bg-white p-3 sm:grid-cols-2">
@@ -727,34 +730,34 @@ async function handleSkillFolder(event: Event) {
               <div class="block sm:col-span-2">
                 <span class="mb-1.5 flex items-center gap-1 text-[12px] font-medium text-zinc-700">
                   推理强度
-                  <FieldTip :text="`${REASONING_EFFORT_OPTIONS.find((option) => option.value === form.reasoning_effort)?.hint}。档位原样交给接入点，认不认由上游决定。`" />
                 </span>
                 <Select v-model="form.reasoning_effort" :options="REASONING_EFFORT_OPTIONS" placeholder="推理强度" aria-label="推理强度" />
+                <p v-if="selectedReasoningHint" class="mt-1.5 text-xs text-zinc-400">{{ selectedReasoningHint }}</p>
               </div>
             </div>
 
             <div class="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-zinc-200/70 pt-4">
-              <label class="flex items-center gap-2 text-[12.5px] text-zinc-700">
+              <label class="flex items-center gap-2 text-[13px] text-zinc-700">
                 <Switch :model-value="form.supports_image" aria-label="支持图片输入" @update:model-value="(value) => (form.supports_image = value)" />
                 支持图片输入
               </label>
-              <label class="flex items-center gap-2 text-[12.5px] text-zinc-700">
+              <label class="flex items-center gap-2 text-[13px] text-zinc-700">
                 <Switch :model-value="form.is_default" aria-label="设为默认模型" @update:model-value="(value) => (form.is_default = value)" />
                 设为默认模型
               </label>
-              <label class="flex items-center gap-2 text-[12.5px] text-zinc-700">
+              <label class="flex items-center gap-2 text-[13px] text-zinc-700">
                 <Switch :model-value="form.enabled" aria-label="启用该模型" @update:model-value="(value) => (form.enabled = value)" />
                 启用该模型
               </label>
             </div>
 
-            <div v-if="testResult" class="mt-4 flex items-start gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-2.5 text-[12.5px] leading-relaxed" :class="testResult.ok ? 'text-zinc-700' : 'text-red-600'">
+            <div v-if="testResult" class="mt-4 flex items-start gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-2.5 text-[13px] leading-relaxed" :class="testResult.ok ? 'text-zinc-700' : 'text-red-600'">
               <Check v-if="testResult.ok" class="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <X v-else class="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <div class="min-w-0">
                 <span>{{ testResult.detail }}</span>
                 <div v-if="testResult.models.length" class="mt-1.5 flex flex-wrap gap-1.5">
-                  <button v-for="item in testResult.models.slice(0, 12)" :key="item" type="button" class="rounded-md border border-zinc-200 bg-white px-2 py-0.5 font-mono text-[11px] text-zinc-600 transition-colors hover:border-zinc-400 hover:text-zinc-900" @click="form.model = item">
+                  <button v-for="item in testResult.models.slice(0, 12)" :key="item" type="button" class="rounded-md border border-zinc-200 bg-white px-2 py-0.5 font-mono text-xs text-zinc-600 transition-colors hover:border-zinc-400 hover:text-zinc-900" @click="form.model = item">
                     {{ item }}
                   </button>
                 </div>
@@ -770,7 +773,7 @@ async function handleSkillFolder(event: Event) {
                 <LoaderCircle v-if="testing" class="h-3.5 w-3.5 animate-spin" />
                 测试连接
               </Button>
-              <button type="button" class="ml-auto text-[12.5px] text-zinc-400 transition-colors hover:text-zinc-700" @click="closeModelEditor">取消</button>
+              <button type="button" class="ml-auto text-[13px] text-zinc-400 transition-colors hover:text-zinc-700" @click="closeModelEditor">取消</button>
             </div>
           </div>
         </section>
@@ -801,7 +804,7 @@ async function handleSkillFolder(event: Event) {
               </Button>
             </div>
           </div>
-          <p class="mt-2 text-[12.5px] leading-relaxed text-zinc-500">
+          <p class="mt-2 text-[13px] leading-relaxed text-zinc-500">
             启用后在每轮对话中追加给 Agent。
           </p>
 
@@ -814,7 +817,7 @@ async function handleSkillFolder(event: Event) {
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-2">
                   <span class="truncate text-[13px] font-medium" :class="item.enabled ? 'text-zinc-900' : 'text-zinc-400'">{{ item.name }}</span>
-                  <span v-if="item.source !== 'manual'" class="shrink-0 text-[10.5px] text-zinc-400">{{ item.source === "package" ? "技能包导入" : "文件导入" }}</span>
+                  <span v-if="item.source !== 'manual'" class="shrink-0 text-xs text-zinc-400">{{ item.source === "package" ? "技能包导入" : "文件导入" }}</span>
                 </div>
                 <p class="mt-0.5 truncate text-[12px] text-zinc-500">{{ item.description || item.instructions }}</p>
               </div>
@@ -854,7 +857,7 @@ async function handleSkillFolder(event: Event) {
           <span class="mb-1.5 block text-[12px] font-medium text-zinc-700">指令内容</span>
           <textarea v-model="skillForm.instructions" rows="8" placeholder="用 Markdown 写清楚规则，例如：每条工作经历都补充一个可核验的数字…" aria-label="技能指令内容" class="w-full resize-y rounded-lg border border-zinc-200 px-3 py-2 text-[13px] leading-relaxed outline-none focus:border-zinc-500"></textarea>
         </label>
-        <label class="flex items-center gap-2 text-[12.5px] text-zinc-700">
+        <label class="flex items-center gap-2 text-[13px] text-zinc-700">
           <Switch :model-value="skillForm.enabled" aria-label="启用该技能" @update:model-value="(value) => (skillForm.enabled = value)" />
           创建后立即启用
         </label>

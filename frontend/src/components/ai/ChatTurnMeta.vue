@@ -73,7 +73,7 @@ const breakdown = computed(() => {
 <template>
   <div
     v-if="totalMs !== null"
-    class="mb-2 text-[11px] leading-none text-zinc-400"
+    class="mb-2 text-xs leading-none text-zinc-400"
     :title="breakdown || undefined"
   >
     <span class="tabular-nums">{{ streaming ? "已用时" : "用时" }} {{ fmt(totalMs) }}</span>

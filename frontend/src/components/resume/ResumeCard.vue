@@ -32,10 +32,10 @@ const languageLabel = computed(() => (props.item.language === "en" ? "English" :
     @click="$emit('edit', item.id)"
   >
     <div class="touch-always-visible absolute right-3 top-3 z-base flex translate-y-0.5 items-center gap-1.5 opacity-0 transition duration-100 group-hover:translate-y-0 group-hover:opacity-100">
-      <button class="rounded-md border border-zinc-200/70 bg-white/95 p-1 text-zinc-500 backdrop-blur transition-colors hover:text-zinc-900 active:scale-95 sm:p-1.5" title="复制" @click.stop="$emit('duplicate', item.id)">
+      <button class="rounded-md border border-zinc-200/70 bg-white/95 p-1 text-zinc-500 backdrop-blur transition-colors hover:text-zinc-900 active:scale-95 sm:p-1.5" aria-label="复制简历" @click.stop="$emit('duplicate', item.id)">
         <Copy class="h-3.5 w-3.5" />
       </button>
-      <button class="rounded-md border border-zinc-200/70 bg-white/95 p-1 text-zinc-500 backdrop-blur transition-colors hover:border-red-100 hover:bg-red-50 hover:text-red-600 active:scale-95 sm:p-1.5" title="删除" @click.stop="$emit('delete', item.id)">
+      <button class="rounded-md border border-zinc-200/70 bg-white/95 p-1 text-zinc-500 backdrop-blur transition-colors hover:border-red-100 hover:bg-red-50 hover:text-red-600 active:scale-95 sm:p-1.5" aria-label="删除简历" @click.stop="$emit('delete', item.id)">
         <Trash2 class="h-3.5 w-3.5" />
       </button>
     </div>
@@ -56,13 +56,13 @@ const languageLabel = computed(() => (props.item.language === "en" ? "English" :
           <div class="pointer-events-none absolute left-4 top-full -mt-1 h-2 w-2 rotate-45 bg-[#404040]"></div>
         </div>
       </div>
-      <div class="mt-1.5 flex min-h-[24px] items-center justify-between text-[11px] tracking-wide text-zinc-400/90">
+      <div class="mt-1.5 flex min-h-[24px] items-center justify-between text-xs tracking-wide text-zinc-400/90">
         <span class="truncate pr-1 sm:pr-2" :title="`${updatedLabel} · ${languageLabel}`">{{ updatedLabel }}<span class="hidden sm:inline"> · {{ languageLabel }}</span></span>
         <div class="relative flex shrink-0 items-center">
-          <span class="inline-flex shrink-0 items-center rounded bg-zinc-100 px-1.5 py-0.5 text-[9.5px] font-medium tracking-wide text-zinc-500 transition-opacity duration-100 group-hover:pointer-events-none group-hover:opacity-0 sm:px-2 sm:py-1 sm:text-[10px]">
+          <span class="inline-flex shrink-0 items-center rounded bg-zinc-100 px-1.5 py-0.5 text-xs font-medium tracking-wide text-zinc-500 transition-opacity duration-100 group-hover:pointer-events-none group-hover:opacity-0 sm:px-2 sm:py-1">
             {{ templateName }}
           </span>
-          <span class="absolute right-0 hidden translate-x-1 shrink-0 items-center gap-1 whitespace-nowrap text-[11px] font-medium text-zinc-700 opacity-0 transition duration-100 group-hover:translate-x-0 group-hover:text-zinc-900 group-hover:opacity-100 sm:flex">
+          <span class="absolute right-0 hidden translate-x-1 shrink-0 items-center gap-1 whitespace-nowrap text-xs font-medium text-zinc-700 opacity-0 transition duration-100 group-hover:translate-x-0 group-hover:text-zinc-900 group-hover:opacity-100 sm:flex">
             点击编辑 &rarr;
           </span>
         </div>

@@ -39,7 +39,7 @@ function confirm() {
       <div v-bind="$attrs" class="w-full max-w-md rounded-2xl bg-white p-5 shadow-wb-popup">
         <div class="flex items-center gap-2">
           <h3 class="flex-1 text-sm font-semibold text-zinc-900">另存为新简历</h3>
-          <button type="button" class="rounded-md p-1.5 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700" title="关闭" aria-label="关闭" @click="emit('close')">
+          <button type="button" class="rounded-md p-1.5 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700" aria-label="关闭" @click="emit('close')">
             <X class="h-4 w-4" />
           </button>
         </div>

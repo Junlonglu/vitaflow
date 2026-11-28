@@ -142,7 +142,7 @@ function addModule(presetType?: string) {
       <div class="relative w-full overflow-hidden flex items-center group/nav flex-1">
       <!-- Left Fade & Arrow -->
       <div v-show="!arrivedState.left" class="absolute left-0 top-0 bottom-0 w-16 bg-gradient-to-r from-white via-white/90 to-transparent z-base flex items-center justify-start px-2 pointer-events-none transition-opacity duration-150">
-        <button @click="scrollNav('left')" aria-label="向左滚动模块" title="向左滚动" class="pointer-events-auto hidden h-7 w-7 items-center justify-center rounded-md border border-zinc-200 bg-white text-zinc-500 opacity-0 transition hover:text-zinc-900 hover:border-zinc-300 group-hover/nav:opacity-100 md:flex">
+        <button @click="scrollNav('left')" aria-label="向左滚动模块" class="pointer-events-auto hidden h-7 w-7 items-center justify-center rounded-md border border-zinc-200 bg-white text-zinc-500 opacity-0 transition hover:text-zinc-900 hover:border-zinc-300 group-hover/nav:opacity-100 md:flex">
           <ChevronLeft class="h-4 w-4" />
         </button>
       </div>
@@ -179,11 +179,11 @@ function addModule(presetType?: string) {
                  (!isMobile && !isTouchDevice) ? 'opacity-0 group-hover:opacity-100' : (current === element ? 'opacity-100' : 'hidden')
                ]"
                v-if="element !== 'basics'">
-              <button class="flex items-center justify-center p-1 rounded-full transition-colors" :class="current === element ? 'text-zinc-500 hover:bg-zinc-200/60 hover:text-zinc-900' : 'text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900'" title="显示/隐藏" @click.stop="setVisible(element, !visible(element))">
+              <button class="flex items-center justify-center p-1 rounded-full transition-colors" :class="current === element ? 'text-zinc-500 hover:bg-zinc-200/60 hover:text-zinc-900' : 'text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900'" :aria-label="visible(element) ? '隐藏模块' : '显示模块'" @click.stop="setVisible(element, !visible(element))">
                 <Eye v-if="visible(element)" class="h-3.5 w-3.5" />
                 <EyeOff v-else class="h-3.5 w-3.5" />
               </button>
-              <button v-if="!builtIn.includes(element)" class="flex items-center justify-center p-1 rounded-full transition-colors" :class="current === element ? 'text-zinc-500 hover:bg-red-50 hover:text-red-600' : 'text-zinc-400 hover:bg-red-50 hover:text-red-600'" title="删除" @click.stop="triggerDelete(element)">
+              <button v-if="!builtIn.includes(element)" class="flex items-center justify-center p-1 rounded-full transition-colors" :class="current === element ? 'text-zinc-500 hover:bg-red-50 hover:text-red-600' : 'text-zinc-400 hover:bg-red-50 hover:text-red-600'" aria-label="删除模块" @click.stop="triggerDelete(element)">
                 <Trash2 class="h-3.5 w-3.5" />
               </button>
           </div>
@@ -201,7 +201,7 @@ function addModule(presetType?: string) {
 
         <!-- Right Fade & Arrow -->
         <div v-show="!arrivedState.right" class="absolute right-0 top-0 bottom-0 w-12 bg-gradient-to-l from-white via-white/80 to-transparent z-base flex items-center justify-end px-2 pointer-events-none transition-opacity duration-150">
-          <button @click="scrollNav('right')" aria-label="向右滚动模块" title="向右滚动" class="pointer-events-auto hidden h-7 w-7 items-center justify-center rounded-md border border-zinc-200 bg-white text-zinc-500 opacity-0 transition hover:text-zinc-900 hover:border-zinc-300 group-hover/nav:opacity-100 md:flex">
+          <button @click="scrollNav('right')" aria-label="向右滚动模块" class="pointer-events-auto hidden h-7 w-7 items-center justify-center rounded-md border border-zinc-200 bg-white text-zinc-500 opacity-0 transition hover:text-zinc-900 hover:border-zinc-300 group-hover/nav:opacity-100 md:flex">
             <ChevronRight class="h-4 w-4" />
           </button>
         </div>
@@ -248,21 +248,21 @@ function addModule(presetType?: string) {
               </button>
               
               <div class="flex items-center gap-1.5">
-                <button v-if="!builtIn.includes(element)" @click="triggerDelete(element)" class="flex h-8 w-8 items-center justify-center rounded-lg transition-colors text-red-300 hover:text-red-600 hover:bg-red-50" title="删除">
+                <button v-if="!builtIn.includes(element)" @click="triggerDelete(element)" class="flex h-8 w-8 items-center justify-center rounded-lg transition-colors text-red-300 hover:text-red-600 hover:bg-red-50" aria-label="删除模块">
                   <Trash2 class="w-4 h-4" />
                 </button>
                 
-                <button @click="setVisible(element, !visible(element))" class="flex h-8 w-8 items-center justify-center rounded-lg transition-colors" :class="visible(element) ? 'text-zinc-500 hover:bg-zinc-100' : 'text-zinc-300 hover:text-zinc-500 hover:bg-zinc-100'" v-if="element !== 'basics'" title="显示/隐藏">
+                <button @click="setVisible(element, !visible(element))" class="flex h-8 w-8 items-center justify-center rounded-lg transition-colors" :class="visible(element) ? 'text-zinc-500 hover:bg-zinc-100' : 'text-zinc-300 hover:text-zinc-500 hover:bg-zinc-100'" v-if="element !== 'basics'" :aria-label="visible(element) ? '隐藏模块' : '显示模块'">
                   <Eye v-if="visible(element)" class="w-4 h-4" />
                   <EyeOff v-else class="w-4 h-4" />
                 </button>
                 
                 <div class="flex items-center border border-zinc-200 rounded-lg bg-zinc-50/50" v-if="element !== 'basics'">
-                  <button @click="move(element, -1)" class="flex h-8 w-8 items-center justify-center text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 rounded-l-lg disabled:opacity-30 disabled:hover:bg-transparent transition-colors" :disabled="idx === 1" title="上移">
+                  <button @click="move(element, -1)" class="flex h-8 w-8 items-center justify-center text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 rounded-l-lg disabled:opacity-30 disabled:hover:bg-transparent transition-colors" :disabled="idx === 1" aria-label="上移">
                     <ArrowUp class="w-3.5 h-3.5" />
                   </button>
                   <div class="w-[1px] h-4 bg-zinc-200"></div>
-                  <button @click="move(element, 1)" class="flex h-8 w-8 items-center justify-center text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 rounded-r-lg disabled:opacity-30 disabled:hover:bg-transparent transition-colors" :disabled="idx === orderedSections.length - 1" title="下移">
+                  <button @click="move(element, 1)" class="flex h-8 w-8 items-center justify-center text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 rounded-r-lg disabled:opacity-30 disabled:hover:bg-transparent transition-colors" :disabled="idx === orderedSections.length - 1" aria-label="下移">
                     <ArrowDown class="w-3.5 h-3.5" />
                   </button>
                 </div>

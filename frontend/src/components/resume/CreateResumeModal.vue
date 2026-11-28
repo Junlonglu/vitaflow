@@ -193,7 +193,7 @@ watch(
                     @click="emit('update:selectedStarterRoleId', role.starter_id)"
                   >
                     <span class="block truncate text-[13.5px] font-semibold leading-5" :class="selectedStarterRoleId === role.starter_id ? 'text-blue-900' : 'text-zinc-900'">{{ role.title }}</span>
-                    <span class="mt-0.5 block truncate text-[11.5px] leading-4" :class="selectedStarterRoleId === role.starter_id ? 'text-blue-700/80' : 'text-zinc-500'">{{ role.subtitle }}</span>
+                    <span class="mt-0.5 block truncate text-xs leading-4" :class="selectedStarterRoleId === role.starter_id ? 'text-blue-700/80' : 'text-zinc-500'">{{ role.subtitle }}</span>
                   </button>
                 </div>
                 <div v-else class="flex min-h-[118px] items-center justify-center rounded-xl border border-dashed border-zinc-200 bg-zinc-50 text-sm text-zinc-500">
@@ -221,7 +221,7 @@ watch(
                   <div>
                     <p class="text-sm font-semibold text-zinc-950">{{ selectedStarterRole ? starterResumeTitle : "选择岗位后生成初稿" }}</p>
                     <div v-if="selectedStarterRole" class="mt-2 flex flex-wrap gap-1.5">
-                      <span v-for="module in selectedStarterModules" :key="module.key" class="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-medium text-zinc-600 ring-1 ring-zinc-100">
+                      <span v-for="module in selectedStarterModules" :key="module.key" class="rounded-full bg-white px-2.5 py-0.5 text-xs font-medium text-zinc-600 ring-1 ring-zinc-100">
                         {{ module.title }}
                       </span>
                     </div>
@@ -283,10 +283,10 @@ watch(
                 <div class="mb-1 mt-3 flex min-h-[24px] items-center justify-between gap-2 px-2 sm:px-3">
                   <h2 class="flex-1 truncate text-xs font-medium tracking-tight text-zinc-900 transition-colors group-hover:text-zinc-950 sm:text-sm" :title="item.name">{{ item.name }}</h2>
                   <div class="relative flex shrink-0 items-center">
-                    <span class="inline-flex shrink-0 items-center rounded-full bg-zinc-100 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-zinc-600 transition duration-100 group-hover:scale-95 group-hover:opacity-0 group-hover:pointer-events-none sm:px-2.5 sm:py-1 sm:text-[10px]">
+                    <span class="inline-flex shrink-0 items-center rounded-full bg-zinc-100 px-1.5 py-0.5 text-xs font-semibold uppercase tracking-wider text-zinc-600 transition duration-100 group-hover:scale-95 group-hover:opacity-0 group-hover:pointer-events-none sm:px-2.5 sm:py-1">
                       {{ item.category }}
                     </span>
-                    <span class="absolute right-0 hidden translate-x-1 shrink-0 items-center gap-1 whitespace-nowrap text-[11px] font-medium text-blue-600 opacity-0 transition duration-100 group-hover:translate-x-0 group-hover:opacity-100 sm:flex">
+                    <span class="absolute right-0 hidden translate-x-1 shrink-0 items-center gap-1 whitespace-nowrap text-xs font-medium text-blue-600 opacity-0 transition duration-100 group-hover:translate-x-0 group-hover:opacity-100 sm:flex">
                       {{ templateSelectMode === 'import' ? '应用导入' : '使用该版式' }}
                     </span>
                   </div>

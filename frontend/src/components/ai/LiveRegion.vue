@@ -114,7 +114,6 @@ function overlayToBottom() {
         v-if="props.fullscreen !== false"
         type="button"
         class="mr-1.5 shrink-0 rounded-md p-1.5 text-zinc-400 transition-colors hover:bg-zinc-200/60 hover:text-zinc-700"
-        title="全屏查看"
         aria-label="全屏查看"
         @click="openFullscreen"
       >
@@ -133,7 +132,7 @@ function overlayToBottom() {
     <div v-if="expanded && !pinned" class="absolute bottom-2 right-2 flex items-center gap-1.5">
       <button
         type="button"
-        class="flex items-center gap-1 rounded-full bg-white px-2 py-1 text-[11px] font-medium text-zinc-500 ring-1 ring-zinc-200 transition-colors hover:text-zinc-900"
+        class="flex items-center gap-1 rounded-full bg-white px-2 py-1 text-xs font-medium text-zinc-500 ring-1 ring-zinc-200 transition-colors hover:text-zinc-900"
         @click="scrollToBottom"
       >
         <ArrowDown class="h-3 w-3" />
@@ -141,7 +140,7 @@ function overlayToBottom() {
       </button>
       <button
         type="button"
-        class="flex items-center gap-1 rounded-full bg-white px-2 py-1 text-[11px] font-medium text-zinc-500 ring-1 ring-zinc-200 transition-colors hover:text-zinc-900"
+        class="flex items-center gap-1 rounded-full bg-white px-2 py-1 text-xs font-medium text-zinc-500 ring-1 ring-zinc-200 transition-colors hover:text-zinc-900"
         @click="expanded = false"
       >
         <ChevronsUp class="h-3 w-3" />
@@ -166,7 +165,6 @@ function overlayToBottom() {
             <button
               type="button"
               class="rounded-md p-1.5 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700"
-              title="关闭"
               aria-label="关闭全屏"
               @click="closeFullscreen"
             >

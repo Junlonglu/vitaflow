@@ -23,7 +23,7 @@ const options = [
 
 <template>
   <div
-    class="relative inline-flex shrink-0 items-center rounded-lg bg-zinc-200/70 p-0.5 text-[10.5px] font-medium"
+    class="relative inline-flex shrink-0 items-center rounded-lg bg-zinc-200/70 p-0.5 text-xs font-medium"
     role="group"
     :aria-label="props.label || '呈现方式'"
   >

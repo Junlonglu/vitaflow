@@ -249,7 +249,7 @@ watch(
         @keyup.enter="createVersion"
       />
       <Button class="h-10 shrink-0 px-4 text-[13px]" :disabled="creating" @click="createVersion">
-        <LoaderCircle v-if="creating" class="mr-1.5 h-4 w-4 animate-spin" />
+        <LoaderCircle v-if="creating" class="h-4 w-4 shrink-0 animate-spin" />
         {{ creating ? "保存中" : "保存当前版本" }}
       </Button>
     </div>
@@ -282,12 +282,12 @@ watch(
           @click="selectVersion(item.id)"
         >
           <span
-            class="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium"
+            class="shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium"
             :class="item.source === 'manual' ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-600'"
           >{{ sourceLabel(item.source) }}</span>
           <span class="min-w-0 flex-1">
             <span class="block truncate text-[13px] font-medium text-zinc-900">{{ item.reason }}</span>
-            <span class="mt-0.5 block text-[11px] text-zinc-500">{{ formatTime(item.create_time) }}<span v-if="formatSize(item.size_bytes)"> · {{ formatSize(item.size_bytes) }}</span></span>
+            <span class="mt-0.5 block text-xs text-zinc-500">{{ formatTime(item.create_time) }}<span v-if="formatSize(item.size_bytes)"> · {{ formatSize(item.size_bytes) }}</span></span>
           </span>
         </button>
       </div>
@@ -298,7 +298,7 @@ watch(
       <div v-else-if="detail" class="rounded-xl border border-zinc-200 bg-zinc-50/60 p-4">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <p class="text-[13px] font-medium text-zinc-900">恢复后的变化</p>
-          <p class="text-[11px] text-zinc-500">
+          <p class="text-xs text-zinc-500">
             <span v-if="changeCounts.added" class="text-emerald-600">新增 {{ changeCounts.added }}</span>
             <span v-if="changeCounts.modified" class="ml-2 text-amber-600">修改 {{ changeCounts.modified }}</span>
             <span v-if="changeCounts.removed" class="ml-2 text-rose-600">删除 {{ changeCounts.removed }}</span>
@@ -314,19 +314,19 @@ watch(
               <span v-if="sectionCounts(section).modified" class="text-amber-600">~{{ sectionCounts(section).modified }}</span>
               <span v-if="sectionCounts(section).removed" class="text-rose-600">-{{ sectionCounts(section).removed }}</span>
             </div>
-            <p class="mt-0.5 truncate text-[11px] text-zinc-500">{{ sectionPreview(section) }}</p>
+            <p class="mt-0.5 truncate text-xs text-zinc-500">{{ sectionPreview(section) }}</p>
           </li>
         </ul>
-        <p v-if="diffs.length > 6" class="mt-2 text-[11px] text-zinc-500">还有 {{ diffs.length - 6 }} 个模块有变化</p>
+        <p v-if="diffs.length > 6" class="mt-2 text-xs text-zinc-500">还有 {{ diffs.length - 6 }} 个模块有变化</p>
 
         <div class="mt-4 flex flex-wrap items-center gap-2">
           <Button variant="outline" class="h-9 px-3 text-[13px]" :disabled="previewLoading" @click="togglePreview">
-            <LoaderCircle v-if="previewLoading" class="mr-1.5 h-4 w-4 animate-spin" />
-            <Eye v-else class="mr-1.5 h-4 w-4" />
+            <LoaderCircle v-if="previewLoading" class="h-4 w-4 shrink-0 animate-spin" />
+            <Eye v-else class="h-4 w-4 shrink-0" />
             {{ previewHtml ? "收起预览" : "预览该版本" }}
           </Button>
           <Button class="h-9 px-3 text-[13px]" :disabled="restoring" @click="restoreConfirmOpen = true">
-            <RotateCcw class="mr-1.5 h-4 w-4" />恢复到此版本
+            <RotateCcw class="h-4 w-4 shrink-0" />恢复到此版本
           </Button>
         </div>
 

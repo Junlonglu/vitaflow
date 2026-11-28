@@ -31,7 +31,7 @@ function formatAuditTime(value: string | null) {
           <h2 class="text-[15px] font-medium text-zinc-900">密钥与隐私</h2>
           <span
             v-if="securityInfo"
-            class="shrink-0 rounded-md px-1.5 py-0.5 text-[10.5px]"
+            class="shrink-0 rounded-md px-1.5 py-0.5 text-xs"
             :class="securityInfo.mode === 'dedicated' ? 'bg-zinc-100 text-zinc-600' : 'bg-amber-50 text-amber-700'"
           >
             {{ securityInfo.mode === "dedicated" ? `独立密钥 · ${securityInfo.active_kid}` : "开发回退密钥" }}
@@ -68,7 +68,7 @@ function formatAuditTime(value: string | null) {
     </dl>
 
     <div class="mt-4 border-t border-zinc-100 pt-4">
-      <div class="flex flex-wrap items-center gap-2 text-[12.5px] font-medium text-zinc-700">
+      <div class="flex flex-wrap items-center gap-2 text-[13px] font-medium text-zinc-700">
         <History class="h-3.5 w-3.5 text-zinc-400" />
         最近使用记录
         <span class="font-normal text-zinc-400">仅你自己可见</span>
@@ -76,7 +76,7 @@ function formatAuditTime(value: string | null) {
       <p v-if="!auditLogs.length" class="mt-2 text-[12px] text-zinc-400">暂无记录</p>
       <ul v-else class="mt-2 divide-y divide-zinc-100">
         <li v-for="item in auditLogs.slice(0, 8)" :key="item.id" class="flex items-baseline gap-3 py-2 text-[12px]">
-          <span class="shrink-0 font-mono text-[11px] text-zinc-400">{{ formatAuditTime(item.create_time) }}</span>
+          <span class="shrink-0 font-mono text-xs text-zinc-400">{{ formatAuditTime(item.create_time) }}</span>
           <span class="shrink-0 text-zinc-700">{{ item.action_label }}</span>
           <span class="truncate text-zinc-400">{{ item.label || item.detail }}</span>
         </li>

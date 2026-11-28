@@ -27,7 +27,7 @@ onMounted(async () => {
           </div>
           <div class="mt-3 sm:mt-5 mb-1 sm:mb-2 flex items-center justify-between px-2 sm:px-3">
             <div class="text-xs sm:text-base font-medium tracking-tight text-zinc-900 truncate mr-1">{{ item.name }}</div>
-            <span class="shrink-0 inline-flex items-center rounded-full bg-zinc-100 px-2 sm:px-2.5 py-0.5 sm:py-1 text-[9px] sm:text-[10px] font-semibold text-zinc-600 transition-colors group-hover:bg-zinc-900 group-hover:text-white uppercase tracking-wider">
+            <span class="shrink-0 inline-flex items-center rounded-full bg-zinc-100 px-2 sm:px-2.5 py-0.5 sm:py-1 text-xs font-semibold text-zinc-600 transition-colors group-hover:bg-zinc-900 group-hover:text-white uppercase tracking-wider">
               {{ item.category }}
             </span>
           </div>

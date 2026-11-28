@@ -249,7 +249,7 @@ const navItems = [
 
             <div class="pt-6 border-t border-zinc-100 flex justify-end">
               <Button @click="saveProfile" :disabled="profileSaving" class="h-11 px-8 rounded-xl text-sm font-semibold">
-                <Loader2 v-if="profileSaving" class="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 v-if="profileSaving" class="h-4 w-4 shrink-0 animate-spin" />
                 <span>保存更改</span>
               </Button>
             </div>
@@ -280,7 +280,7 @@ const navItems = [
 
             <div class="pt-6 border-t border-zinc-100 flex justify-end">
               <Button @click="savePassword" :disabled="passwordSaving" class="h-11 px-8 rounded-xl text-sm font-semibold">
-                <Loader2 v-if="passwordSaving" class="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 v-if="passwordSaving" class="h-4 w-4 shrink-0 animate-spin" />
                 <span>更新密码</span>
               </Button>
             </div>
@@ -328,8 +328,8 @@ const navItems = [
 
               <div class="mt-8 flex justify-end border-t border-zinc-100 pt-6">
                 <Button @click="submitFeedback" :disabled="feedbackSubmitting || !feedbackContent.trim()" class="h-11 rounded-xl px-8 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50">
-                  <Loader2 v-if="feedbackSubmitting" class="mr-2 h-4 w-4 animate-spin" />
-                  <Send v-else class="mr-2 h-4 w-4" />
+                  <Loader2 v-if="feedbackSubmitting" class="h-4 w-4 shrink-0 animate-spin" />
+                  <Send v-else class="h-4 w-4 shrink-0" />
                   <span>提交反馈</span>
                 </Button>
               </div>
@@ -428,7 +428,7 @@ const navItems = [
                 <div v-if="selectedFeedback.admin_reply" class="rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-950 ring-1 ring-emerald-600/10">
                   <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
                     <span class="text-xs font-semibold text-emerald-700">管理员回复</span>
-                    <span v-if="selectedFeedback.reply_time" class="text-[11px] text-emerald-700/70">{{ formatDate(selectedFeedback.reply_time) }}</span>
+                    <span v-if="selectedFeedback.reply_time" class="text-xs text-emerald-700/70">{{ formatDate(selectedFeedback.reply_time) }}</span>
                   </div>
                   <p class="whitespace-pre-wrap leading-relaxed">{{ selectedFeedback.admin_reply }}</p>
                 </div>

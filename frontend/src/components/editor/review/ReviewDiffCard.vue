@@ -63,38 +63,37 @@ function restore() {
         :aria-label="`应用「${props.item.title}」的改动`"
         @change="emit('toggle')"
       />
-      <button type="button" class="min-w-0 flex-1 break-words text-left text-[12.5px] font-medium text-zinc-800" @click="emit('toggle')">
+      <button type="button" class="min-w-0 flex-1 break-words text-left text-[13px] font-medium text-zinc-800" @click="emit('toggle')">
         {{ props.item.title }}
       </button>
-      <span v-if="overridden" class="shrink-0 rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium text-blue-600">已微调</span>
-      <span class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium" :class="kindClass[props.item.kind]">{{ kindText[props.item.kind] }}</span>
+      <span v-if="overridden" class="shrink-0 rounded bg-blue-50 px-1.5 py-0.5 text-xs font-medium text-blue-600">已微调</span>
+      <span class="shrink-0 rounded px-1.5 py-0.5 text-xs font-medium" :class="kindClass[props.item.kind]">{{ kindText[props.item.kind] }}</span>
       <ReviewModeSwitch v-if="editable" v-model="mode" :label="`「${props.item.title}」的呈现方式`" />
     </div>
 
     <div class="grid gap-2 px-3 pb-3 @3xl:grid-cols-2">
       <section class="min-w-0 rounded-lg bg-zinc-50 px-2.5 py-2">
         <div class="mb-1 flex items-center gap-1.5">
-          <p class="text-[10.5px] font-medium text-zinc-400">修改前</p>
+          <p class="text-xs font-medium text-zinc-400">修改前</p>
         </div>
-        <p v-if="props.item.kind === 'added'" class="text-[12.5px] leading-relaxed text-zinc-400">原本没有这一条</p>
+        <p v-if="props.item.kind === 'added'" class="text-[13px] leading-relaxed text-zinc-400">原本没有这一条</p>
         <WordDiffText v-else-if="comparing" :before="props.item.before" :after="props.item.after" side="before" />
-        <p v-else class="whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-zinc-500">{{ props.item.before }}</p>
+        <p v-else class="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-zinc-500">{{ props.item.before }}</p>
       </section>
 
       <section class="min-w-0 rounded-lg px-2.5 py-2" :class="props.item.kind === 'removed' ? 'bg-zinc-50' : 'bg-emerald-50'">
         <div class="mb-1 flex items-center gap-1.5">
-          <p class="text-[10.5px] font-medium" :class="props.item.kind === 'removed' ? 'text-zinc-400' : 'text-emerald-600'">修改后</p>
+          <p class="text-xs font-medium" :class="props.item.kind === 'removed' ? 'text-zinc-400' : 'text-emerald-600'">修改后</p>
           <button
             v-if="overridden"
             type="button"
-            class="ml-auto rounded px-1.5 py-0.5 text-[11px] text-zinc-500 transition-colors hover:bg-white/70 hover:text-zinc-800"
-            title="还原成 AI 这一版"
+            class="ml-auto rounded px-1.5 py-0.5 text-xs text-zinc-500 transition-colors hover:bg-white/70 hover:text-zinc-800"
             @click="restore"
           >
             <RotateCcw class="mr-0.5 inline h-3 w-3" />还原
           </button>
         </div>
-        <p v-if="props.item.kind === 'removed'" class="text-[12.5px] leading-relaxed text-zinc-400">应用后这一条会从简历里移除</p>
+        <p v-if="props.item.kind === 'removed'" class="text-[13px] leading-relaxed text-zinc-400">应用后这一条会从简历里移除</p>
         <ReviewEntryFields
           v-else-if="!comparing"
           :key="editorKey"

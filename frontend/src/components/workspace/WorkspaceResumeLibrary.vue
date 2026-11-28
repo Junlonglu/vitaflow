@@ -223,14 +223,14 @@ async function confirmDelete() {
           class="flex h-8 items-center rounded-lg border border-zinc-200 bg-white px-2.5 text-[12px] font-medium text-zinc-700 transition-colors hover:border-zinc-300 hover:bg-white hover:text-zinc-950"
           @click="openCreate('choice')"
         >
-          <Plus class="mr-1 h-3.5 w-3.5 text-zinc-400" />
+          <Plus class="h-3.5 w-3.5 shrink-0 text-zinc-400" />
           创建简历
         </Button>
         <Button
           class="flex h-8 items-center rounded-lg px-2.5 text-[12px] font-medium"
           @click="openCreate('ai')"
         >
-          <Sparkles class="mr-1 h-3.5 w-3.5 text-zinc-400" />
+          <Sparkles class="h-3.5 w-3.5 shrink-0 text-zinc-400" />
           AI 智能生成
         </Button>
       </div>
@@ -262,11 +262,12 @@ async function confirmDelete() {
       <Select
         :model-value="sort"
         :options="sortOptions"
-        class="!h-8 !w-[104px] !rounded-lg !text-[12.5px]"
+        size="sm"
+        class="w-[108px] rounded-lg"
         aria-label="简历排序"
         @change="(value) => changeSort(value as ResumeSortKey)"
       />
-      <span v-if="hasFilter" class="ml-auto shrink-0 text-[11.5px] tabular-nums text-zinc-400">命中 {{ total }} 份</span>
+      <span v-if="hasFilter" class="ml-auto shrink-0 text-xs tabular-nums text-zinc-400">命中 {{ total }} 份</span>
     </div>
 
     <ResumeGridSkeleton v-if="loading && !items.length" class="mt-5" />

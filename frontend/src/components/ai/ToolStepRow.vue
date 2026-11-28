@@ -40,8 +40,8 @@ const dotClass = computed(() => {
       <span class="truncate" :class="failed ? 'text-zinc-400' : 'text-zinc-600'">{{ step.label }}</span>
       <span v-if="step.status === 'end' && step.duration_ms !== undefined" class="ml-auto shrink-0 tabular-nums text-zinc-400">{{ formatDuration(step.duration_ms) }}</span>
     </div>
-    <p v-if="step.detail" class="ml-3.5 mt-0.5 flex items-center gap-1.5 truncate text-[11px]" :class="failed ? 'text-red-400' : 'text-zinc-400'">
-      <span v-if="failed && step.category" class="shrink-0 rounded bg-red-50 px-1 text-[10px]">{{ categoryText(step.category) }}</span>
+    <p v-if="step.detail" class="ml-3.5 mt-0.5 flex items-center gap-1.5 truncate text-xs" :class="failed ? 'text-red-400' : 'text-zinc-400'">
+      <span v-if="failed && step.category" class="shrink-0 rounded bg-red-50 px-1 text-xs">{{ categoryText(step.category) }}</span>
       <span class="truncate">{{ step.detail }}</span>
     </p>
   </div>

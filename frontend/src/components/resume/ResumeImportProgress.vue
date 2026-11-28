@@ -26,7 +26,7 @@ withDefaults(defineProps<{
                 <FileUp class="h-6 w-6" stroke-width="2" />
               </span>
               <div class="min-w-0">
-                <p class="text-[10px] font-semibold uppercase tracking-[0.22em] text-zinc-400">Resume Import</p>
+                <p class="text-xs font-semibold uppercase tracking-[0.22em] text-zinc-400">Resume Import</p>
                 <h3 class="mt-1 truncate text-lg font-semibold tracking-tight text-zinc-950 sm:text-xl">正在智能导入简历</h3>
               </div>
             </div>
@@ -41,7 +41,7 @@ withDefaults(defineProps<{
               :class="index === stageIndex ? 'bg-zinc-50 ring-1 ring-zinc-100' : ''"
             >
               <span
-                class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold transition duration-150"
+                class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold transition duration-150"
                 :class="index < stageIndex ? 'bg-blue-500 text-wb-on-solid' : index === stageIndex ? 'bg-zinc-900 text-white' : 'bg-white text-zinc-400 ring-1 ring-zinc-200'"
               >
                 <CheckCircle2 v-if="index < stageIndex" class="h-4 w-4" />

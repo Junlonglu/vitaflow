@@ -49,7 +49,7 @@ function startWithTemplate() {
 <template>
     <main class="mx-auto max-w-7xl px-4 sm:px-6 py-8 md:py-16">
       <div class="max-w-2xl">
-        <p class="mb-1.5 sm:mb-2 text-[10px] sm:text-xs font-semibold uppercase tracking-[0.15em] sm:tracking-[0.18em] text-zinc-400">Template Gallery</p>
+        <p class="mb-1.5 sm:mb-2 text-xs font-semibold uppercase tracking-[0.15em] sm:tracking-[0.18em] text-zinc-400">Template Gallery</p>
         <h1 class="text-2xl sm:text-3xl font-semibold text-zinc-950 tracking-tight">模板中心</h1>
         <p class="mt-1.5 sm:mt-2 text-xs sm:text-sm text-zinc-500 leading-relaxed">
           挑选一个符合你行业风格的极简模板，开启专业简历之旅。<br />
@@ -81,7 +81,7 @@ function startWithTemplate() {
           <div class="mt-3 sm:mt-5 mb-1 flex flex-col flex-1 px-1.5 sm:px-3">
             <div class="flex items-center justify-between mb-3 gap-1 sm:gap-2">
               <h2 class="text-xs sm:text-base font-medium tracking-tight text-zinc-900 truncate">{{ item.name }}</h2>
-              <span class="shrink-0 inline-flex items-center rounded-full bg-zinc-100 px-1.5 sm:px-2.5 py-0.5 sm:py-1 text-[9px] sm:text-[10px] font-semibold text-zinc-600 transition-colors uppercase tracking-wider">
+              <span class="shrink-0 inline-flex items-center rounded-full bg-zinc-100 px-1.5 sm:px-2.5 py-0.5 sm:py-1 text-xs font-semibold text-zinc-600 transition-colors uppercase tracking-wider">
                 {{ item.category }}
               </span>
             </div>

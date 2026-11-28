@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from "vue"
-import { ArrowUp, LoaderCircle, Plus, RotateCcw, Sparkles, SquarePen, Trash2, X } from "lucide-vue-next"
+import { ArrowUp, LoaderCircle, Plus, RotateCcw, SquarePen, Trash2, X } from "lucide-vue-next"
 import Select from "@/components/ui/select/Select.vue"
 import ConfirmDialog from "@/components/ui/dialog/ConfirmDialog.vue"
 import {
@@ -267,7 +267,7 @@ const modelOptions = computed<ChatModelChoice[]>(() => props.modelChoices ?? pla
     <div v-if="attachments.length || uploadError" class="flex flex-wrap gap-2 px-3 pt-3 sm:gap-3">
       <div v-for="(item, index) in attachments" :key="item.url" class="group relative h-14 w-14 sm:h-16 sm:w-16 shrink-0 rounded-lg border border-zinc-200/80 bg-white">
         <img :src="item.url" :alt="item.name || '待发送图片'" class="h-full w-full rounded-lg object-cover" />
-        <button type="button" class="absolute -right-2 -top-2 flex h-5 w-5 items-center justify-center rounded-full bg-white text-zinc-400 ring-1 ring-zinc-200/80 transition hover:text-red-500 active:scale-95" title="移除图片" @click="removeAttachment(index)">
+        <button type="button" class="absolute -right-2 -top-2 flex h-5 w-5 items-center justify-center rounded-full bg-white text-zinc-400 ring-1 ring-zinc-200/80 transition hover:text-red-500 active:scale-95" aria-label="移除图片" @click="removeAttachment(index)">
           <X class="h-3 w-3" stroke-width="2" />
         </button>
       </div>
@@ -275,7 +275,7 @@ const modelOptions = computed<ChatModelChoice[]>(() => props.modelChoices ?? pla
     </div>
     <div class="relative flex items-start">
       <div v-if="slashOpen" class="absolute bottom-full left-0 right-0 z-popover mb-2 overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-wb-popup">
-        <p class="px-4 pb-1 pt-2.5 text-[11px] font-medium text-zinc-400">技能（↑↓ 选择，Enter 补全）</p>
+        <p class="px-4 pb-1 pt-2.5 text-xs font-medium text-zinc-400">技能</p>
         <button
           v-for="(skill, i) in slashMatches"
           :key="skill.name"
@@ -285,9 +285,9 @@ const modelOptions = computed<ChatModelChoice[]>(() => props.modelChoices ?? pla
           @mouseenter="slashActiveIndex = i"
           @click="applySlashCommand(skill)"
         >
-          <span class="shrink-0 font-mono text-xs font-medium text-zinc-800">/{{ skill.name }}</span>
-          <span class="min-w-0 flex-1 truncate text-xs text-zinc-500">{{ skill.description }}</span>
-          <span v-if="skill.argumentHint" class="shrink-0 text-[11px] text-zinc-400">{{ skill.argumentHint }}</span>
+          <span class="shrink-0 font-mono text-[13px] font-medium text-zinc-800">/{{ skill.name }}</span>
+          <span class="min-w-0 flex-1 truncate text-[13px] text-zinc-500">{{ skill.description }}</span>
+          <span v-if="skill.argumentHint" class="shrink-0 text-xs text-zinc-400">{{ skill.argumentHint }}</span>
         </button>
       </div>
       <textarea
@@ -309,40 +309,39 @@ const modelOptions = computed<ChatModelChoice[]>(() => props.modelChoices ?? pla
     <div :class="COMPOSER_TOOLBAR_CLASS">
       <input ref="fileInputRef" type="file" accept="image/png,image/jpeg,image/webp" multiple class="hidden" @change="handleImageChange" />
       <!-- 左：添加附件（图片） -->
-      <button v-if="supportsMultimodal" type="button" :class="COMPOSER_TOOL_BUTTON_CLASS" class="text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900" :disabled="loading || uploadingImage" title="添加图片" @click="chooseImage">
+      <button v-if="supportsMultimodal" type="button" :class="COMPOSER_TOOL_BUTTON_CLASS" class="text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900" :disabled="loading || uploadingImage" aria-label="添加图片" @click="chooseImage">
         <LoaderCircle v-if="uploadingImage" class="h-4 w-4 animate-spin" stroke-width="1.75" />
         <Plus v-else class="h-4 w-4" stroke-width="1.75" />
       </button>
 
-      <!-- 左：模型选择（图标 + 名称 + 展开箭头，无边框） -->
-      <div v-if="modelOptions.length" class="flex h-9 min-w-0 items-center rounded-lg px-2 text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900">
-        <Sparkles class="mr-1 h-3.5 w-3.5 shrink-0 text-zinc-400" stroke-width="1.75" />
-        <Select
-          :model-value="selectedModelId || ''"
-          :options="modelOptions"
-          :disabled="loading"
-          ghost
-          class="!h-9 !max-w-[190px] !rounded-none !p-0 !text-[12.5px] !font-medium"
-          @change="(value) => emit('update:selectedModelId', value || null)"
-        />
-      </div>
-      <span v-else class="px-2 text-[12.5px] text-zinc-400">默认模型</span>
+      <!-- 左：模型选择（模型名 + 展开箭头，无边框、无前置图标，触发器与下拉统一 13px） -->
+      <Select
+        v-if="modelOptions.length"
+        :model-value="selectedModelId || ''"
+        :options="modelOptions"
+        :disabled="loading"
+        ghost
+        size="sm"
+        class="!h-9 w-auto min-w-0 max-w-[200px] rounded-lg hover:bg-zinc-100"
+        @change="(value) => emit('update:selectedModelId', value || null)"
+      />
+      <span v-else class="px-2 text-[13px] text-zinc-400">默认模型</span>
 
       <!-- 右：新对话 / 清空 / 发送 -->
       <div class="ml-auto flex shrink-0 items-center gap-0.5">
         <template v-if="showSessionActions">
-          <button v-if="!loading && !regenerate" type="button" :class="COMPOSER_TOOL_BUTTON_CLASS" class="text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700" title="新对话" @click="emit('new-session')">
+          <button v-if="!loading && !regenerate" type="button" :class="COMPOSER_TOOL_BUTTON_CLASS" class="text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700" aria-label="新对话" @click="emit('new-session')">
             <SquarePen class="h-4 w-4" stroke-width="1.75" />
           </button>
-          <button v-if="hasMessages && !loading && !regenerate" type="button" :class="COMPOSER_TOOL_BUTTON_CLASS" class="text-zinc-400 hover:bg-red-50 hover:text-red-500" @click="showClearConfirm = true" title="清空对话">
+          <button v-if="hasMessages && !loading && !regenerate" type="button" :class="COMPOSER_TOOL_BUTTON_CLASS" class="text-zinc-400 hover:bg-red-50 hover:text-red-500" @click="showClearConfirm = true" aria-label="清空对话">
             <Trash2 class="h-4 w-4" stroke-width="1.75" />
           </button>
         </template>
-        <button v-if="regenerate" type="button" class="flex h-9 items-center justify-center rounded-lg px-2.5 text-[12.5px] font-medium text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-800 active:scale-95" title="取消重新生成" @click="emit('cancel-regenerate')">
+        <button v-if="regenerate" type="button" class="flex h-9 items-center justify-center rounded-lg px-2.5 text-[12.5px] font-medium text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-800 active:scale-95" @click="emit('cancel-regenerate')">
           取消
         </button>
         <!-- 只靠 form submit 触发：按钮再挂 @click 会连发两次（第二次恰好被空输入挡住，看着没事，改天就成双发） -->
-        <button type="submit" :class="COMPOSER_SEND_CLASS" class="group ml-1" :disabled="loading || (!input.trim() && !attachments.length)" :title="regenerate ? '确认重新生成' : '发送'">
+        <button type="submit" :class="COMPOSER_SEND_CLASS" class="group ml-1" :disabled="loading || (!input.trim() && !attachments.length)" :aria-label="regenerate ? '确认重新生成' : '发送'">
           <RotateCcw v-if="regenerate" class="h-4 w-4 transition-transform duration-100 ease-out group-hover:rotate-[-25deg]" stroke-width="2" />
           <LoaderCircle v-else-if="loading" class="h-4 w-4 animate-spin" stroke-width="2" />
           <ArrowUp v-else class="h-4 w-4 transition-transform duration-100 ease-out group-hover:-translate-y-0.5" stroke-width="2" />

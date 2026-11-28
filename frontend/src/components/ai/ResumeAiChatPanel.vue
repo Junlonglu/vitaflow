@@ -223,25 +223,24 @@ watch(
     <section class="chat-stage relative flex min-h-0 flex-1 flex-col bg-transparent z-base">
       <div ref="listRef" class="relative min-h-0 flex-1 flex flex-col overflow-y-auto px-4 py-4 md:px-6 md:py-8 thin-scrollbar" @scroll.passive="onListScroll">
         <section v-if="!messages.length && !loading" class="mx-auto flex w-full min-h-full max-w-[700px] flex-col items-center justify-center py-6 text-center">
-          <h3 class="text-[19px] font-medium tracking-tight text-zinc-900 sm:text-[21px]">想改哪一部分？</h3>
-          <p class="mt-1.5 text-[12.5px] text-zinc-400">选一个技能，或直接说你看到了什么问题</p>
+          <h3 class="text-[20px] font-semibold tracking-tight text-zinc-900 sm:text-[22px]">想改哪一部分？</h3>
+          <p class="mt-2 text-sm text-zinc-500">选一个技能，或直接说你看到了什么问题</p>
 
-          <div class="mt-7 grid w-full grid-cols-1 gap-x-1 gap-y-0.5 px-1 text-left sm:grid-cols-2">
+          <div class="mt-7 grid w-full grid-cols-1 gap-2 px-1 text-left sm:grid-cols-2">
             <button
               v-for="skill in CHAT_SKILLS"
               :key="skill.name"
               type="button"
-              class="group flex items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-zinc-100"
-              :title="skill.description"
+              class="group flex items-start gap-2.5 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-zinc-100"
               @click="useSkill(skill)"
             >
-              <component :is="skill.icon" class="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-400 transition-colors group-hover:text-zinc-600" stroke-width="1.75" />
+              <component :is="skill.icon" class="mt-0.5 h-4 w-4 shrink-0 text-zinc-400 transition-colors group-hover:text-zinc-600" stroke-width="1.75" />
               <span class="min-w-0">
-                <span class="flex items-baseline gap-1.5">
-                  <span class="text-[12.5px] font-medium text-zinc-900">{{ skill.name }}</span>
-                  <span v-if="skill.argumentHint" class="text-[11px] text-zinc-400">{{ skill.argumentHint }}</span>
+                <span class="flex flex-wrap items-baseline gap-1.5">
+                  <span class="text-sm font-medium text-zinc-900">{{ skill.name }}</span>
+                  <span v-if="skill.argumentHint" class="text-xs text-zinc-400">{{ skill.argumentHint }}</span>
                 </span>
-                <span class="mt-0.5 block text-[11.5px] leading-4 text-zinc-500">{{ skill.description }}</span>
+                <span class="mt-0.5 block text-[13px] leading-5 text-zinc-500">{{ skill.description }}</span>
               </span>
             </button>
           </div>
@@ -280,12 +279,12 @@ watch(
                         <div
                           v-for="fragment in message.pending_info_fragments.slice(0, 3)"
                           :key="`${fragment.kind}-${fragment.title}`"
-                          class="flex min-w-0 items-center gap-1.5 text-[11.5px] text-zinc-500"
+                          class="flex min-w-0 items-center gap-1.5 text-xs text-zinc-500"
                         >
-                          <span class="shrink-0 rounded bg-zinc-100 px-1 py-0.5 text-[10.5px] text-zinc-500">{{ fragment.kind_label }}</span>
+                          <span class="shrink-0 rounded bg-zinc-100 px-1 py-0.5 text-xs text-zinc-500">{{ fragment.kind_label }}</span>
                           <span class="truncate">{{ fragment.title }}</span>
                         </div>
-                        <p v-if="message.pending_info_fragments.length > 3" class="text-[11px] text-zinc-400">等 {{ message.pending_info_fragments.length }} 条</p>
+                        <p v-if="message.pending_info_fragments.length > 3" class="text-xs text-zinc-400">等 {{ message.pending_info_fragments.length }} 条</p>
                       </div>
                     </div>
                     <button type="button" class="h-8 rounded-md px-3 text-xs md:text-[13px] font-medium text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-50" :disabled="decisionLoadingId === message.id" @click="emit('reject', message)">放弃</button>
@@ -305,7 +304,7 @@ watch(
                       :disabled="decisionLoadingId === message.id"
                       @click="emit('confirm', message)"
                     >
-                      <LoaderCircle v-if="decisionLoadingId === message.id" class="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                      <LoaderCircle v-if="decisionLoadingId === message.id" class="h-3.5 w-3.5 shrink-0 animate-spin" />
                       {{ pendingActionLabel(message) }}
                     </Button>
                   </template>
@@ -324,7 +323,7 @@ watch(
                 </div>
               </div>
               <div v-if="message.role === 'user' && !message.streaming" class="touch-always-visible mt-1.5 flex justify-end pr-2 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
-                <button type="button" class="hit-area inline-flex items-center gap-1.5 text-[11px] md:text-[12px] font-medium text-zinc-400 hover:text-blue-600 active:scale-95 transition-colors disabled:opacity-40" :disabled="loading" title="编辑后重新生成" @click="startRegenerate(message)">
+                <button type="button" class="hit-area inline-flex items-center gap-1.5 text-xs md:text-[12px] font-medium text-zinc-400 hover:text-blue-600 active:scale-95 transition-colors disabled:opacity-40" :disabled="loading" @click="startRegenerate(message)">
                   <RotateCcw class="h-3 w-3 shrink-0" stroke-width="1.75" />
                   <span class="whitespace-nowrap">重新生成</span>
                 </button>
@@ -340,7 +339,7 @@ watch(
       <div class="shrink-0 px-4 md:px-6">
         <AiComposer
           ref="composerRef"
-          class="mx-auto mb-18 mt-1 w-full max-w-[700px] sm:mb-4"
+          class="mx-auto mb-3 mt-1 w-full max-w-[700px] sm:mb-4"
           :loading="loading"
           :model-choices="modelChoices"
           :chat-models="chatModels"
@@ -365,7 +364,7 @@ watch(
       <div v-if="previewImageUrl" class="fixed inset-0 z-overlay flex items-center justify-center bg-black/80 backdrop-blur-sm p-4" @click="closePreview">
         <!-- 白字压在深色遮罩+照片上，两种主题都要是白色：这里刻意避开 text-white
              （white 在暗色下代表「纸面」会翻转），改用字面白。 -->
-        <button type="button" class="absolute top-6 right-6 flex h-11 w-11 items-center justify-center rounded-full bg-[#fff]/10 text-[#fff]/80 backdrop-blur-md transition hover:bg-[#fff]/20 hover:text-[#fff] active:scale-95 ring-1 ring-[#fff]/20" title="关闭预览" @click.stop="closePreview">
+        <button type="button" class="absolute top-6 right-6 flex h-11 w-11 items-center justify-center rounded-full bg-[#fff]/10 text-[#fff]/80 backdrop-blur-md transition hover:bg-[#fff]/20 hover:text-[#fff] active:scale-95 ring-1 ring-[#fff]/20" aria-label="关闭预览" @click.stop="closePreview">
           <X class="h-6 w-6" stroke-width="2" />
         </button>
         <img :src="previewImageUrl" alt="大图预览" class="max-h-[90vh] max-w-[90vw] rounded-2xl object-contain shadow-wb-popup transition-transform duration-150 select-none cursor-zoom-out" @click.stop="closePreview" />

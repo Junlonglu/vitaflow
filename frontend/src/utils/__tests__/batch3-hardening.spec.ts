@@ -138,9 +138,9 @@ describe("Batch 3 AC-3.3: ResumeAiChatPanel regenerate 状态复位", () => {
       },
     })
 
-    const regenBtn = wrapper.find('button[title="编辑后重新生成"]')
-    expect(regenBtn.exists()).toBe(true)
-    await regenBtn.trigger("click")
+    const regenBtn = wrapper.findAll("button").find((button) => button.text().includes("重新生成"))
+    expect(regenBtn?.exists()).toBe(true)
+    await regenBtn!.trigger("click")
     await wrapper.find("button.fire").trigger("click")
     await wrapper.find("button.fire").trigger("click")
 

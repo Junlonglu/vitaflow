@@ -165,7 +165,7 @@ JS = r"""() => {
   const ws = document.querySelector(".workspace-surface");
   const wsW = ws ? Math.round(ws.getBoundingClientRect().width) : null;
   const prev = ws ? [...ws.children].find((e) => String(e.className).includes("bg-zinc-100/50")) : null;
-  const bottomNav = [...document.querySelectorAll("div")].find((e) => String(e.className).includes("bottom-2.5"));
+  const bottomNav = document.querySelector("[data-compact-bottom-nav]") || [...document.querySelectorAll("div")].find((e) => String(e.className).includes("bottom-2.5"));
   const gridHost = [...document.querySelectorAll("[class*='@container']")].map((e) => e.firstElementChild).find(Boolean);
   const containerW = gridHost ? Math.round(gridHost.parentElement.getBoundingClientRect().width) : null;
   const gridCls = gridHost ? String(gridHost.className) : null;
@@ -562,7 +562,7 @@ def check_review_board(browser) -> list[str]:
                 bad.append("切回「对比」后看不到人工微调的内容")
 
         # 返回编辑：表单回来，顶部留一条回审阅台的入口
-        page.locator('button[title="返回编辑，建议先留着"]').click()
+        page.locator('button[aria-label="返回编辑，建议先留着"]').click()
         page.wait_for_timeout(500)
         if not page.get_by_text(re.compile(r"还有 \d+ 项 AI 修改待确认")).count():
             bad.append("返回编辑后没有回审阅台的入口")

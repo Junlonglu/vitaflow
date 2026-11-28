@@ -33,6 +33,7 @@
 21. **侧栏「新建对话」挂在父行，不占列表行**：做成父行右侧的图标按钮（`MessageSquarePlus`，20×20，`hit-area` + `touch-always-visible`），hover 显形；它和时间戳**共用同一格**（`absolute right-2` 叠在时间上，hover 时时间淡出、图标顶上），不要另起一列——另占一格会把父行时间戳右缘挤得与会话行错开（§6.23 的对齐断言会红），标题也要白白让出 20px。会话列表末尾那一位只留给「查看更多 / 收起」，不要把新建动作做成列表里的一行（会被折叠挤走，且与默认标题「新对话」同字）。触屏常显时记得给同格文字加 `.touch-hide-meta`，否则两者叠在一起。
 22. **tooltip 方向可按元素指定**：默认仍放下方（与 WorkBuddy 一致），但**下方紧贴可点条目、气泡落下去就会盖住邻居**的位置必须写 `data-tooltip-placement="top"`（`utils/tooltip.ts` 读取；那一侧确实塞不下才自动翻边）。侧栏父行右侧的「新建对话 / 展开对话」是一行里的图标、下面紧接会话列表，两个都朝上。tooltip 文案**只写动作名**，不写快捷键——快捷键由 `⌘/Ctrl + Alt + N` 这类全局手势承载，塞进气泡既长又抢注意力，还容易被误读成「必须按这个」。
 23. **侧栏导航行不给原生 `title` 气泡**：侧栏是密集列表，原生 tooltip 是系统级浮层（深底、带尖角、约 1s 延迟），弹出必然盖住紧邻的会话行，且样式不受控。父行标题这类「被截断也只是少几个字、点开就是完整标题」的文字，出口用**父行按钮的 `aria-label`**（语义出口）+ 打开后看全文即可，不要再挂 `title`。这条只约束侧栏这类**导航密集区**；卡片式列表（简历库卡片用 `group/title` 自定义气泡）不受影响——那里的自定义气泡是控制样式的，不是原生 `title`。
+24. **tooltip 克制：先让设计自己说话**（§6.57）：① 按钮已有可见文字 → 不挂 `title`；② 纯图标按钮且图标在上下文里语义自明（关闭、删除、编辑、置顶、缩放、撤销/重做、拖动手柄、发送）→ 只给 `aria-label`，不弹气泡；③ 说明 / 快捷键 / 操作指引 → 值得常驻的写成标题或控件下方一行灰字，不值得的直接删。tooltip 只留给「图标含义确实不明显」（如侧栏父行「新建对话」、窄屏只剩图标的「版本」）和「用户内容被截断且别处看不到全文」两类。用户侧页面不再新增 `FieldTip`；管理后台的技术数据（模型 ref、错误信息）仍可用 `title` 作全文出口。
 
 ---
 
@@ -53,21 +54,19 @@
 
 适用范围：侧栏主导航、简历树、会话行、搜索结果、账号菜单、右键菜单、管理后台二级导航。**改一处就要连带检查同一体系里的其它列表**，不要只修截图里看到的那一段。
 
-**字号阶梯**（全站只允许下表这些档位，不再随手写 11/12/13 混排）
+**字号阶梯**（6 档清晰刻度，§6.58 收敛，不再随手写 `10/10.5/11/12.5` 碎档）
 
 | 用途 | 类 | px | 字重 / 颜色 |
 |---|---|---|---|
-| 页面标题 | `text-[20px]` | 20 | `font-semibold` + `tracking-tight` + `zinc-900` |
-| 区块/卡片标题 | `text-sm` | 14 | `font-semibold` + `zinc-900` |
-| 正文（表单值、富文本） | `text-sm` | 14 | 常规 + `zinc-700` |
-| 列表主文本（侧栏导航、简历行） | `text-[13.5px]` | 13.5 | `font-medium` + `zinc-700`（选中 `font-semibold` + `zinc-900`） |
-| 列表次级（会话行、菜单项、二级导航） | `text-[13px]` | 13 | 常规 + `zinc-600`（选中 `font-semibold` + `zinc-900`） |
-| 说明文字 | `text-[12.5px]` | 12.5 | 常规 + `zinc-500` |
-| 分组标签 | `text-[11.5px]` | 11.5 | `font-medium` + `tracking-wider` + `zinc-400`（**侧栏分组标题例外**：不加 `tracking-wider`、用 `zinc-500`，见 §3.4.1 / §6.22） |
-| 元信息（时间戳、计数） | `text-[11px]` | 11 | 常规 + `zinc-400`，配 `tabular-nums` |
+| 页面标题 | `text-[20px]`（对话空态 `22px`） | 20–22 | `font-semibold` + `tracking-tight` + `zinc-900` |
+| 区块/卡片标题 | `text-[15px]` | 15 | `font-semibold` + `zinc-900` |
+| 正文（表单值、表格主值、富文本、对话引导副标题与技能名） | `text-sm` | 14 | 常规 + `zinc-700`（主标题/主值 `zinc-900`） |
+| 导航与紧凑控件（侧栏父行、后台二级导航 / 侧栏子行、说明文字、`Select size="sm"`） | `text-[13.5px]` / `text-[13px]` | 13.5 / 13 | 列表 `zinc-700`（选中 `font-semibold zinc-900`）；说明文字 `zinc-500` |
+| 辅助信息（表头、KPI 辅助行与环比、分组标签、徽标、元信息） | `text-xs` | 12 | 表头/卡片标签 `zinc-500`；次要计数/元信息 `zinc-400`，配 `tabular-nums` |
+| 侧栏行尾时间戳（唯一紧凑特例） | `text-[11.5px]` | 11.5 | 常规 + `zinc-400`，配 `tabular-nums`（248px 窄侧栏防挤压标题） |
 
 规则：
-- **最小 11px**，禁止 `text-[10px]`——中文在这个尺寸下发虚。
+- **业务 UI 底线 12px（`text-xs`）**，禁止 `text-[10px]` / `text-[10.5px]` / `text-[11px]`（仅保留营销首页 `HeroSection` 模拟微缩 A4 纸的画布插画与 `BrandLogo` 品牌副标）——Windows 微软雅黑在 12px 以下发虚。
 - **中文的 500 是假的**：字体栈是系统雅黑（对齐 WorkBuddy 后仍是 `Microsoft YaHei`，结论不变），只有 Regular 与 Bold 两档，`font-medium` 不产生视觉差异。要表达「选中/强调」必须用 `font-semibold`（600），并且字重变化只给选中态，不要给 hover（hover 只变底色）。
 - 颜色承载层级：`zinc-900` 主 → `zinc-700` 常规 → `zinc-600` 次级 → `zinc-500` 说明 → `zinc-400` 元信息。**需要阅读的正文不许用 `zinc-500` 及更浅**。
 - **hover / active 底色只走语义变量**：`hover:bg-wb-hover`（亮 `rgb(0 0 0 / 5%)`、暗 `rgb(255 255 255 / 6%)`）、`active:bg-wb-active`（8% / 10%），定义在 `wb-theme.css` 的 `--wb-bg-hover` / `--wb-bg-active`。**禁止再写 `hover:bg-zinc-50`（含 `/50` `/60` `/70`）**——zinc-50 是 `#fafafa`，在白色纸面上叠完几乎等于白，见 §6.41。列表项、表格行、菜单项这类「整块可点」的元素用这一档；已经在 `bg-zinc-100` 容器里的行悬停用 `hover:bg-zinc-200/50` 一档，不要跨。
@@ -101,7 +100,7 @@ macOS 落 San Francisco + 苹方；**Windows 用 CDP `CSS.getPlatformFontsForNod
 
 **不要写任意值圆角**：`rounded-[2rem]`、`rounded-[20px]`、`rounded-[1.25rem]` 这类一律不许（2026-11-14 已把 46 处全量归位到阶梯上，原 32px 全部降到 12/16/24）。缩略图内框比外框低一档：外 12 → 内 8，外 16 → 内 12。
 
-**对话输入区（composer）的结构基线**（对齐 WorkBuddy）：外层 `rounded-2xl border border-zinc-200` + 极轻阴影，聚焦时只把边框提到 `zinc-300` 并加 `ring-2 ring-zinc-900/[0.04]`；底部工具条左起为「`+` 加附件 → 图标+模型名+⌄ 的纯文字 Select」，右侧为「新对话 / 清空 / 圆形发送（`rounded-full bg-zinc-900`，禁用变 `bg-zinc-200`）」；输入区与工具条之间不留分隔线。
+**对话输入区（composer）的结构基线**（对齐 WorkBuddy）：外层 `rounded-2xl border border-zinc-200` + 极轻阴影，聚焦时只把边框提到 `zinc-300` 并加 `ring-2 ring-zinc-900/[0.04]`；底部工具条左起为「`+` 加附件 → 模型名+⌄ 的纯文字 Select（无前置图标，§6.57）」，右侧为「新对话 / 清空 / 圆形发送（`rounded-full bg-zinc-900`，禁用变 `bg-zinc-200`）」；输入区与工具条之间不留分隔线。
 
 **composer 尺寸基线**（2026-11-24 上调，此前 13px 字 + 单行高度放在这么宽的列里明显偏小）：输入区 `px-4 pt-3.5 text-[14px]`，`sm:` 升到 `px-5 pt-4 text-[15px]`；文本域初始 `min-h-[56px] sm:min-h-[68px]`、上限 `sm:max-h-[200px]`（超出转内部滚动）；工具条 `px-2.5 pb-2.5 pt-1 sm:px-3`；工具条内的图标按钮、ghost Select 与发送键**统一 36px（`h-9`）**，同一行不出现三种高度。文案值都在 `components/ai/composerStyles.ts`，两端只引用、不各写一份。
 
@@ -184,7 +183,7 @@ macOS 落 San Francisco + 苹方；**Windows 用 CDP `CSS.getPlatformFontsForNod
 | 次要 | `text-zinc-600` | 说明、导航未选中 |
 | 辅助/占位 | `text-zinc-500` / `text-zinc-400` | 描述文字、placeholder、禁用图标 |
 
-**截断与出口**：用 `truncate` / `line-clamp-N` 就默认它可能会裁掉内容，此时必须同时给出完整文本出口——自定义 hover 气泡优先，其次 `title`，**两者不并用**（会弹两个）。中文标签不要靠换行规避截断，断行点几乎必然落在词中间。详见 §6.14。
+**截断与出口**：用 `truncate` / `line-clamp-N` 就默认它可能会裁掉内容，此时必须同时给出完整文本出口——自定义 hover 气泡优先，其次 `title`，**两者不并用**（会弹两个）；导航密集区（侧栏会话行、父行）用 `aria-label` 作语义出口即可，不弹视觉气泡（§6.57）。中文标签不要靠换行规避截断，断行点几乎必然落在词中间。详见 §6.14。
 
 ### 2.4 边框
 
@@ -352,9 +351,9 @@ macOS 落 San Francisco + 苹方；**Windows 用 CDP `CSS.getPlatformFontsForNod
 
 | 部位 | 规格 |
 |---|---|
-| 分组标题行 | `mt-4 h-6 px-5`，**无图标**；标签 `text-[11.5px] font-medium text-zinc-500`（侧栏例外，不加 `tracking-wider`，中文加字距会散），计数 `tabular-nums text-zinc-400`；文字落在 20 轨，与下面条目的图标上下对齐。列表容器 `mt-1.5` |
+| 分组标题行 | `mt-4 h-6 px-5`，**无图标**；标签 `text-xs font-medium text-zinc-500`（侧栏例外，不加 `tracking-wider`，中文加字距会散），计数 `tabular-nums text-zinc-400`；文字落在 20 轨，与下面条目的图标上下对齐。列表容器 `mt-1.5`；简历支持多份同时展开（`Set`，切对话不收起其他简历，§6.58） |
 | 父行（简历条目） | `rounded-md`，行内 `pl-3 pr-2 gap-1.5`：前置 `FileText` 图标 `h-3.5 w-3.5 text-zinc-600` 落在 20 轨，标题落在 40 轨；未选中 `text-zinc-700 hover:bg-zinc-200/50`，独占选中 `bg-zinc-200/60 text-zinc-900`；标题固定 `font-medium`（父级不参与「选中加粗」，否则和子行抢重量）。文字右移一轨后长标题更易截断，由 `:title` 兜住（§6.14） |
-| 父行（子项选中时） | `bg-zinc-200/25 text-zinc-900` + `hover:bg-zinc-200/60`：静止态让位给子行，鼠标移上去立刻加深到与子行同档，父行永远有可点反馈 |
+| 父行（子项选中时） | `text-zinc-900 hover:bg-zinc-200/50`，**静止态无底色**：选中信号只给子行，同一时刻只有一处底色；收起后子行不可见，父行才回到 `bg-zinc-200/60`（§6.57）。行内「新建对话 / 展开箭头」hover 只变图标色（`hover:text-zinc-800`），不再在整行底色上叠第二层底 |
 | 子行（会话） | 容器不缩进（`w-full` 与父行等宽）、`relative`，`pl-8 pr-2` → 文字 **40 轨，与父行文字同列**（§6.23）；置顶 `Pin` 用 `absolute left-3` 落 20 轨图标槽，不推文字。选中 `bg-zinc-200/60 text-zinc-900 font-semibold`，未选中 `text-zinc-600 hover:bg-zinc-200/40 hover:text-zinc-900` |
 | 「新对话」行动作 | `pl-3` + `Plus`(14) + `gap-1.5`：图标 **20 轨**、文字 **40 轨**，与父行的图标 / 文字分别同列 |
 | 「查看更多 (N)」 | 会话数 > 5 才出现；`pl-8` → 文字 40 轨，`text-[12px] text-zinc-500` + `ChevronDown`；展开后文案「收起」、箭头 `rotate-180`（§6.23） |
@@ -377,15 +376,15 @@ macOS 落 San Francisco + 苹方；**Windows 用 CDP `CSS.getPlatformFontsForNod
 |---|---|
 | 网格 | `grid grid-cols-1 gap-3 sm:grid-cols-2`；卡片等高（`flex flex-col` + 底部 `mt-auto`），窄屏单列 |
 | 卡片 | `rounded-xl border border-zinc-200/70 bg-white p-4`，hover 只改边框 `hover:border-zinc-300`，不加阴影位移 |
-| 分类徽标 | `rounded-md bg-zinc-100 px-1.5 py-0.5 text-[11px] font-medium text-zinc-500`（灰底，不用彩色） |
+| 分类徽标 | `rounded-md bg-zinc-100 px-1.5 py-0.5 text-xs font-medium text-zinc-500`（灰底，不用彩色） |
 | 标题 | `text-[14px] font-medium leading-5 text-zinc-900 line-clamp-2` |
-| 摘要 | `text-[12.5px] leading-relaxed text-zinc-500 line-clamp-2` |
-| 标签 | `rounded bg-zinc-50 px-1.5 py-0.5 text-[11px] text-zinc-500`，前缀 `#`，最多展示 4 个 |
-| 底部元信息 | `text-[11.5px] text-zinc-400`（使用次数 · 相对时间），右侧操作 `rounded-md px-2 py-1 text-[12px] font-medium text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900` |
+| 摘要 | `text-[13px] leading-relaxed text-zinc-500 line-clamp-2` |
+| 标签 | `rounded bg-zinc-50 px-1.5 py-0.5 text-xs text-zinc-500`，前缀 `#`，最多展示 4 个 |
+| 底部元信息 | `text-xs text-zinc-400`（使用次数 · 相对时间），右侧操作 `rounded-md px-2 py-1 text-xs font-medium text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900` |
 | 悬浮操作 | 编辑/删除图标 `h-7 w-7`，容器 `opacity-0 group-hover:opacity-100 group-focus-within:opacity-100`，并加 `touch-always-visible`（触屏常显） |
-| 分类 chips | `h-8 shrink-0 rounded-lg px-2.5 text-[12.5px] font-medium`，选中 `bg-zinc-900 text-white`（计数 `text-white/60`），未选中 `text-zinc-600 hover:bg-zinc-200/60`；容器横向滚动 `scrollbar-none -mx-1 overflow-x-auto px-1`，计数用 `text-[11px] text-zinc-400` |
+| 分类 chips | `h-8 shrink-0 rounded-lg px-2.5 text-[13px] font-medium`，选中 `bg-zinc-900 text-white`（计数 `text-white/60`），未选中 `text-zinc-600 hover:bg-zinc-200/60`；容器横向滚动 `scrollbar-none -mx-1 overflow-x-auto px-1`，计数用 `text-xs text-zinc-400` |
 | 骨架屏 | `h-32 animate-pulse rounded-xl bg-white/70 ring-1 ring-zinc-200/60`，与卡片同尺寸同圆角 |
-| 空态 | `rounded-xl border border-dashed border-zinc-300 bg-white/60 px-6 py-14 text-center`，图标 `text-zinc-300`，标题 `text-[13.5px] font-medium text-zinc-700`，说明 `text-[12.5px] text-zinc-500`（搜索无结果与库为空用两套文案） |
+| 空态 | `rounded-xl border border-dashed border-zinc-300 bg-white/60 px-6 py-14 text-center`，图标 `text-zinc-300`，标题 `text-[13.5px] font-medium text-zinc-700`，说明 `text-[13px] text-zinc-500`（搜索无结果与库为空用两套文案） |
 
 规则：卡片不做整块悬浮放大，交互反馈只靠边框、底色与文字颜色；一屏只允许一个主操作（右上「新增信息」），其余入口用 outline/ghost。
 
@@ -395,7 +394,7 @@ macOS 落 San Francisco + 苹方；**Windows 用 CDP `CSS.getPlatformFontsForNod
 
 - 触发：`message.optimized_resume_data` 或 `message.pending_info_fragments?.length` 任一存在即算 `pending`。
 - 文案：`AI 准备了简历修改` / `AI 准备了简历修改，并整理了 N 条信息` / `AI 整理了 N 条信息，确认后保存到信息库`。不放工具名、不放原始字段，用户只需要知道「有什么等着我决定」。
-- 条目预览：最多 3 条，`flex min-w-0 items-center gap-1.5 text-[11.5px] text-zinc-500`，分类徽标 `rounded bg-zinc-100 px-1 py-0.5 text-[10.5px]`，超出显示「等 N 条」。
+- 条目预览：最多 3 条，`flex min-w-0 items-center gap-1.5 text-xs text-zinc-500`，分类徽标 `rounded bg-zinc-100 px-1 py-0.5 text-xs`，超出显示「等 N 条」。
 - 按钮层级（三个角色，从左到右依次降级）：
   1. **主**「应用」/「保存到信息库」——`Button size="sm"`，`bg-zinc-900 px-4 text-white`，点了就落库；
   2. **次要**「逐条审阅」——`h-8 rounded-md px-3 text-[13px] font-medium text-zinc-600 hover:bg-zinc-100`，只在有简历修改时出现，切到 diff 审阅模式；
@@ -407,10 +406,10 @@ macOS 落 San Francisco + 苹方；**Windows 用 CDP `CSS.getPlatformFontsForNod
 
 空态是「选一个技能」的入口，不是欢迎语。
 
-- 标题 `想改哪一部分？`（`text-[19px] font-medium tracking-tight text-zinc-900 sm:text-[21px]`），副标题 `text-[12.5px] text-zinc-400`：`选一个技能，或直接说你看到了什么问题`。
-- 卡片：两列网格（`sm:grid-cols-2`），每项是 `button`，`flex items-start gap-2.5 rounded-lg px-2.5 py-2 hover:bg-zinc-100`；图标 `h-3.5 w-3.5 text-zinc-400 group-hover:text-zinc-600`。
-- 行内排版：名称 `text-[12.5px] font-medium text-zinc-900` + 参数提示 `text-[11px] text-zinc-400`（如 `<粘贴岗位描述>`）同行；说明 `text-[11.5px] leading-4 text-zinc-500` 换行。
-- 带参数的技能点击后把 `/名称 ` 预填进输入框（不直接发送），无参数技能直接发送 `/名称`；输入 `/` 弹出的菜单用同一份数据，`/名称` 用 `font-mono text-xs`。
+- 标题 `想改哪一部分？`（`text-[20px] font-semibold tracking-tight text-zinc-900 sm:text-[22px]`），副标题 `text-sm text-zinc-500`：`选一个技能，或直接说你看到了什么问题`。
+- 卡片：两列网格（`sm:grid-cols-2 gap-2`），每项是 `button`，`flex items-start gap-2.5 rounded-lg px-3 py-2.5 hover:bg-zinc-100`；图标 `h-4 w-4 text-zinc-400 group-hover:text-zinc-600`。
+- 行内排版：名称 `text-sm font-medium text-zinc-900` + 参数提示 `text-xs text-zinc-400`（如 `<粘贴岗位描述>`）同行；说明 `text-[13px] leading-5 text-zinc-500` 换行。
+- 带参数的技能点击后把 `/名称 ` 预填进输入框（不直接发送），无参数技能直接发送 `/名称`；输入 `/` 弹出的菜单用同一份数据，`/名称` 用 `font-mono text-[13px]`。
 - 图标在 `lucide-vue-next` 里选语义明确的（诊断=Stethoscope、JD匹配=Target、重写=SquarePen、润色=Wand2、翻译=Languages、开场白=MessageCircle），**不使用 emoji**。
 
 ### 3.8 三态：加载 / 空 / 错误
@@ -599,12 +598,12 @@ macOS 落 San Francisco + 苹方；**Windows 用 CDP `CSS.getPlatformFontsForNod
 
 - 容器 `max-w-7xl mx-auto flex gap-8 px-4 py-6 sm:px-6 lg:py-8`。
 - 二级导航：`hidden w-44 shrink-0 lg:block` + `sticky top-6`，**不套白卡**（无 border / shadow / 圆角容器），直接平铺。
-  - 项：`h-8 rounded-md px-2.5 text-[13px]`，选中 `bg-zinc-200/60 font-semibold text-zinc-900`，未选中 `text-zinc-600 hover:bg-zinc-200/40 hover:text-zinc-900`；图标 `h-3.5 w-3.5`。
-  - 分组标题：`text-[11.5px] font-medium tracking-wider text-zinc-400`，右侧 `ChevronDown` 折叠；**默认全展开**（只有 4 组，收起后侧栏会空掉一大片）。
+  - 项：`h-8 rounded-md px-2.5 text-[13.5px]`，选中 `bg-zinc-200/60 font-semibold text-zinc-900`，未选中 `text-zinc-600 hover:bg-zinc-200/40 hover:text-zinc-900`；图标 `h-3.5 w-3.5`。
+  - 分组标题：`text-xs font-medium tracking-wider text-zinc-400`，右侧 `ChevronDown` 折叠；**默认全展开**（只有 4 组，收起后侧栏会空掉一大片）。
 - 窄屏（<lg）：二级导航降级为横向滚动 chips（`h-8 rounded-lg`），与信息库的分类 chips 同一套。
 - 页头：`text-[20px] font-semibold tracking-tight`（与内容页同档）+ `text-[12.5px] text-zinc-500` 说明；**不要**再加全大写宽字距的英文小标签（如 `VitaFlow Admin`），那是独立站点的装饰，和工作区其它页面并列时显得突兀。
 - 内容卡片：`rounded-xl border border-zinc-200 bg-white p-4 sm:p-5`，**静态卡片不加 `shadow-sm`**（与工作区卡片一致）；弹窗才用 `rounded-2xl shadow-wb-popup`。
-- 元信息最小字号 `text-[11px]`，不要再出现 `text-[10px]`。
+- 元信息最小字号 `text-xs`（12px，§6.58），不要再出现 `text-[10px]` / `text-[11px]`。
 
 ### 4.4 内容页 — `WorkspacePage` 内的长列表页（信息库等）
 
@@ -640,11 +639,11 @@ macOS 落 San Francisco + 苹方；**Windows 用 CDP `CSS.getPlatformFontsForNod
 | 3 | 手写弹窗外壳：ResumeList 内联 AI 生成壳（AiGenerateDialog 仅表单体）、`AnnouncementModal`、`PointsAdjustModal`、`CreateResumeModal`、`ResumeShareDialog`、`AvatarCropperModal` | 各自手写 Teleport/遮罩/按钮区，z 层（50/80/90/100/120）、圆角、阴影漂移 | 统一迁移到 `AppDialog`（3.2）；`ConfirmDialog` 重建其上 | 已抽取 AppDialog 并逐个迁移，保留业务内容 | 中（需逐个回归） | 已完成 |
 | 4 | `ui/dialog/Dialog.vue` | 空壳（仅 slot，无实现） | 删除（radix-vue Dialog 需要时再按 3.6 生成） | 直接删除 | 低 | 已完成 |
 | 5 | 表单控件高度 | Input `h-10` vs Select `h-9`，同排不齐 | 统一为 `h-10`（Select 默认档提高，ghost 档不变） | 改 Select 触发器高度 + 目检所有同排场景 | 中（视觉回归） | 已完成 |
-| 6 | 任意字号值 | 大量 `text-[14px]`（与 `text-sm` 等价）、`text-[16px]` 等 | 已定稿 §1 字号阶梯（20/14/13.5/13/12.5/11.5/11，最小 11px）；存量遇改即换，不专项清理 | 渐进 | 低 | 阶梯已定稿 |
+| 6 | 任意字号值 | 大量 `text-[14px]`（与 `text-sm` 等价）、`text-[16px]` 等 | 已定稿 §1 字号阶梯（20/15/14/13.5/13/12，底线 12px，§6.58）；存量遇改即换，不专项清理 | 渐进 | 低 | 阶梯已定稿 |
 | 7 | body 背景 `#f7f8fb` | 非 Tailwind 色阶值（zinc-50 是 `#fafafa`） | 已改为中性 `#f7f7f8`（原值是带蓝调的近似白），见 §6 WorkBuddy 对齐层 | 改一行 + 首页目检 | 低 | 已被 §6 取代 |
 | 8 | 工作区外壳（侧栏、对话页、编辑器顶栏、模板中心、简历卡） | 圆角 1.25~2rem、选中态「白底 + 描边 + 阴影」、图标彩色底块、hover 位移与光斑 | 统一扁平：选中态只留浅灰底、图标单色、静态无阴影；圆角按阶梯分层（列表行 6 / 控件 8 / 卡片与浮层 12 / 弹窗 16），不整体压到 6px | 逐组件改类名 + Playwright 截图目检 | 中（纯样式） | 已完成 |
 | 9 | `ResumeAiChatPanel` 的 Markdown 列表 | Tailwind v4 preflight 清掉 `ul/ol` 符号与缩进，AI 回复的要点变成无符号的连续段落 | 在 `index.css` 补 `.chat-markdown` 的 `!important` 列表重置（与富文本区同一套做法） | 全局样式补一段 | 低 | 已完成 |
-| 10 | 管理后台外壳 | 自成一套：白卡侧栏 + 黑底白字选中、`rounded-2xl shadow-sm` 卡片、24/30px 标题、`VitaFlow Admin` 全大写小标签，和外部工作区外壳并排时像两套系统 | 见 §4.3：扁平二级导航 + 浅灰选中、卡片降到 `rounded-xl` 无阴影、标题 20px、删掉英文小标签、元信息最小 11px | 重写 AdminShell + 批量改卡片类名 + 目检 | 中（纯样式） | 已完成 |
+| 10 | 管理后台外壳 | 自成一套：白卡侧栏 + 黑底白字选中、`rounded-2xl shadow-sm` 卡片、24/30px 标题、`VitaFlow Admin` 全大写小标签，和外部工作区外壳并排时像两套系统 | 见 §4.3：扁平二级导航 + 浅灰选中、卡片降到 `rounded-xl` 无阴影、标题 20px、删掉英文小标签、元信息最小 12px（§6.58） | 重写 AdminShell + 批量改卡片类名 + 目检 | 中（纯样式） | 已完成 |
 
 > 附带修复（审计 ticket 1~11 新增/重写组件时发现）：`ResumeAiChatPanel` 与 `ResumeList` 各自内造 toast → 统一 `showGlobalToast`；AI 图片灯箱 `z-[9999]` → 弹窗档 `z-[100]`；`PointsAdjustModal` 主按钮 blue-600 → zinc-900（黑主蓝辅）、输入聚焦蓝环 → zinc。
 
@@ -2208,6 +2207,40 @@ hide(out-timer)       → ← 60ms 那颗照旧执行，把 showTimer 一起清�
 2. **query token 不再是备用鉴权路径。** 文件接口对私有对象只认短签名或 Bearer 头；接受 query token 等于签名形同虚设——攻击者拿到签名 URL 的同时一并拿到一条能读**所有**私有对象的凭据。未授权与「不是你的文件」统一回 404，不泄露对象是否存在。
 
 **验证**：`test_signed_file_url.py` 11 条覆盖正确签名放行、签名绑定对象名（换个对象名即 404）、过期/缺项/伪造拒绝、query token 被拒、Bearer 仍可用；反向验证把验签改成恒真，伪造签名那条立刻变红。
+
+---
+
+### 6.57 tooltip 克制 + 侧栏单层高亮 + 品牌区命中块（2026-11-27）
+
+用户反馈四处：侧栏子对话选中时父行也有浅底；模型选择左侧多一个 `Sparkles`；侧栏顶部「ResumeFlow」hover 底色只盖住上半截；会话行 hover 弹出最后一条消息摘要。并要求「让良好的设计表达交互，而不是加 tooltip」。
+
+| 问题 | 根因 | 改法 |
+|---|---|---|
+| 父行常驻浅底 | `resumeRowClass` 有意给子项选中时的父行铺 `bg-zinc-200/25` | 改为静止无底、只留 hover；父行内图标按钮 hover 只变色，不叠第二层底 |
+| 品牌区底色过小 | `BrandLogo` 标题 `text-lg` 自带 28px 行高，压过外层 `leading-none`，两行实高约 43px 撑出 `h-9` | 标题补 `leading-none`（约 33px）；侧栏链接去掉固定 `h-9`，改 `px-2 py-1.5 rounded-lg` 包住整块 |
+| 模型选择图标 | 视觉噪音，模型名本身已表意 | 删 `Sparkles` |
+| 会话行 tooltip | `:title="sessionSnippet(...)"` | 删除，改 `:aria-label` 作为截断出口（满足 `regression.py`） |
+
+**全站（用户侧）tooltip 精简**按 §0 第 24 条三判据执行：编辑器顶栏「模板 / 设置 / 分享」、撤销/重做、预览缩放与「适应宽度」、composer 全部按钮、技能卡片、主题切换、信息库卡片操作、模块条、附加字段、简历卡、各弹窗关闭键等去掉 `title`（图标键改 `aria-label`）；Flow Points 余额由 `div + title` 改为带 `aria-label` 的 `<button>`；斜杠菜单标题去掉「↑↓ 选择，Enter 补全」；信息库 / 模型与技能页 4 处 `FieldTip` 改为标题或控件下方灰字。模型下拉的价格从 ⓘ 悬停气泡改为模型名下方一行常显小字，「仅文本」图标删除，只标多模态。主题切换选中态顺带去掉内嵌阴影（§0 第 12 条）。
+
+保留：侧栏「新建对话」（图标含义不够直白）、窄屏「版本」、`ModuleSidebar` 齿轮「排序与管理」、头像库与图标选择器、管理后台全部 `title`。
+
+**验证**：`npm run build`、`vitest`；浏览器逐项核对父行无底、会话行无气泡、品牌区底色完整、模型选择无图标。
+
+---
+
+### 6.58 按钮防换行 + 侧栏多开无跳跃 + 下拉字号统一 + 12px 字号底线（2026-11-27）
+
+用户反馈四处：后台「健康与对账」的「刷新」按钮竖折成两行；侧栏点另一份简历的对话时会把其他已展开简历收起造成跳动；模型选择触发器与下拉选项文字大小不一致；对话空态引导与管理后台部分文字偏小。
+
+| 问题 | 根因 | 改法 |
+|---|---|---|
+| 「刷新」按钮竖折 + 重复按钮 | `Select.vue` 写死 `w-full` 在 Tailwind v4 中压过 `w-40` 把同行按钮压扁；`Button.vue` 缺 `whitespace-nowrap` 且与调用方图标 `mr-*` 叠出双倍间距；同时 `AdminShell` 页头已有接通同一 `load()` 的「刷新」 | `Button.vue` 基础类加 `whitespace-nowrap`（`size="sm"` 改 `gap-1.5`）；`Select.vue` 仅在未传自定义 `w-*` 时才附带 `w-full`；删除「健康与对账」行内重复刷新按钮并清理全仓 `<Button>` 图标多余 `mr-*` |
+| 侧栏切对话视觉跳跃 | `WorkspaceSidebar` 用单值 `expandedId` 做手风琴；超过 5 条会话通过 `forceAll` 临时展开，切回前 5 条时会突然缩回 | 改 `expandedIds = ref<Set<number>>` 支持多份简历同时展开，仅点击自身箭头/激活父行才单独收起；命中第 6+ 条会话时持久化到 `sessionOverflow`，不再切回前 5 条就自动回折 |
+| 模型选择触发器/下拉字号不一 | `SelectItem` 写死 `text-sm`（14px），紧凑调用处触发器压到 `12px`/`12.5px` | `Select.vue` 新增 `size?: "sm" \| "md"`，`sm` 下触发器与下拉选项统一 `text-[13px]`、图标统一 `h-3.5 w-3.5`（模型选择、排序、分页、富文本工具条同步切 `size="sm"`） |
+| 对话引导与后台文字偏小 | 全仓残留 60+ 处 `9–10.5px` 与 76 处后台 `11px`；新旧后台表格两套刻度混排；「健康与对账」6 卡单行挤压截断 | 全站业务 UI 底线升至 `12px`（§1 新 6 档刻度）；对话空态标题 `22px`、副标题/技能名 `14px`、描述 `13px`；后台表格正文统一 `14px`、表头/辅助行/徽标统一 `12px`、卡片标题 `15px`；「健康与对账」6 张 KPI 卡改 3×2 消除辅助行截断 |
+
+**验证**：`vitest` 全量通过、`npm run build`（含 `vue-tsc`）通过；浏览器实测「健康与对账」、数据看板、AI 任务、模型配置、侧栏多开切换、模型下拉与对话引导空态。
 
 ---
 

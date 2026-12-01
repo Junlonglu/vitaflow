@@ -1,4 +1,5 @@
 import html
+import logging
 import re
 
 from fastapi import APIRouter, Depends, Query
@@ -16,6 +17,7 @@ from app.services.announcement_cache_service import announcement_cache_service
 
 
 router = APIRouter(prefix="/announcements", tags=["announcements"])
+logger = logging.getLogger(__name__)
 
 
 def announcement_detail_data(item: Announcement) -> dict:
@@ -44,6 +46,53 @@ def _has_read_record(db: Session, announcement_id: int, user_id: int) -> bool:
         )
         is not None
     )
+
+
+def _is_dismissed_in_db(db: Session, announcement_id: int, user_id: int) -> bool:
+    return bool(
+        db.scalar(
+            select(AnnouncementRead.dismissed).where(
+                AnnouncementRead.announcement_id == announcement_id,
+                AnnouncementRead.user_id == user_id,
+            )
+        )
+    )
+
+
+def mark_announcement_dismissed(db: Session, user_id: int, announcement_id: int) -> None:
+    """持久化公告关闭偏好到 MySQL（不再仅依赖易失 Redis）。"""
+    announcement = db.get(Announcement, announcement_id)
+    if not announcement or announcement.status != "published":
+        raise AppException("公告不存在", 404)
+    read_incremented = False
+    if not _has_read_record(db, announcement_id, user_id) and _insert_read_record(db, announcement_id, user_id):
+        db.execute(
+            update(Announcement)
+            .where(Announcement.id == announcement_id)
+            .values(read_count=func.coalesce(Announcement.read_count, 0) + 1)
+        )
+        read_incremented = True
+    db.execute(
+        update(AnnouncementRead)
+        .where(
+            AnnouncementRead.announcement_id == announcement_id,
+            AnnouncementRead.user_id == user_id,
+        )
+        .values(dismissed=True)
+    )
+    db.commit()
+    if read_incremented:
+        announcement_cache_service.invalidate()
+    try:
+        announcement_cache_service.dismiss(user_id, announcement_id)
+    except Exception:
+        # MySQL 已持久化，Redis 写入失败不应阻断用户关闭公告。
+        logger.warning(
+            "写入公告关闭缓存失败（user_id=%s announcement_id=%s）",
+            user_id,
+            announcement_id,
+            exc_info=True,
+        )
 
 
 def _insert_read_record(db: Session, announcement_id: int, user_id: int) -> bool:
@@ -140,9 +189,21 @@ def current_announcement(
     data = cached.get("announcement") if isinstance(cached, dict) else None
     if not data:
         return success(None)
-    if announcement_cache_service.is_dismissed(current_user.id, int(data["id"])):
+    announcement_id = int(data["id"])
+    if announcement_cache_service.is_dismissed(current_user.id, announcement_id):
         return success(None)
-    data = {**data, "read_count": mark_announcement_read(db, current_user.id, int(data["id"]))}
+    if _is_dismissed_in_db(db, announcement_id, current_user.id):
+        try:
+            announcement_cache_service.dismiss(current_user.id, announcement_id)
+        except Exception:
+            logger.warning(
+                "回填公告关闭缓存失败（user_id=%s announcement_id=%s）",
+                current_user.id,
+                announcement_id,
+                exc_info=True,
+            )
+        return success(None)
+    data = {**data, "read_count": mark_announcement_read(db, current_user.id, announcement_id)}
     return success(data)
 
 
@@ -170,8 +231,5 @@ def dismiss_announcement(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    announcement = db.get(Announcement, announcement_id)
-    if not announcement or announcement.status != "published":
-        raise AppException("公告不存在", 404)
-    announcement_cache_service.dismiss(current_user.id, announcement_id)
+    mark_announcement_dismissed(db, current_user.id, announcement_id)
     return success(True, "已设置不再提示")

@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue"
 import { useRouter } from "vue-router"
 import {
+  Check,
   CircleAlert,
   Database,
   FileDown,
@@ -18,7 +19,7 @@ import {
 } from "lucide-vue-next"
 import { errorMessage } from "@/utils/errorText"
 import { formatRelativeTime } from "@/utils/time"
-import { toPlainText } from "@/utils/text"
+import { toPlainLines, toPlainText } from "@/utils/text"
 import WorkspacePage from "@/components/workspace/WorkspacePage.vue"
 import StateBlock from "@/components/common/StateBlock.vue"
 import AppDialog from "@/components/ui/dialog/AppDialog.vue"
@@ -79,16 +80,31 @@ watch(activeKind, () => {
   void reloadList()
 })
 
-async function loadList() {
+let listSeq = 0
+
+async function loadList(expectedSeq?: number) {
+  const seq = expectedSeq ?? ++listSeq
   const result = await listInfoFragmentsApi({
     kind: activeKind.value || undefined,
     q: keyword.value.trim() || undefined,
     page: page.value,
     page_size: PAGE_SIZE,
   })
+  if (seq !== listSeq) return
   items.value = result.items
   total.value = result.total
   counts.value = result.counts || {}
+  if (selectedMap.value.size) {
+    let changed = false
+    const next = new Map(selectedMap.value)
+    for (const item of result.items) {
+      if (next.has(item.id)) {
+        next.set(item.id, item)
+        changed = true
+      }
+    }
+    if (changed) selectedMap.value = next
+  }
 }
 
 async function loadMeta() {
@@ -184,14 +200,15 @@ async function refresh() {
 }
 
 async function reloadList() {
+  const seq = ++listSeq
   loading.value = true
   listError.value = ""
   try {
-    await loadList()
+    await loadList(seq)
   } catch (error) {
-    listError.value = errorMessage(error, "信息库加载失败")
+    if (seq === listSeq) listError.value = errorMessage(error, "信息库加载失败")
   } finally {
-    loading.value = false
+    if (seq === listSeq) loading.value = false
   }
 }
 
@@ -211,15 +228,53 @@ type EditorState = {
 const editor = reactive<EditorState>({ open: false, id: null, kind: "project", title: "", tags: "", values: {} })
 const editorKind = computed(() => kindMap.value[editor.kind] || null)
 const editing = computed(() => editor.id !== null)
+const editorInitialValues = ref<Record<string, string>>({})
+const pendingKindSwitch = ref<string | null>(null)
+const previousKind = ref("project")
+
+function isEditorValuesDirty() {
+  const keys = new Set([...Object.keys(editor.values), ...Object.keys(editorInitialValues.value)])
+  for (const key of keys) {
+    if ((editor.values[key] || "").trim() !== (editorInitialValues.value[key] || "").trim()) return true
+  }
+  return false
+}
 
 function resetValues(kind: string, payload: Record<string, unknown> = {}) {
   const spec = kindMap.value[kind]
   const next: Record<string, string> = {}
   for (const field of spec?.fields || []) {
     const value = payload[field.key]
-    next[field.key] = Array.isArray(value) ? value.join("\n") : value == null ? "" : String(value)
+    if (Array.isArray(value)) {
+      next[field.key] = value.map((entry) => toPlainLines(String(entry ?? ""))).join("\n")
+    } else if (value == null) {
+      next[field.key] = ""
+    } else {
+      const text = String(value)
+      next[field.key] = field.type === "long_text" || field.type === "list" ? toPlainLines(text) : text
+    }
   }
   editor.values = next
+  editorInitialValues.value = { ...next }
+  previousKind.value = kind
+}
+
+function handleKindChange(nextKind: string) {
+  if (!nextKind || nextKind === previousKind.value) return
+  if (isEditorValuesDirty()) {
+    pendingKindSwitch.value = nextKind
+    editor.kind = previousKind.value
+    return
+  }
+  resetValues(nextKind)
+}
+
+function confirmKindSwitch() {
+  const nextKind = pendingKindSwitch.value
+  pendingKindSwitch.value = null
+  if (!nextKind) return
+  editor.kind = nextKind
+  resetValues(nextKind)
 }
 
 // /meta 失败或特别慢时再拉一次，宁可晚一点打开弹窗，也不要展示一个空表单。
@@ -327,6 +382,11 @@ async function confirmDelete() {
   if (!target) return
   try {
     await deleteInfoFragmentApi(target.id)
+    if (selectedMap.value.has(target.id)) {
+      const next = new Map(selectedMap.value)
+      next.delete(target.id)
+      selectedMap.value = next
+    }
     showGlobalToast("信息已删除")
     deleteTarget.value = null
     await refresh()
@@ -370,10 +430,47 @@ const extractOpen = ref(false)
 const extractResumeId = ref<number | null>(null)
 const extracting = ref(false)
 
+const MAX_BATCH_IMPORT = 20
+const selectedMap = ref<Map<number, InfoFragment>>(new Map())
+const selectedIds = computed(() => Array.from(selectedMap.value.keys()))
+const selectedIdSet = computed(() => new Set(selectedMap.value.keys()))
+
+function toggleSelect(item: InfoFragment) {
+  const next = new Map(selectedMap.value)
+  if (next.has(item.id)) {
+    next.delete(item.id)
+    selectedMap.value = next
+    return
+  }
+  if (next.size >= MAX_BATCH_IMPORT) {
+    showGlobalToast(`单次最多批量导入 ${MAX_BATCH_IMPORT} 条信息`, "error")
+    return
+  }
+  next.set(item.id, item)
+  selectedMap.value = next
+}
+
+function clearSelection() {
+  selectedMap.value = new Map()
+}
+
 const importOpen = ref(false)
-const importTarget = ref<InfoFragment | null>(null)
+const importTargets = ref<InfoFragment[]>([])
+const importTarget = computed(() => (importTargets.value.length === 1 ? importTargets.value[0] : null))
 const importResumeId = ref<number | null>(null)
 const importing = ref(false)
+const openAfterImport = ref(true)
+
+const importDialogDescription = computed(() => {
+  if (importTargets.value.length === 1) {
+    const item = importTargets.value[0]
+    return `将「${item.title}」加入简历的${kindLabel(item.kind)}模块。`
+  }
+  if (importTargets.value.length > 1) {
+    return `将已选的 ${importTargets.value.length} 条信息按各自分类批量加入目标简历。`
+  }
+  return ""
+})
 
 async function ensureResumes() {
   if (resumeOptions.value.length || resumesLoading.value) return
@@ -419,25 +516,47 @@ async function runExtract() {
 }
 
 function openImport(item: InfoFragment) {
-  importTarget.value = item
+  importTargets.value = [item]
+  openAfterImport.value = true
+  importOpen.value = true
+  void ensureResumes()
+}
+
+function openBatchImport() {
+  const chosen = Array.from(selectedMap.value.values())
+  if (!chosen.length) return
+  importTargets.value = chosen
+  openAfterImport.value = false
   importOpen.value = true
   void ensureResumes()
 }
 
 async function runImport() {
-  const target = importTarget.value
-  if (!target || !importResumeId.value || importing.value) return
+  const targets = importTargets.value
+  if (!targets.length || !importResumeId.value || importing.value) return
   importing.value = true
   try {
-    const result = await applyInfoFragmentsApi(importResumeId.value, [target.id])
-    // 已存在也要跳转：后端可能刚把目标模块从 hidden_sections 里放出来，
-    // 留在信息库页面就看不到任何变化。
-    showGlobalToast(
-      result.added.length ? "已添加到简历" : `简历里已有这条信息，已显示${kindLabel(target.kind)}模块`,
-      result.added.length ? "success" : undefined,
-    )
+    const ids = targets.map((item) => item.id)
+    const result = await applyInfoFragmentsApi(importResumeId.value, ids)
+    if (targets.length === 1) {
+      const target = targets[0]
+      showGlobalToast(
+        result.added.length ? "已添加到简历" : `简历里已有这条信息，已显示${kindLabel(target.kind)}模块`,
+        result.added.length ? "success" : undefined,
+      )
+    } else {
+      showGlobalToast(
+        result.added.length
+          ? `已批量导入 ${result.added.length} 条信息到简历`
+          : "所选信息均已存在于该简历中",
+        result.added.length ? "success" : undefined,
+      )
+      clearSelection()
+    }
     importOpen.value = false
-    router.push(`/workspace/${result.resume_id}`)
+    if (openAfterImport.value) {
+      router.push(`/workspace/${result.resume_id}`)
+    }
   } catch (error) {
     showGlobalToast(errorMessage(error, "导入失败"), "error")
   } finally {
@@ -536,13 +655,13 @@ onUnmounted(() => window.clearTimeout(searchTimer))
             />
             <span
               v-if="avatar.usage_count"
-              class="pointer-events-none absolute bottom-1 left-1 rounded bg-wb-scrim/70 px-1 py-px text-xs leading-tight text-[#fff]"
+              class="pointer-events-none absolute bottom-1 left-1 whitespace-nowrap rounded bg-wb-scrim/75 px-1 py-px text-xs leading-tight text-[#fff]"
             >
               {{ avatar.usage_count }} 份在用
             </span>
             <button
               type="button"
-              class="absolute -right-1.5 -top-1.5 grid h-5 w-5 place-items-center rounded-full bg-red-100 text-red-600 opacity-0 ring-2 ring-white transition-opacity hover:bg-red-500 hover:text-wb-on-solid group-hover:opacity-100 focus-visible:opacity-100"
+              class="touch-always-visible absolute -right-1.5 -top-1.5 grid h-5 w-5 place-items-center rounded-full bg-red-100 text-red-600 opacity-0 ring-2 ring-white transition-opacity hover:bg-red-500 hover:text-wb-on-solid group-hover:opacity-100 focus-visible:opacity-100"
               aria-label="从信息库移除"
               @click="avatarDeleteTarget = avatar"
             >
@@ -638,22 +757,58 @@ onUnmounted(() => window.clearTimeout(searchTimer))
           </template>
         </StateBlock>
 
-        <div v-else class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <article
-            v-for="item in items"
-            :key="item.id"
-            class="group flex flex-col rounded-xl border border-zinc-200/70 bg-white p-4 transition-colors hover:border-zinc-300"
+        <div v-else class="space-y-3">
+          <div
+            v-if="selectedIds.length"
+            class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-900/15 bg-white px-3.5 py-2.5 shadow-sm"
           >
-            <div class="flex items-start justify-between gap-2">
-              <div class="flex items-center gap-1.5">
-                <span class="rounded-md bg-zinc-100 px-1.5 py-0.5 text-xs font-medium text-zinc-500">{{ kindLabel(item.kind) }}</span>
-                <span
-                  v-if="item.is_default"
-                  class="inline-flex items-center gap-1 rounded-md bg-amber-50 px-1.5 py-0.5 text-xs font-medium text-amber-600"
-                >
-                  <Star class="h-3 w-3" />默认
-                </span>
-              </div>
+            <span class="text-[13px] font-medium text-zinc-700">
+              已选 <span class="font-semibold text-zinc-950">{{ selectedIds.length }}</span> 条
+              <span class="ml-1 text-xs font-normal text-zinc-400">（单次最多 {{ MAX_BATCH_IMPORT }} 条）</span>
+            </span>
+            <div class="flex items-center gap-2">
+              <Button type="button" variant="ghost" size="sm" class="h-8 px-2.5 text-xs" @click="clearSelection">
+                清空选择
+              </Button>
+              <Button type="button" size="sm" class="h-8 px-3 text-xs" @click="openBatchImport">
+                <FileDown class="h-3.5 w-3.5" />
+                批量导入简历
+              </Button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <article
+              v-for="item in items"
+              :key="item.id"
+              class="group flex flex-col rounded-xl border bg-white p-4 transition-colors"
+              :class="selectedIdSet.has(item.id) ? 'border-zinc-900 ring-1 ring-zinc-900/10' : 'border-zinc-200/70 hover:border-zinc-300'"
+            >
+              <div class="flex items-start justify-between gap-2">
+                <div class="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    role="checkbox"
+                    :aria-checked="selectedIdSet.has(item.id)"
+                    :aria-label="`选择 ${item.title || '信息'}`"
+                    class="grid h-4 w-4 shrink-0 place-items-center rounded border transition-colors"
+                    :class="
+                      selectedIdSet.has(item.id)
+                        ? 'border-zinc-900 bg-zinc-900 text-white'
+                        : 'border-zinc-300 bg-white text-transparent hover:border-zinc-500'
+                    "
+                    @click="toggleSelect(item)"
+                  >
+                    <Check class="h-3 w-3" stroke-width="2.5" />
+                  </button>
+                  <span class="rounded-md bg-zinc-100 px-1.5 py-0.5 text-xs font-medium text-zinc-500">{{ kindLabel(item.kind) }}</span>
+                  <span
+                    v-if="item.is_default"
+                    class="inline-flex items-center gap-1 rounded-md bg-amber-50 px-1.5 py-0.5 text-xs font-medium text-amber-600"
+                  >
+                    <Star class="h-3 w-3" />默认
+                  </span>
+                </div>
               <div class="touch-always-visible flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
                 <button
                   v-if="item.kind === 'basic' && !item.is_default"
@@ -696,16 +851,17 @@ onUnmounted(() => window.clearTimeout(searchTimer))
               <span class="truncate text-xs text-zinc-400">
                 {{ item.usage_count ? `已用 ${item.usage_count} 次 · ` : "" }}{{ formatRelativeTime(item.update_time, { suffix: "更新" }) }}
               </span>
-              <button
-                type="button"
-                class="hit-area inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[12px] font-medium text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900"
-                @click="openImport(item)"
-              >
-                <FileDown class="h-3.5 w-3.5" />
-                导入简历
-              </button>
-            </div>
-          </article>
+                <button
+                  type="button"
+                  class="hit-area inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[12px] font-medium text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900"
+                  @click="openImport(item)"
+                >
+                  <FileDown class="h-3.5 w-3.5" />
+                  导入简历
+                </button>
+              </div>
+            </article>
+          </div>
         </div>
       </div>
 
@@ -728,7 +884,7 @@ onUnmounted(() => window.clearTimeout(searchTimer))
     <div class="space-y-3.5">
       <div class="block">
         <span class="mb-1.5 block text-[13px] font-medium text-zinc-600">分类</span>
-        <Select v-model="editor.kind" :options="kindOptions" @change="resetValues" />
+        <Select v-model="editor.kind" :options="kindOptions" @change="handleKindChange" />
         <span v-if="editorKind" class="mt-1 block text-xs text-zinc-400">{{ editorKind.description }}</span>
       </div>
 
@@ -745,7 +901,7 @@ onUnmounted(() => window.clearTimeout(searchTimer))
       <div v-for="field in editorKind?.fields || []" :key="field.key" class="block">
         <span class="mb-1.5 block text-[13px] font-medium text-zinc-600">
           {{ field.label }}<span v-if="field.required" class="ml-0.5 text-red-500">*</span>
-          <span v-if="field.type === 'list' || field.type === 'long_text'" class="ml-1 text-xs font-normal text-zinc-400">（一行一条）</span>
+          <span v-if="field.type === 'list'" class="ml-1 text-xs font-normal text-zinc-400">（一行一条）</span>
         </span>
         <textarea
           v-if="field.type === 'long_text' || field.type === 'list'"
@@ -812,7 +968,7 @@ onUnmounted(() => window.clearTimeout(searchTimer))
   </AppDialog>
 
   <!-- 导入简历 -->
-  <AppDialog v-model:open="importOpen" title="导入到简历" :description="importTarget ? `将「${importTarget.title}」加入简历的${kindLabel(importTarget.kind)}模块。` : ''" max-width-class="max-w-md">
+  <AppDialog v-model:open="importOpen" title="导入到简历" :description="importDialogDescription" max-width-class="max-w-md">
     <div v-if="resumesLoading" class="flex items-center gap-2 text-[13px] text-zinc-500">
       <LoaderCircle class="h-4 w-4 animate-spin" /> 正在读取简历…
     </div>
@@ -822,9 +978,15 @@ onUnmounted(() => window.clearTimeout(searchTimer))
         重新读取
       </button>
     </div>
-    <div v-else class="block">
-      <span class="mb-1.5 block text-[13px] font-medium text-zinc-600">选择简历</span>
-      <Select v-model="importResumeId" :options="resumeOptions" placeholder="选择简历" />
+    <div v-else class="space-y-3">
+      <div class="block">
+        <span class="mb-1.5 block text-[13px] font-medium text-zinc-600">选择简历</span>
+        <Select v-model="importResumeId" :options="resumeOptions" placeholder="选择简历" />
+      </div>
+      <label class="flex cursor-pointer items-center gap-2 text-xs text-zinc-600">
+        <input v-model="openAfterImport" type="checkbox" class="h-3.5 w-3.5 rounded border-zinc-300 accent-zinc-900" />
+        <span>导入后立即前往该简历编辑器</span>
+      </label>
     </div>
     <template #footer>
       <div class="flex justify-end gap-2">
@@ -836,6 +998,16 @@ onUnmounted(() => window.clearTimeout(searchTimer))
       </div>
     </template>
   </AppDialog>
+
+  <ConfirmDialog
+    :open="pendingKindSwitch !== null"
+    title="切换信息分类？"
+    description="切换分类会清空当前表单中已填写的字段内容，确定继续吗？"
+    confirm-text="确认切换"
+    :destructive="false"
+    @update:open="(value) => { if (!value) pendingKindSwitch = null }"
+    @confirm="confirmKindSwitch"
+  />
 
   <ConfirmDialog
     :open="deleteTarget !== null"

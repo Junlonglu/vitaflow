@@ -7,14 +7,18 @@ import AppDialog from "@/components/ui/dialog/AppDialog.vue"
 import { dismissAnnouncementApi, type AnnouncementItem } from "@/api/announcement"
 import { sanitizeRichHtml } from "@/lib/sanitize"
 
-const props = defineProps<{ announcement: AnnouncementItem }>()
+const props = defineProps<{ announcement: AnnouncementItem; preview?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 const router = useRouter()
-const neverShowAgain = ref(false)
+const neverShowAgain = ref(true)
 const closing = ref(false)
 
 async function close() {
   if (closing.value) return
+  if (props.preview) {
+    emit("close")
+    return
+  }
   closing.value = true
   try {
     if (neverShowAgain.value) await dismissAnnouncementApi(props.announcement.id)
@@ -28,6 +32,10 @@ async function close() {
 }
 
 async function goToAllAnnouncements() {
+  if (props.preview) {
+    await close()
+    return
+  }
   await close()
   router.push("/workspace/announcements")
 }
@@ -45,18 +53,18 @@ function formatDate(value?: string) {
     max-width-class="max-w-xl"
     panel-class="max-h-[86vh]"
     header-class="border-b border-zinc-100 px-6 py-5"
-    body-class="announcement-content min-h-0 flex-1 overflow-y-auto px-6 py-5 text-sm leading-7 text-zinc-700 break-words whitespace-pre-wrap"
-    footer-class="flex flex-col gap-4 border-t border-zinc-100 bg-zinc-50 px-6 py-4 sm:flex-row sm:items-center sm:justify-between"
+    body-class="min-h-0 flex-1 overflow-y-auto px-6 py-5 text-sm leading-7 text-zinc-700 break-words whitespace-pre-wrap"
+    :footer-class="preview ? 'flex items-center justify-end border-t border-zinc-100 bg-zinc-50 px-6 py-4' : 'flex flex-col gap-4 border-t border-zinc-100 bg-zinc-50 px-6 py-4 sm:flex-row sm:items-center sm:justify-between'"
     @update:open="close"
   >
     <template #icon>
       <span class="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-white"><Megaphone class="h-4 w-4" /></span>
     </template>
 
-    <div v-html="sanitizeRichHtml(announcement.content)"></div>
+    <div class="announcement-content" v-html="sanitizeRichHtml(announcement.content)"></div>
 
     <template #footer>
-      <label class="group flex cursor-pointer select-none items-center gap-2.5 text-sm font-medium text-zinc-600 transition-colors hover:text-zinc-900">
+      <label v-if="!preview" class="group flex cursor-pointer select-none items-center gap-2.5 text-sm font-medium text-zinc-600 transition-colors hover:text-zinc-900">
         <div class="relative flex h-5 w-5 items-center justify-center rounded-md border border-zinc-300 bg-white transition-colors duration-100 group-hover:border-zinc-400" :class="{ '!border-zinc-900 !bg-zinc-900': neverShowAgain }">
           <Check v-if="neverShowAgain" class="h-3.5 w-3.5 text-white stroke-[3]" />
         </div>
@@ -64,7 +72,7 @@ function formatDate(value?: string) {
         <span>下次不再提示</span>
       </label>
       <div class="flex items-center gap-3">
-        <Button variant="outline" :disabled="closing" @click="goToAllAnnouncements"><History class="h-4 w-4" />全部公告</Button>
+        <Button v-if="!preview" variant="outline" :disabled="closing" @click="goToAllAnnouncements"><History class="h-4 w-4" />全部公告</Button>
         <Button :disabled="closing" @click="close"><Check class="h-4 w-4" />{{ closing ? '处理中…' : '我知道了' }}</Button>
       </div>
     </template>
@@ -72,7 +80,7 @@ function formatDate(value?: string) {
 </template>
 
 <style scoped>
-.announcement-content :deep(h1), .announcement-content :deep(h2), .announcement-content :deep(h3), .announcement-content :deep(h4) { margin: 1em 0 .45em; color: #18181b; font-weight: 700; line-height: 1.35; }
+.announcement-content :deep(h1), .announcement-content :deep(h2), .announcement-content :deep(h3), .announcement-content :deep(h4) { margin: 1em 0 .45em; color: var(--wb-n-900); font-weight: 700; line-height: 1.35; }
 .announcement-content :deep(h1) { font-size: 1.5rem; }
 .announcement-content :deep(h2) { font-size: 1.25rem; }
 .announcement-content :deep(h3) { font-size: 1.1rem; }
@@ -80,7 +88,7 @@ function formatDate(value?: string) {
 .announcement-content :deep(ul), .announcement-content :deep(ol) { margin: .6em 0; padding-left: 1.5rem; }
 .announcement-content :deep(ul) { list-style: disc; }
 .announcement-content :deep(ol) { list-style: decimal; }
-.announcement-content :deep(blockquote) { margin: .8em 0; border-left: 3px solid #d4d4d8; background: #fafafa; padding: .6rem .9rem; color: #52525b; }
+.announcement-content :deep(blockquote) { margin: .8em 0; border-left: 3px solid var(--wb-n-300); background: var(--wb-n-50); padding: .6rem .9rem; color: var(--wb-n-600); }
 .announcement-content :deep(s), .announcement-content :deep(strike), .announcement-content :deep(del), .announcement-content :deep(span[style*="line-through"]) { text-decoration: line-through !important; text-decoration-line: line-through !important; }
 .announcement-content :deep(u) { text-decoration: underline; }
 .announcement-content :deep(b), .announcement-content :deep(strong) { font-weight: bold; }

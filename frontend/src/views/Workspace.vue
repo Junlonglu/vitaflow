@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref } from "vue"
+import { computed, defineAsyncComponent, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import WorkspaceShell from "@/components/layout/WorkspaceShell.vue"
 import WorkspaceHome from "@/components/workspace/WorkspaceHome.vue"
@@ -45,11 +45,19 @@ const panel = computed<"templates" | "library" | "help" | "profile" | "announcem
   return resumeId.value ? "editor" : "home"
 })
 
-// 公告弹窗挂在工作区根部：进入工作区就能看到，但编辑简历时不打断（编辑器里另有 AI 提示位）。
+// 公告弹窗仅在非编辑器、非管理后台真正展示时才请求并记已读，避免用户在编辑器里根本没看到就被标为已读。
 const announcement = ref<AnnouncementItem | null>(null)
-onMounted(async () => {
-  announcement.value = await getCurrentAnnouncementApi().catch(() => null)
-})
+const announcementChecked = ref(false)
+
+watch(
+  panel,
+  async (current) => {
+    if (announcementChecked.value || current === "editor" || current === "admin") return
+    announcementChecked.value = true
+    announcement.value = await getCurrentAnnouncementApi().catch(() => null)
+  },
+  { immediate: true },
+)
 
 // 新简历建好后进对应工作区。先 flushSave：创建弹窗是在编辑器之上打开的，
 // 此时当前简历可能还有防抖中的改动，直接换路由会丢。

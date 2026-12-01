@@ -6,13 +6,14 @@
   <style>
     {% include 'resume/style-base.css' %}
     .portfolio-cards {
-      --ink: #1e293b;
+      --ink: var(--body-font-color);
       --muted: #64748b;
       --soft: #f8fafc;
       --line: #e2e8f0;
       --accent: var(--theme-color);
-      color: var(--ink);
-      background: #ffffff;
+      color: var(--body-font-color);
+      background: {{ config.bg_color or '#ffffff' }};
+      line-height: var(--line-height);
     }
     .portfolio-cards .resume-header {
       position: relative;
@@ -32,7 +33,7 @@
     }
     .portfolio-cards .resume-name {
       margin: 0 0 2mm;
-      color: var(--ink);
+      color: var(--name-font-color);
       font-size: calc(var(--name-font-size) + 6px);
       font-weight: 700;
       line-height: 1.1;
@@ -93,7 +94,7 @@
       box-shadow: 0 1px 3px rgba(0,0,0,0.05);
     }
     .portfolio-cards .section {
-      margin: 0 0 calc(var(--section-margin-bottom) + 4px);
+      margin: var(--section-margin-top) 0 calc(var(--section-margin-bottom) + 4px);
       padding: 0;
       border: none;
       background: transparent;
@@ -107,7 +108,7 @@
       padding: 0;
       border: none;
       background: transparent;
-      color: var(--ink);
+      color: var(--title-font-color);
       font-size: calc(var(--title-font-size) + 1px);
       font-weight: 700;
     }
@@ -150,9 +151,9 @@
       align-items: center;
     }
     .portfolio-cards .item-head strong {
-      font-size: calc(var(--base-font-size) + 1px);
+      font-size: calc(var(--body-font-size) + 1px);
       font-weight: 700;
-      color: var(--ink);
+      color: var(--title-font-color);
     }
     .portfolio-cards .item-head > span {
       background: #f1f5f9;
@@ -186,8 +187,8 @@
       box-shadow: 0 1px 2px rgba(0,0,0,0.02);
     }
     .portfolio-cards .rich-text-body {
-      color: #334155;
-      line-height: 1.6;
+      color: var(--body-font-color);
+      line-height: var(--line-height);
     }
     .portfolio-cards .rich-text-body ul {
       margin: 0;

@@ -56,6 +56,7 @@ from app.services.ai_chat_service import (
     validate_propose_change,
     tool_issue_category,
     known_basics_for_user,
+    library_evidence_for_user,
 )
 from app.services.ai_config_service import (
     get_active_ai_config,
@@ -473,6 +474,40 @@ def _ndjson_stream_response(iterator) -> StreamingResponse:
     )
 
 
+def _format_ndjson_stream_error(
+    exc: Exception,
+    *,
+    context: str,
+    fallback_message: str = "AI 处理失败，请稍后重试",
+) -> str:
+    """将流式生成器内抛出的异常编码为 NDJSON error 行；非调试模式不回显底层异常细节。"""
+    if isinstance(exc, AppException):
+        return json.dumps({"type": "error", "message": exc.message, "code": exc.code}, ensure_ascii=False) + "\n"
+    logger.exception("AI 流式响应失败（%s）", context)
+    if settings.debug_enabled:
+        detail = str(exc).strip()
+        if detail:
+            prefix = fallback_message.removesuffix("，请稍后重试")
+            return json.dumps({"type": "error", "message": f"{prefix}：{detail}"}, ensure_ascii=False) + "\n"
+    return json.dumps({"type": "error", "message": fallback_message}, ensure_ascii=False) + "\n"
+
+
+def _relay_ndjson_events(
+    events,
+    *,
+    context: str,
+    fallback_message: str = "AI 对话处理失败，请稍后重试",
+) -> StreamingResponse:
+    async def iterator():
+        try:
+            async for event in events:
+                yield json.dumps(event, ensure_ascii=False) + "\n"
+        except Exception as exc:  # defensive: never let a relay failure surface as a raw 500
+            yield _format_ndjson_stream_error(exc, context=context, fallback_message=fallback_message)
+
+    return _ndjson_stream_response(iterator())
+
+
 def _ai_service_stream_response(
     user_id: int,
     resume_id: int,
@@ -490,15 +525,11 @@ def _ai_service_stream_response(
     events = stream_ai_service_chat(
         user_id, resume_id, content, attachments, model_config_id, session_id, user_model_id
     )
-
-    async def iterator():
-        try:
-            async for event in events:
-                yield json.dumps(event, ensure_ascii=False) + "\n"
-        except Exception as exc:  # defensive: never let a relay failure surface as a raw 500
-            yield json.dumps({"type": "error", "message": f"AI 对话处理失败：{exc}"}, ensure_ascii=False) + "\n"
-
-    return _ndjson_stream_response(iterator())
+    return _relay_ndjson_events(
+        events,
+        context=f"chat:user={user_id}:resume={resume_id}",
+        fallback_message="AI 对话处理失败，请稍后重试",
+    )
 
 
 def _ai_service_task_stream_response(
@@ -578,8 +609,14 @@ def _ai_service_task_stream_response(
                     yield json.dumps(event, ensure_ascii=False) + "\n"
         except Exception as exc:  # defensive: never let a relay failure surface as a raw 500
             if not finished:
-                finish_ai_task(db, task, "failed", error_message=str(exc) or "AI 调用失败")
-            yield json.dumps({"type": "error", "message": f"AI 任务处理失败：{exc}"}, ensure_ascii=False) + "\n"
+                err_msg = exc.message if isinstance(exc, AppException) else (str(exc) or "AI 调用失败")
+                finish_ai_task(db, task, "failed", error_message=err_msg[:4000])
+                finished = True
+            yield _format_ndjson_stream_error(
+                exc,
+                context=f"task:{task_type}:{task_id}",
+                fallback_message="AI 处理失败，请稍后重试",
+            )
         finally:
             try:
                 if not finished:
@@ -920,14 +957,11 @@ def resume_chat_regenerate_stream(
         user_model_id=payload.user_model_id if payload else None,
     )
 
-    async def iterator():
-        try:
-            async for event in events:
-                yield json.dumps(event, ensure_ascii=False) + "\n"
-        except Exception as exc:  # defensive: never let a relay failure surface as a raw 500
-            yield json.dumps({"type": "error", "message": f"AI 对话处理失败：{exc}"}, ensure_ascii=False) + "\n"
-
-    return _ndjson_stream_response(iterator())
+    return _relay_ndjson_events(
+        events,
+        context=f"regenerate:user={current_user.id}:resume={resume.id}:message={message_id}",
+        fallback_message="AI 对话处理失败，请稍后重试",
+    )
 
 
 @router.post("/resume-chat/{resume_id}/messages/{message_id}/decision")
@@ -999,16 +1033,16 @@ def service_update_resume(
         labels.extend(f"导入信息库：{label}" for label in added)
 
     if payload.updates:
-        history = [
-            {"role": item.role, "content": item.content}
-            for item in list_chat_messages(
-                db, payload.user_id, payload.resume_id, limit=40, session_id=payload.session_id
-            )
-        ]
-        user_message = next(
-            (item["content"] for item in reversed(history) if item.get("role") == "user"),
-            "",
+        chat_rows = list_chat_messages(
+            db, payload.user_id, payload.resume_id, limit=40, session_id=payload.session_id
         )
+        history = [{"role": item.role, "content": item.content} for item in chat_rows]
+        latest_user = next((item for item in reversed(chat_rows) if getattr(item, "role", None) == "user"), None)
+        user_message = (getattr(latest_user, "content", None) or "") if latest_user is not None else ""
+        turn_attachments = [
+            a.model_dump() if hasattr(a, "model_dump") else a
+            for a in (getattr(latest_user, "attachments", None) or [])
+        ]
         merged, suggestions, issue = validate_propose_change(
             data,
             payload.updates,
@@ -1016,6 +1050,8 @@ def service_update_resume(
             user_message,
             search_evidence=get_recent_search_evidence(payload.user_id, payload.resume_id),
             known_basics=known_basics_for_user(db, payload.user_id),
+            attachments=turn_attachments,
+            library_evidence=library_evidence_for_user(db, payload.user_id),
         )
         if issue:
             return success({"ok": False, "category": tool_issue_category(issue), "retryable": False, "reason": issue})
@@ -1254,9 +1290,14 @@ def report_ai_service_usage(
             item.output_tokens,
             estimated=False,
         )
+        display_model_name = (
+            config.name
+            if config
+            else (f"自带 · {item.model.strip()}" if billing_mode == "byok" else ref)
+        )[:120]
         input_data: dict[str, Any] = {
             "model": ref,
-            "model_name": config.name if config else ref,
+            "model_name": display_model_name,
             "pi_model_ref": ref,
             "token_usage": token_usage,
             "billing_override": config.chat_billing_override() if config else None,

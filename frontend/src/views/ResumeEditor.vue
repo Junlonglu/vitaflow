@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from "vue"
+import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import { CheckCircle2, ChevronDown, Download, FileJson, FileText, History, LoaderCircle, PanelLeft, Redo2, Save, Settings, Share2, Sparkles, Trash2, Undo2, X, Edit3, Eye, Pencil, AlertCircle, LayoutTemplate, Menu } from "lucide-vue-next"
+import { CheckCircle2, ChevronDown, Download, FileJson, FileText, History, LoaderCircle, MoreHorizontal, PanelLeft, Redo2, Save, Settings, Share2, Sparkles, Trash2, Undo2, X, Edit3, Eye, Pencil, AlertCircle, LayoutTemplate, Menu } from "lucide-vue-next"
 import Button from "@/components/ui/button/Button.vue"
 import ActionMenu from "@/components/ui/dropdown/ActionMenu.vue"
 import FlowAgentIcon from "@/components/common/FlowAgentIcon.vue"
 import FlowPointIcon from "@/components/ui/FlowPointIcon.vue"
 import ModuleSidebar from "@/components/editor/ModuleSidebar.vue"
-import ResumeFormPanel from "@/components/editor/ResumeFormPanel.vue"
+import ResumeFormPanel, { type SaveToLibraryPayload } from "@/components/editor/ResumeFormPanel.vue"
+import InfoLibraryPickerDialog from "@/components/editor/InfoLibraryPickerDialog.vue"
 import ResumeReviewPanel from "@/components/editor/review/ResumeReviewPanel.vue"
 import StyleSettingsDrawer from "@/components/editor/StyleSettingsDrawer.vue"
 import TemplatePickerDrawer from "@/components/editor/TemplatePickerDrawer.vue"
@@ -19,8 +20,9 @@ import { RESUME_TITLE_MAX } from "@/types/resume"
 import { useChatStore } from "@/stores/chat"
 import { useEditorStore } from "@/stores/editor"
 import { exportJsonApi, exportPdfApi } from "@/api/export"
-import { getFlowPointSummaryApi, type FlowPointSummary, type PendingQuestion, type QuestionAnswer } from "@/api/ai"
-import { duplicateResumeApi } from "@/api/resume"
+import { getFlowPointSummaryApi, type AiChatAttachment, type FlowPointSummary, type PendingQuestion, type QuestionAnswer } from "@/api/ai"
+import { duplicateResumeApi, updateResumeApi } from "@/api/resume"
+import { applyInfoFragmentsApi, createInfoFragmentApi } from "@/api/infoFragment"
 import { listTemplatesApi, type TemplateItem } from "@/api/template"
 import ConfirmDialog from "@/components/ui/dialog/ConfirmDialog.vue"
 import ResumeShareDialog from "@/components/resume/ResumeShareDialog.vue"
@@ -41,6 +43,7 @@ import { useResumeHistory } from "@/composables/useResumeHistory"
 import { useResumePreview } from "@/composables/useResumePreview"
 import { buildSelectedResumeData, diffResume } from "@/utils/aiDiff"
 import { API_BASE_URL, isConflictError } from "@/api/request"
+import { resolveInfoLibraryKind } from "@/lib/infoLibraryMap"
 
 const props = withDefaults(defineProps<{ resumeId?: number }>(), { resumeId: 0 })
 const route = useRoute()
@@ -52,11 +55,81 @@ const chatStore = useChatStore()
 const editor = useEditorStore()
 const showStyle = ref(false)
 const mobileMenuOpen = ref(false)
+const mobileMenuRef = ref<HTMLElement | null>(null)
+const mobileMenuTriggerRef = ref<HTMLElement | null>(null)
 const showTemplateModal = ref(false)
 const templates = ref<TemplateItem[]>([])
+const templatesLoading = ref(false)
+const templatesError = ref("")
 const showDeleteConfirm = ref(false)
 const showShareDialog = ref(false)
 const showVersionDialog = ref(false)
+const infoLibraryPickerOpen = ref(false)
+const infoLibraryPickerSection = ref<{ sectionKey: string; sectionTitle: string; presetType?: string }>({
+  sectionKey: "work",
+  sectionTitle: "工作经历",
+})
+const infoLibraryApplying = ref(false)
+
+function openInfoLibraryImport(payload: { sectionKey: string; sectionTitle: string; presetType?: string }) {
+  infoLibraryPickerSection.value = payload
+  infoLibraryPickerOpen.value = true
+}
+
+async function handleApplyInfoFragments(fragmentIds: number[]) {
+  if (!resumeStore.currentResume || !fragmentIds.length || infoLibraryApplying.value) return
+  if (guardSaveConflict()) return
+  infoLibraryApplying.value = true
+  try {
+    cancelDebouncedSave()
+    flushHistoryCommit()
+    if (!editor.saved) await save({ refreshPreview: false })
+    const result = await applyInfoFragmentsApi(resumeId.value, fragmentIds)
+    await resumeStore.fetchResumeDetail(resumeId.value)
+    saveConflict.value = null
+    commitEditorHistory("从信息库导入")
+    editor.setSaved(true)
+    await refreshPreviewLatest()
+    infoLibraryPickerOpen.value = false
+    showGlobalToast(
+      result.added?.length ? `已导入 ${result.added.length} 条信息到当前简历` : "所选信息已在简历中",
+      "success",
+    )
+  } catch (error: unknown) {
+    showGlobalToast(errorMessage(error, "导入信息失败，请稍后重试"), "error")
+  } finally {
+    infoLibraryApplying.value = false
+  }
+}
+
+async function handleSaveToLibrary(payload: SaveToLibraryPayload) {
+  const kind = resolveInfoLibraryKind(payload.sectionKey, payload.presetType)
+  if (!kind) return
+  const cleanPayload: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(payload.item || {})) {
+    if (key === "id" || (kind === "basic" && (key === "avatar" || key === "field_config" || key === "custom_fields"))) continue
+    cleanPayload[key] = value
+  }
+  const hasContent = Object.values(cleanPayload).some((v) =>
+    Array.isArray(v) ? v.some((x) => String(x || "").trim()) : String(v || "").trim(),
+  )
+  if (!hasContent) {
+    showGlobalToast("当前条目还没有可保存的内容", "error")
+    return
+  }
+  try {
+    await createInfoFragmentApi({ kind, payload: cleanPayload })
+    showGlobalToast("已存入信息库，可在其它简历中一键复用", "success")
+  } catch (error: unknown) {
+    showGlobalToast(errorMessage(error, "存入信息库失败，请稍后重试"), "error")
+  }
+}
+
+async function goToInfoLibraryFromPicker() {
+  infoLibraryPickerOpen.value = false
+  if (!editor.saved && !saveConflict.value) await save({ refreshPreview: false }).catch(() => undefined)
+  router.push("/workspace/info")
+}
 
 function triggerDelete() {
   mobileMenuOpen.value = false
@@ -73,17 +146,23 @@ async function confirmDelete() {
     showGlobalToast("删除成功", "success")
     router.push("/workspace")
   } catch (error) {
-    showGlobalToast("删除失败，请重试")
+    showGlobalToast("删除失败，请重试", "error")
   }
 }
 
 function toggleMobileMenu() {
-  if (showStyle.value || showTemplateModal.value) {
-    showStyle.value = false
-    showTemplateModal.value = false
-    mobileMenuOpen.value = false
-  } else {
-    mobileMenuOpen.value = !mobileMenuOpen.value
+  mobileMenuOpen.value = !mobileMenuOpen.value
+}
+
+async function fetchTemplatesList() {
+  templatesLoading.value = true
+  templatesError.value = ""
+  try {
+    templates.value = await listTemplatesApi()
+  } catch (err: unknown) {
+    templatesError.value = errorMessage(err, "模板列表加载失败，请重试")
+  } finally {
+    templatesLoading.value = false
   }
 }
 
@@ -94,17 +173,21 @@ async function openTemplateModal() {
   }
   showTemplateModal.value = true
   showStyle.value = false
-  if (!templates.value.length) {
-    templates.value = await listTemplatesApi()
+  if (!templates.value.length && !templatesLoading.value) {
+    await fetchTemplatesList()
   }
 }
 async function selectTemplate(templateId: string) {
-  if (resumeStore.currentResume?.template_id === templateId) {
+  if (guardSaveConflict()) return
+  if (resumeStore.currentResume?.template_id === templateId && editor.saved) {
     showTemplateModal.value = false
     return
   }
-  if (resumeStore.templateConfig) {
+  if (resumeStore.templateConfig && resumeStore.currentResume) {
+    const prevTemplateId = resumeStore.currentResume.template_id
+    const prevTemplateConfig = JSON.parse(JSON.stringify(resumeStore.templateConfig))
     resumeStore.templateConfig.template_id = templateId
+    resumeStore.currentResume.template_id = templateId
     const defaults = TEMPLATE_DEFAULTS[templateId]
     if (defaults) {
       resumeStore.templateConfig.theme_color = defaults.theme_color
@@ -113,11 +196,24 @@ async function selectTemplate(templateId: string) {
       resumeStore.templateConfig.header_icon_color = defaults.icon_color
       if (defaults.line_height) resumeStore.templateConfig.line_height = defaults.line_height
     }
+    cancelDebouncedSave()
+    flushHistoryCommit()
     editor.saved = false
-    await save()
+    try {
+      await save()
+      commitEditorHistory("切换模板")
+      showTemplateModal.value = false
+      showGlobalToast("已应用新模板并保存", "success")
+    } catch (err: unknown) {
+      if (resumeStore.currentResume) {
+        resumeStore.currentResume.template_id = prevTemplateId
+        resumeStore.currentResume.template_config = prevTemplateConfig
+      }
+      showGlobalToast(errorMessage(err, "应用模板失败，请重试"), "error")
+    }
+    return
   }
   showTemplateModal.value = false
-  showGlobalToast("已应用新模板并保存", "success")
 }
 type SidePanel = "none" | "style" | "chat" | "outline" | "suggestions" | "global"
 const sidePanel = ref<SidePanel>("chat")
@@ -132,12 +228,13 @@ const flowPointSummary = ref<FlowPointSummary | null>(null)
 // 补充信息对话框（ask_user_questions → pending_questions）
 const questionsDialogOpen = ref(false)
 const questionsDialogList = ref<PendingQuestion[]>([])
-// JD优化链路：确认写入后提供「另存为新简历」
+// JD匹配链路：应用前可选择「应用到当前简历」或「另存为新简历（不改原简历）」
 const saveAsDialogOpen = ref(false)
 const saveAsTitle = ref("")
 const saveAsLoading = ref(false)
 // 「另存为新简历」的幂等键：失败重试复用同一个，不会多出一份副本。
 const saveAsRequestId = ref("")
+const saveAsDraftData = ref<Record<string, any> | null>(null)
 const jdOptimizedMessageId = ref<number | null>(null)
 // 模型选择与能力加载跟首页共用一份（composables/useChatModels.ts），绑定名保持原样。
 const {
@@ -159,21 +256,32 @@ const isMobile = ref(false)
  * 拖拽后的宽度记在 localStorage 里，下次进来沿用；没拖过则跟随窗口宽度保持比例。
  */
 const PANEL_STORAGE_KEY = 'vitaflow_editor_panel_width'
-const PANEL_MIN = 520
+const PANEL_MIN = 400
+const PANEL_DEFAULT_MIN = 520
 const PANEL_MAX = 1000
 const PANEL_RATIO = 0.52
+const PREVIEW_MIN_WIDTH = 380
+const SPLITTER_WIDTH = 16
+
+function maxPanelWidth() {
+  const containerWidth = workspaceRef.value?.clientWidth || Math.max(window.innerWidth - 248, 640)
+  return Math.max(PANEL_MIN, Math.min(PANEL_MAX, containerWidth - PREVIEW_MIN_WIDTH - SPLITTER_WIDTH))
+}
+
+function clampPanelWidth(width: number) {
+  return Math.round(Math.min(Math.max(width, PANEL_MIN), maxPanelWidth()))
+}
 
 function preferredPanelWidth() {
-  // 工作区可用宽度 = 视口 - 侧栏 248 - 拖拽条 16；预览至少保住 380
-  const available = Math.max(window.innerWidth - 264, 640)
-  const maxByPreview = Math.max(available - 380, 380)
-  return Math.round(Math.min(Math.max(available * PANEL_RATIO, PANEL_MIN), PANEL_MAX, maxByPreview))
+  const containerWidth = workspaceRef.value?.clientWidth || Math.max(window.innerWidth - 248, 640)
+  const available = Math.max(containerWidth - SPLITTER_WIDTH, 640)
+  return clampPanelWidth(Math.max(available * PANEL_RATIO, PANEL_DEFAULT_MIN))
 }
 
 function savedPanelWidth() {
   try {
     const raw = Number(localStorage.getItem(PANEL_STORAGE_KEY) || 0)
-    return Number.isFinite(raw) && raw >= PANEL_MIN ? Math.min(raw, PANEL_MAX) : 0
+    return Number.isFinite(raw) && raw >= PANEL_MIN ? clampPanelWidth(raw) : 0
   } catch {
     return 0
   }
@@ -212,21 +320,51 @@ watch(
     if (!el) return
     const ro = new ResizeObserver(([entry]) => {
       applyCompact(entry.contentRect.width < COMPACT_WIDTH)
+      if (!isMobile.value) {
+        const saved = savedPanelWidth()
+        leftPanelWidth.value = saved ? clampPanelWidth(saved) : preferredPanelWidth()
+      }
     })
     ro.observe(el)
     applyCompact(el.clientWidth < COMPACT_WIDTH)
+    if (!isMobile.value) {
+      const saved = savedPanelWidth()
+      leftPanelWidth.value = saved ? clampPanelWidth(saved) : preferredPanelWidth()
+    }
     onCleanup(() => ro.disconnect())
   },
   { immediate: true, flush: "post" },
 )
 
+function handleMobileMenuOutside(event: PointerEvent) {
+  if (!mobileMenuOpen.value) return
+  const target = event.target as Node | null
+  if (!target) return
+  if (mobileMenuRef.value?.contains(target) || mobileMenuTriggerRef.value?.contains(target)) return
+  mobileMenuOpen.value = false
+}
+
+function handleMobileMenuEscape(event: KeyboardEvent) {
+  if (event.key === "Escape" && mobileMenuOpen.value) {
+    event.preventDefault()
+    mobileMenuOpen.value = false
+  }
+}
+
+watch(isMobile, (mobile) => {
+  if (!mobile) mobileMenuOpen.value = false
+})
+
 onMounted(() => {
   leftPanelWidth.value = savedPanelWidth() || preferredPanelWidth()
   resizeHandler = () => {
-    if (!savedPanelWidth()) leftPanelWidth.value = preferredPanelWidth()
+    const saved = savedPanelWidth()
+    leftPanelWidth.value = saved ? clampPanelWidth(saved) : preferredPanelWidth()
   }
   window.addEventListener('resize', resizeHandler)
   window.addEventListener('keydown', handleHistoryShortcut)
+  window.addEventListener('keydown', handleMobileMenuEscape)
+  document.addEventListener('pointerdown', handleMobileMenuOutside)
   document.addEventListener('visibilitychange', refreshPreviewIfDirty)
   // 切到后台先存一次：移动端切走后随时可能被回收，比 pagehide 更早也更可靠。
   document.addEventListener('visibilitychange', handleHideSave)
@@ -239,6 +377,8 @@ onMounted(() => {
 onUnmounted(() => {
   if (resizeHandler) window.removeEventListener('resize', resizeHandler)
   window.removeEventListener('keydown', handleHistoryShortcut)
+  window.removeEventListener('keydown', handleMobileMenuEscape)
+  document.removeEventListener('pointerdown', handleMobileMenuOutside)
   document.removeEventListener('visibilitychange', refreshPreviewIfDirty)
   document.removeEventListener('visibilitychange', handleHideSave)
   window.removeEventListener('pagehide', handlePageHide)
@@ -276,10 +416,7 @@ function startResize(e: MouseEvent) {
       return
     }
     const delta = e.clientX - startX
-    let newWidth = startWidth + delta
-    if (newWidth < 400) newWidth = 400
-    if (newWidth > 1200) newWidth = 1200
-    leftPanelWidth.value = newWidth
+    leftPanelWidth.value = clampPanelWidth(startWidth + delta)
   }
   
   function cleanup(persist: boolean) {
@@ -313,22 +450,7 @@ function startResize(e: MouseEvent) {
 const exportLoading = ref<"" | "pdf" | "json">("")
 const applySuccess = ref(false)
 let applyTimer: ReturnType<typeof setTimeout> | undefined
-let toastTimer: ReturnType<typeof setTimeout> | undefined
 let focusOutTimer: ReturnType<typeof setTimeout> | undefined
-const toastMessage = ref("")
-const toastType = ref<"success" | "error">("success")
-
-function showToast(msg: string, type: "success" | "error" = "success") {
-  toastMessage.value = msg
-  toastType.value = type
-  if (toastTimer) clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => {
-    toastTimer = undefined
-    if (toastMessage.value === msg) {
-      toastMessage.value = ""
-    }
-  }, 3000)
-}
 let saveDebounceTimer: ReturnType<typeof setTimeout> | undefined
 let saveChain: Promise<unknown> = Promise.resolve()
 const resumeId = computed(() => props.resumeId || Number(route.params.id))
@@ -345,23 +467,27 @@ const {
   redoLastChange,
   handleHistoryShortcut,
   markChanged,
-} = useResumeHistory({ save, cancelDebouncedSave, debouncedSave })
+} = useResumeHistory({ save: () => save().catch(() => undefined), cancelDebouncedSave, debouncedSave })
 
 /**
  * 对话回合（发送/重新生成/确认修改/清空）全部收在 composable 里：
  * 原来 send 与 regenerate 各复制了一份流式处理，约 100 行重复。
  * 这里只负责把「页面侧的业务动作」注入进去，绑定名保持原样以便模板不动。
  */
+const chatPanelRef = ref<InstanceType<typeof ResumeAiChatPanel> | null>(null)
+
 const {
   messages: chatMessages,
   loading: chatLoading,
   loaded: chatLoaded,
   error: chatError,
+  insufficientPointsMessage,
   decisionLoadingId: chatDecisionLoadingId,
   sessionSwitchLock,
   load: loadChatMessages,
   send: sendChatMessage,
   regenerate: regenerateChatMessage,
+  stopTurn: stopChatTurn,
   decide: resolveChatDecision,
   clear: clearChatMessages,
   startNewSession: startNewChatSession,
@@ -373,11 +499,16 @@ const {
   userModelId: effectiveUserModelId,
   ensureReady: async () => {
     if (!resumeStore.currentResume) return false
+    if (guardSaveConflict()) return false
     if (!aiCapabilityLoaded.value) await loadAiCapability()
     return true
   },
   flushHistory: flushHistoryCommit,
   beforeRequest: async () => {
+    if (saveConflict.value) {
+      showGlobalToast(CONFLICT_GUARD_MESSAGE, "error")
+      throw new Error(CONFLICT_GUARD_MESSAGE)
+    }
     if (!editor.saved) await save({ refreshPreview: false })
   },
   applyResumeSnapshot: async () => {
@@ -425,6 +556,9 @@ const {
   onTurnEnd: () => {
     getFlowPointSummaryApi().then((data) => (flowPointSummary.value = data)).catch(() => null)
   },
+  onRestoreDraft: (content, attachments) => {
+    chatPanelRef.value?.restoreDraft(content, attachments)
+  },
   onDecisionApplied: (message, action, response) => {
     if (action !== "apply") return
     if (!response?.resume_data) {
@@ -435,8 +569,6 @@ const {
     if (!resumeStore.resumeData?.layout.section_order.includes(editor.currentSection)) editor.setCurrentSection("basics")
     if (jdOptimizedMessageId.value !== null && Number(message.id) === jdOptimizedMessageId.value) {
       jdOptimizedMessageId.value = null
-      saveAsTitle.value = `${resumeStore.currentResume?.title || "简历"} · JD优化`
-      saveAsDialogOpen.value = true
     }
   },
 })
@@ -447,6 +579,11 @@ const {
   previewScale,
   previewAutoFit,
   zoomPreview,
+  previewMode,
+  setPreviewMode,
+  pdfPreviewLoading,
+  pdfPreviewError,
+  refreshPreviewPdf,
   previewRefreshing,
   refreshPreviewLatest,
   refreshPreviewIfDirty,
@@ -461,6 +598,7 @@ const {
   toggleAllReviewChanges,
   updateReviewOverride,
   resetReviewOverride,
+  buildSelectedSnapshot,
   applySelectedReviewChanges,
   dismissReview,
   goToReviewMode,
@@ -473,8 +611,51 @@ const {
   applyDecision: resolveChatDecision,
   onReviewModeRequested: () => {
     mainMode.value = "edit"
+    if (isMobile.value) mobileTab.value = "edit"
+  },
+  beforePdfPreview: async () => {
+    cancelDebouncedSave()
+    if (saveConflict.value) throw new Error(CONFLICT_GUARD_MESSAGE)
+    if (!editor.saved) await save({ refreshPreview: false })
   },
 })
+
+const pendingIsJdMatch = computed(() => {
+  const target = pendingReviewMessage.value
+  if (!target?.optimized_resume_data) return false
+  if (jdOptimizedMessageId.value !== null && Number(target.id) === jdOptimizedMessageId.value) return true
+  const idx = chatMessages.value.findIndex((item) => item.id === target.id)
+  for (let i = idx - 1; i >= 0; i--) {
+    const prev = chatMessages.value[i]
+    if (prev.role === "user") {
+      const text = (prev.content || "").trim()
+      return text.startsWith("/JD匹配") || text.startsWith("/JD优化")
+    }
+  }
+  return false
+})
+
+function openSaveAsWithSnapshot(snapshot: Record<string, any> | null) {
+  if (!snapshot) return
+  saveAsDraftData.value = snapshot
+  saveAsRequestId.value = ""
+  saveAsTitle.value = `${resumeStore.currentResume?.title || "简历"} · JD匹配`
+  saveAsDialogOpen.value = true
+}
+
+function openSaveAsFromReview() {
+  openSaveAsWithSnapshot(buildSelectedSnapshot())
+}
+
+function openSaveAsFromChat(message: { optimized_resume_data?: any }) {
+  const current = resumeStore.resumeData
+  const optimized = message?.optimized_resume_data
+  if (!current || !optimized) return
+  const sections = diffResume(current, optimized)
+  const allIds = sections.flatMap((section) => section.changes.map((change) => change.id))
+  const merged = buildSelectedResumeData(current, optimized, allIds, sections)
+  openSaveAsWithSnapshot(merged)
+}
 
 /** 审阅台的「放弃」= 拒掉这次提案（沿用对话卡片的决策链路）。 */
 function discardReview() {
@@ -500,10 +681,19 @@ onMounted(async () => {
   await sendInitialPrompt()
 })
 
+async function handleSendChatMessage(content: string, attachments: AiChatAttachment[] = []) {
+  if (guardSaveConflict()) {
+    chatPanelRef.value?.restoreDraft(content, attachments)
+    return
+  }
+  await sendChatMessage(content, attachments)
+}
+
 async function loadResumeEditor() {
   try {
     await resumeStore.fetchResumeDetail(resumeId.value)
-    // 重新加载就是「以服务端为准」，之前那条冲突横幅自然失效。
+    // 重新加载就是「以服务端为准」，重置保存态并清除上一份简历遗留的冲突横幅。
+    editor.setSaved(true)
     saveConflict.value = null
     if (!resumeStore.currentResume?.resume_data.layout.section_order.includes(editor.currentSection)) {
       editor.setCurrentSection("basics")
@@ -514,12 +704,9 @@ async function loadResumeEditor() {
       if (!chatLoaded.value) loadChatMessages()
       if (!aiCapabilityLoaded.value) loadAiCapability()
     }
-    if (window.innerWidth < 768) {
-      editor.setPreviewScale(Number(((window.innerWidth - 32) / 794).toFixed(2)))
-    }
   } catch (error: unknown) {
     console.error("Failed to load resume:", error)
-    showToast("简历不存在或无权限访问", "error")
+    showGlobalToast("简历不存在或无权限访问", "error")
     router.replace("/workspace")
   }
 }
@@ -539,7 +726,6 @@ watch(resumeId, async (newId, oldId) => {
 onBeforeUnmount(() => {
   activeResizeCleanup?.()
   if (applyTimer) clearTimeout(applyTimer)
-  if (toastTimer) clearTimeout(toastTimer)
   if (focusOutTimer) clearTimeout(focusOutTimer)
   // 路由守卫已经 flush 过时这里是空操作；非路由卸载（父级 v-if 切换、切简历换
   // key）拦不到守卫，必须在销毁前把改动送出去。Vue 不等 onBeforeUnmount 的
@@ -552,15 +738,23 @@ onBeforeUnmount(() => {
 })
 
 // 侧栏切换会话：只换消息数组，不重挂整个编辑器。流式回合进行中不允许切走，
-// 否则增量事件会写进另一条会话的气泡里。
+// 否则增量事件会写进另一条会话的气泡里。必须先拦 chatLoading 再看内部建会话锁。
+let revertingSession = false
 watch(activeSessionId, async (next, prev) => {
+  if (revertingSession) return
   if (!next || next === prev) return
-  if (sessionSwitchLock.value) return
   if (chatLoading.value) {
-    chatStore.setActiveSession(resumeId.value, prev ?? null)
-    showGlobalToast("正在回复中，稍后再切换对话", "error")
+    revertingSession = true
+    try {
+      chatStore.setActiveSession(resumeId.value, prev ?? null)
+      showGlobalToast("正在回复中，请先停止或等待回复完成后再切换对话", "error")
+    } finally {
+      await nextTick()
+      revertingSession = false
+    }
     return
   }
+  if (sessionSwitchLock.value) return
   await loadChatMessages()
 })
 
@@ -590,7 +784,14 @@ function contentFingerprint(resume: ResumeItem) {
  * 处理原则是**不静默覆盖**：暂停自动保存，把「载入最新版 / 保留我的版本」
  * 交给用户选。自动重试会在两边都持续编辑时打成 409 风暴。
  */
+const CONFLICT_GUARD_MESSAGE = "请先处理顶部的保存冲突后再操作"
 const saveConflict = ref<{ latestRevision: number | null; message: string } | null>(null)
+
+function guardSaveConflict(): boolean {
+  if (!saveConflict.value) return false
+  showGlobalToast(CONFLICT_GUARD_MESSAGE, "error")
+  return true
+}
 
 /**
  * 保存请求体。
@@ -619,8 +820,8 @@ function buildSavePayload(resume: ResumeItem, options: { expectRevision?: boolea
 async function performSave(options: { refreshPreview?: boolean; force?: boolean } = {}) {
   if (!resumeStore.currentResume) return
   const { refreshPreview = true, force = false } = options
-  // 冲突未解决时不自动重试：用户还在两边编辑的话，每 1.5s 撞一次 409。
-  if (saveConflict.value && !force) return
+  // 冲突未解决时不自动重试：抛错而非静默成功，避免调用方误以为已落库。
+  if (saveConflict.value && !force) throw new Error(CONFLICT_GUARD_MESSAGE)
   const target = resumeStore.currentResume
   const targetId = target.id
   // 模板选择器只改 template_config，落库前把 template_id 对齐，避免两个字段各说各话。
@@ -667,11 +868,11 @@ async function loadLatestResumeFromServer() {
     await resumeStore.fetchResumeDetail(resumeId.value)
     commitEditorHistory("载入最新版本")
     editor.setSaved(true)
-    editor.saveError = false
     saveConflict.value = null
     if (!resumeStore.resumeData?.layout.section_order.includes(editor.currentSection)) {
       editor.setCurrentSection("basics")
     }
+    await refreshPreviewLatest()
     showGlobalToast("已载入最新版本", "success")
   } catch {
     showGlobalToast("载入最新版本失败，请刷新页面重试", "error")
@@ -690,25 +891,33 @@ function keepLocalResume() {
 }
 
 async function saveAndGoToAiRecords() {
-  await save({ refreshPreview: false })
-  router.push("/workspace/ai-records")
+  mobileMenuOpen.value = false
+  if (guardSaveConflict()) return
+  try {
+    if (!editor.saved) await save({ refreshPreview: false })
+    router.push("/workspace/ai-records")
+  } catch {
+    showGlobalToast("保存简历失败，请稍后重试", "error")
+  }
 }
 
 async function openShareDialog() {
   mobileMenuOpen.value = false
+  if (guardSaveConflict()) return
   try {
-    await save({ refreshPreview: false })
+    if (!editor.saved) await save({ refreshPreview: false })
     showShareDialog.value = true
   } catch {
     showGlobalToast("保存简历失败，请稍后重试", "error")
   }
 }
 
-/** 版本面板里的对比基于「已保存的内容」，所以打开前先落库，避免拿草稿当基准。 */
+/** 版本面板里的对比基于「已保存的内容」，仅在有未保存改动时先落库，避免多余 PUT。 */
 async function openVersionDialog() {
   mobileMenuOpen.value = false
+  if (guardSaveConflict()) return
   try {
-    await save({ refreshPreview: false })
+    if (!editor.saved) await save({ refreshPreview: false })
     showVersionDialog.value = true
   } catch {
     showGlobalToast("保存简历失败，请稍后重试", "error")
@@ -747,13 +956,84 @@ function setResumeLanguage(language: "zh-CN" | "en") {
 }
 
 async function resetStyleChanged() {
+  if (guardSaveConflict()) return
   markChanged("恢复默认样式")
   cancelDebouncedSave()
   flushHistoryCommit()
   try {
     await save()
   } catch (error: unknown) {
-    showToast(errorMessage(error, "保存默认样式失败"), "error")
+    showGlobalToast(errorMessage(error, "保存默认样式失败"), "error")
+  }
+}
+
+async function fitOnePageLayout() {
+  if (guardSaveConflict()) return
+  const cfg = resumeStore.templateConfig as Record<string, any> | undefined
+  if (!cfg) return
+  const applyPreset = (preset: Record<string, number>) => {
+    let changed = false
+    for (const [key, target] of Object.entries(preset)) {
+      const current = Number(cfg[key] ?? target)
+      if (Number.isFinite(current) && current > target) {
+        cfg[key] = target
+        changed = true
+      }
+    }
+    return changed
+  }
+  const compactPreset: Record<string, number> = {
+    line_height: 1.38,
+    body_font_size: 12,
+    name_font_size: 24,
+    title_font_size: 15,
+    page_margin_top: 10,
+    page_margin_bottom: 10,
+    page_margin_left: 13,
+    page_margin_right: 13,
+    next_page_margin_top: 10,
+    next_page_margin_bottom: 10,
+    section_margin_top: 6,
+    section_margin_bottom: 6,
+    section_title_margin_bottom: 4,
+  }
+  const tightPreset: Record<string, number> = {
+    line_height: 1.25,
+    body_font_size: 11,
+    name_font_size: 22,
+    title_font_size: 14,
+    page_margin_top: 8,
+    page_margin_bottom: 8,
+    page_margin_left: 10,
+    page_margin_right: 10,
+    next_page_margin_top: 8,
+    next_page_margin_bottom: 8,
+    section_margin_top: 4,
+    section_margin_bottom: 4,
+    section_title_margin_bottom: 3,
+  }
+  let tier: "compact" | "tight" | "none" = "none"
+  if (applyPreset(compactPreset)) tier = "compact"
+  else if (applyPreset(tightPreset)) tier = "tight"
+
+  if (tier === "none") {
+    showGlobalToast("已收紧至推荐极限，建议精简部分正文或使用 Flow Agent 润色压缩", "success", 4000)
+    return
+  }
+  markChanged("一键适配一页")
+  cancelDebouncedSave()
+  flushHistoryCommit()
+  try {
+    await save()
+    showGlobalToast(
+      tier === "compact"
+        ? "已收紧行高与页边距（可 Ctrl+Z 撤销）；如仍超页可再次点击进一步收紧"
+        : "已切换至紧凑一页排版（可 Ctrl+Z 撤销）",
+      "success",
+      4000,
+    )
+  } catch (error: unknown) {
+    showGlobalToast(errorMessage(error, "保存排版设置失败"), "error")
   }
 }
 
@@ -791,6 +1071,7 @@ const exportMenuItems = [
 /** 两种格式都要先落库：导出的是「已保存」的简历，不是编辑器内存里的草稿。 */
 async function runExport(kind: "pdf" | "json") {
   if (exportLoading.value) return
+  if (guardSaveConflict()) return
   exportLoading.value = kind
   try {
     if (!editor.saved) await save({ refreshPreview: false })
@@ -798,7 +1079,7 @@ async function runExport(kind: "pdf" | "json") {
     if (kind === "pdf") await exportPdfApi(resumeId.value, title)
     else await exportJsonApi(resumeId.value, title)
   } catch (error: unknown) {
-    showToast(errorMessage(error, kind === "pdf" ? "PDF 导出失败" : "JSON 导出失败"), "error")
+    showGlobalToast(errorMessage(error, kind === "pdf" ? "PDF 导出失败" : "JSON 导出失败"), "error")
   } finally {
     exportLoading.value = ""
   }
@@ -828,6 +1109,14 @@ function handleAnswerQuestions(message: any) {
   questionsDialogOpen.value = true
 }
 
+const moreActionItems = [
+  { key: "delete", label: "删除当前简历", icon: Trash2, danger: true },
+]
+
+function handleMoreActionSelect(key: string) {
+  if (key === "delete") triggerDelete()
+}
+
 async function confirmSaveAsNewResume(title: string) {
   if (saveAsLoading.value) return
   saveAsLoading.value = true
@@ -837,11 +1126,24 @@ async function confirmSaveAsNewResume(title: string) {
     const created = (await duplicateResumeApi(resumeId.value, {
       title,
       request_id: saveAsRequestId.value,
-    })) as any
+    })) as ResumeItem
+    const current = resumeStore.currentResume
+    if (saveAsDraftData.value && current) {
+      await updateResumeApi(created.id, {
+        title,
+        language: current.language,
+        template_id: current.template_config.template_id,
+        template_config: current.template_config,
+        resume_data: saveAsDraftData.value as any,
+      })
+    }
     saveAsRequestId.value = ""
+    saveAsDraftData.value = null
     saveAsDialogOpen.value = false
     jdOptimizedMessageId.value = null
-    showGlobalToast("已另存为新简历", "success")
+    dismissReview()
+    await resumeStore.fetchResumeList().catch(() => null)
+    showGlobalToast("已另存为新简历，原简历保持不变", "success")
     router.push(`/workspace/${created.id}`)
   } catch (error: unknown) {
     showGlobalToast(errorMessage(error, "另存失败，请重试"), "error")
@@ -865,11 +1167,11 @@ function handleFocusOut(event: Event) {
     if (focusOutTimer) clearTimeout(focusOutTimer)
     focusOutTimer = setTimeout(() => {
       focusOutTimer = undefined
-      if (!editor.saved) {
+      if (!saveConflict.value && !editor.saved && !editor.saving) {
         cancelDebouncedSave()
         void save().catch(() => undefined)
       }
-    }, 50)
+    }, 450)
   }
 }
 
@@ -916,11 +1218,10 @@ function handlePageHide() {
 }
 
 /**
- * 冲突未解决时拦一下关页/刷新：此时自动保存是停的，用户直接关掉会丢掉
- * 本地改动，而界面上只有一条横幅，很容易被忽略。
+ * 有未保存改动、保存失败或写入冲突时拦一下关页/刷新，避免用户直接关掉丢稿。
  */
 function handleBeforeUnload(event: BeforeUnloadEvent) {
-  if (!saveConflict.value) return
+  if (!saveConflict.value && !editor.saveError && editor.saved) return
   event.preventDefault()
   event.returnValue = ""
 }
@@ -937,10 +1238,12 @@ async function sendInitialPrompt() {
   // 交接只读一次：读完即删，刷新页面不会重复发送。
   const handoff = takeChatHandoff()
   const text = (handoff?.prompt || queryText || "").trim()
-  if (!text || initialPromptSent.value) return
+  const attachments = handoff?.attachments || []
+  if ((!text && !attachments.length) || initialPromptSent.value) return
   initialPromptSent.value = true
   if (raw) await router.replace({ path: route.path, query: {} })
   mainMode.value = "ai"
+  mobileTab.value = "ai"
   if (sidePanel.value !== "chat") sidePanel.value = "chat"
   if (!chatLoaded.value) await loadChatMessages()
   if (!aiCapabilityLoaded.value) await loadAiCapability()
@@ -948,7 +1251,7 @@ async function sendInitialPrompt() {
   if (handoff?.modelKey && modelChoices.value.some((item) => item.value === handoff.modelKey)) {
     selectedChatModelKey.value = handoff.modelKey
   }
-  await sendChatMessage(text, handoff?.attachments || [])
+  await sendChatMessage(text, attachments)
 }
 </script>
 
@@ -973,10 +1276,28 @@ async function sendInitialPrompt() {
           />
           <Pencil class="absolute right-1.5 md:right-2.5 h-3.5 w-3.5 text-zinc-400 pointer-events-none opacity-40 transition-opacity group-hover:opacity-100 peer-focus:opacity-0" />
         </div>
-        <div class="flex shrink-0 items-center gap-1 md:gap-1.5 text-xs font-medium transition-colors whitespace-nowrap" :class="editor.saving ? 'text-amber-500' : editor.saveError ? 'text-red-500' : 'text-zinc-500'">
-          <Save v-if="editor.saving" class="h-3 w-3 md:h-3.5 md:w-3.5 animate-pulse shrink-0" /> 
-          <CheckCircle2 v-else class="h-3 w-3 md:h-3.5 md:w-3.5 shrink-0" :class="editor.saveError ? 'text-red-500' : 'text-emerald-500'" />
-          <span class="hidden sm:inline">{{ editor.saving ? '保存中...' : editor.saveError ? '保存失败' : '已自动保存' }}</span>
+        <button
+          v-if="editor.saveError"
+          type="button"
+          class="flex shrink-0 items-center gap-1 md:gap-1.5 rounded-md px-1.5 py-0.5 text-xs font-medium text-red-600 transition-colors hover:bg-red-50 whitespace-nowrap"
+          title="点击重试保存"
+          @click="save().catch(() => undefined)"
+        >
+          <AlertCircle class="h-3.5 w-3.5 shrink-0" />
+          <span class="hidden sm:inline">保存失败，点击重试</span>
+        </button>
+        <div
+          v-else
+          class="flex shrink-0 items-center gap-1 md:gap-1.5 text-xs font-medium transition-colors whitespace-nowrap"
+          :class="editor.saving || saveConflict || !editor.saved ? 'text-amber-600' : 'text-zinc-500'"
+        >
+          <Save v-if="editor.saving" class="h-3 w-3 md:h-3.5 md:w-3.5 animate-pulse shrink-0" />
+          <AlertCircle v-else-if="saveConflict" class="h-3 w-3 md:h-3.5 md:w-3.5 shrink-0" />
+          <span v-else-if="!editor.saved" class="h-2 w-2 rounded-full bg-amber-500 shrink-0" aria-hidden="true"></span>
+          <CheckCircle2 v-else class="h-3 w-3 md:h-3.5 md:w-3.5 shrink-0 text-emerald-500" />
+          <span class="hidden sm:inline">
+            {{ editor.saving ? "保存中..." : saveConflict ? "保存已暂停（存在冲突）" : !editor.saved ? "有未保存改动" : "已自动保存" }}
+          </span>
         </div>
       </div>
       
@@ -1011,15 +1332,16 @@ async function sendInitialPrompt() {
         <button
           v-if="flowPointSummary && !isMobile"
           type="button"
-          class="flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 active:scale-95"
-          :aria-label="`Flow Points 余额 ${flowPointSummary.balance}，前往兑换`"
+          class="flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 active:scale-95 tabular-nums"
+          :title="`Flow Points 余额 ${flowPointSummary.balance} 点，点击查看明细与兑换`"
+          :aria-label="`Flow Points 余额 ${flowPointSummary.balance} 点，前往兑换`"
           @click="saveAndGoToAiRecords"
         >
           <FlowPointIcon class="h-4 w-4 text-zinc-700" />
-          <span>{{ flowPointSummary.balance }}</span>
+          <span>{{ Number(flowPointSummary.balance).toLocaleString("zh-CN", { maximumFractionDigits: 1 }) }} 点</span>
         </button>
 
-        <div v-if="!isMobile" class="h-6 w-[1px] bg-zinc-200 mx-0.5 md:mx-1"></div>
+        <div v-if="flowPointSummary && !isMobile" class="h-6 w-[1px] bg-zinc-200 mx-0.5 md:mx-1"></div>
 
         <!-- Desktop Action Buttons -->
         <!-- 版本放这一组：原来贴在撤销/重做旁边，三个圆形箭头挨在一起，用户找不到 -->
@@ -1028,7 +1350,7 @@ async function sendInitialPrompt() {
             <LayoutTemplate class="h-4 w-4 shrink-0" /> <span>模板</span>
           </Button>
           <Button size="sm" variant="outline" class="flex h-9 shrink-0 items-center justify-center border-zinc-200 px-3 text-[13px] font-medium text-zinc-600 hover:bg-wb-hover hover:text-zinc-900" @click="openStylePanel">
-            <Settings class="h-4 w-4 shrink-0" /> <span>设置</span>
+            <Settings class="h-4 w-4 shrink-0" /> <span>样式</span>
           </Button>
           <Button size="sm" variant="outline" class="flex h-9 shrink-0 items-center justify-center border-zinc-200 px-3 text-[13px] font-medium text-zinc-600 hover:bg-wb-hover hover:text-zinc-900" title="版本历史" aria-label="版本历史" @click="openVersionDialog">
             <History class="h-4 w-4 shrink-0" /> <span class="hidden xl:inline">版本</span>
@@ -1046,24 +1368,34 @@ async function sendInitialPrompt() {
               </Button>
             </template>
           </ActionMenu>
+          <ActionMenu :items="moreActionItems" @select="handleMoreActionSelect">
+            <template #trigger>
+              <Button size="icon" variant="ghost" class="h-9 w-9 shrink-0 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900" aria-label="更多操作" aria-haspopup="menu">
+                <MoreHorizontal class="h-4 w-4" />
+              </Button>
+            </template>
+          </ActionMenu>
         </div>
 
         <!-- Mobile Hamburger Button -->
         <button 
           v-if="isMobile"
+          ref="mobileMenuTriggerRef"
+          type="button"
           @click="toggleMobileMenu" 
           class="p-2 rounded-lg text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 focus:outline-none transition-colors"
-          aria-label="Toggle Mobile Menu"
+          :aria-expanded="mobileMenuOpen"
+          aria-label="更多操作"
         >
-          <Menu v-if="!mobileMenuOpen && !showStyle && !showTemplateModal" class="h-5 w-5" />
+          <Menu v-if="!mobileMenuOpen" class="h-5 w-5" />
           <X v-else class="h-5 w-5" />
         </button>
       </div>
 
       <!-- Mobile Dropdown Menu -->
       <Transition name="modal-fade">
-        <div v-if="isMobile && mobileMenuOpen" class="absolute top-[calc(100%_-_4px)] right-2 z-popover w-40 space-y-0.5 rounded-xl border border-zinc-200 bg-white p-1.5 shadow-wb-popup">
-          <div v-if="flowPointSummary" class="flex items-center justify-between px-2.5 py-2 rounded-xl bg-zinc-100/70 text-zinc-700 text-xs font-medium mb-1 cursor-pointer hover:bg-zinc-200/50 transition-colors" @click="saveAndGoToAiRecords">
+        <div v-if="isMobile && mobileMenuOpen" ref="mobileMenuRef" class="absolute top-[calc(100%_-_4px)] right-2 z-popover w-40 space-y-0.5 rounded-xl border border-zinc-200 bg-white p-1.5 shadow-wb-popup">
+          <div v-if="flowPointSummary" class="flex items-center justify-between px-2.5 py-2 rounded-lg bg-zinc-100/70 text-zinc-700 text-xs font-medium mb-1 cursor-pointer hover:bg-zinc-200/50 transition-colors" @click="saveAndGoToAiRecords">
             <div class="flex items-center gap-1.5">
               <FlowPointIcon class="h-3.5 w-3.5 text-zinc-600" />
               <span>余额</span>
@@ -1071,42 +1403,48 @@ async function sendInitialPrompt() {
             <span class="font-semibold text-zinc-900">{{ flowPointSummary.balance }}</span>
           </div>
           <button 
-            class="flex items-center w-full gap-2 px-2.5 py-2 rounded-xl text-zinc-700 hover:bg-zinc-100 transition-colors text-xs font-medium"
+            type="button"
+            class="flex items-center w-full gap-2 px-2.5 py-2 rounded-lg text-zinc-700 hover:bg-zinc-100 transition-colors text-xs font-medium"
             @click="mobileMenuOpen = false; openTemplateModal()"
           >
             <LayoutTemplate class="h-3.5 w-3.5 text-zinc-500" />
             <span>模板</span>
           </button>
           <button 
-            class="flex items-center w-full gap-2 px-2.5 py-2 rounded-xl text-zinc-700 hover:bg-zinc-100 transition-colors text-xs font-medium"
+            type="button"
+            class="flex items-center w-full gap-2 px-2.5 py-2 rounded-lg text-zinc-700 hover:bg-zinc-100 transition-colors text-xs font-medium"
             @click="mobileMenuOpen = false; openStylePanel()"
           >
             <Settings class="h-4 w-4 text-zinc-500" />
-            <span>设置</span>
+            <span>样式</span>
           </button>
           <button
-            class="flex items-center w-full gap-2 px-2.5 py-2 rounded-xl text-zinc-700 hover:bg-zinc-100 transition-colors text-xs font-medium"
+            type="button"
+            class="flex items-center w-full gap-2 px-2.5 py-2 rounded-lg text-zinc-700 hover:bg-zinc-100 transition-colors text-xs font-medium"
             @click="openVersionDialog"
           >
             <History class="h-4 w-4 text-zinc-500" />
             <span>版本历史</span>
           </button>
           <button
-            class="flex items-center w-full gap-2 px-2.5 py-2 rounded-xl text-zinc-700 hover:bg-zinc-100 transition-colors text-xs font-medium"
+            type="button"
+            class="flex items-center w-full gap-2 px-2.5 py-2 rounded-lg text-zinc-700 hover:bg-zinc-100 transition-colors text-xs font-medium"
             @click="openShareDialog"
           >
             <Share2 class="h-4 w-4 text-zinc-500" />
             <span>分享</span>
           </button>
           <button 
-            class="flex items-center w-full gap-2 px-2.5 py-2 rounded-xl text-red-600 hover:bg-red-50 transition-colors text-xs font-medium"
+            type="button"
+            class="flex items-center w-full gap-2 px-2.5 py-2 rounded-lg text-red-600 hover:bg-red-50 transition-colors text-xs font-medium"
             @click="triggerDelete"
           >
             <Trash2 class="h-4 w-4 text-red-500" />
-            <span>删除</span>
+            <span>删除当前简历</span>
           </button>
           <button 
-            class="flex items-center justify-center w-full gap-2 px-4 py-2.5 rounded-xl bg-wb-primary text-white hover:bg-wb-primary-hover transition active:scale-95 text-xs font-medium mt-2"
+            type="button"
+            class="flex items-center justify-center w-full gap-2 px-4 py-2.5 rounded-lg bg-wb-primary text-white hover:bg-wb-primary-hover transition active:scale-95 text-xs font-medium mt-2"
             :disabled="!!exportLoading"
             @click="mobileMenuOpen = false; runExport('pdf')"
           >
@@ -1114,7 +1452,8 @@ async function sendInitialPrompt() {
             <span>导出 PDF</span>
           </button>
           <button
-            class="flex items-center justify-center w-full gap-2 px-4 py-2.5 rounded-xl border border-zinc-200 text-zinc-700 hover:bg-wb-hover transition active:scale-95 text-xs font-medium"
+            type="button"
+            class="flex items-center justify-center w-full gap-2 px-4 py-2.5 rounded-lg border border-zinc-200 text-zinc-700 hover:bg-wb-hover transition active:scale-95 text-xs font-medium"
             :disabled="!!exportLoading"
             @click="mobileMenuOpen = false; runExport('json')"
           >
@@ -1182,12 +1521,14 @@ async function sendInitialPrompt() {
               :overrides="reviewOverrides"
               :optimized-data="pendingReviewMessage?.optimized_resume_data"
               :applying="chatDecisionLoadingId === pendingReviewMessage?.id"
+              :show-save-as="pendingIsJdMatch"
               @toggle="toggleReviewChange"
               @toggle-section="toggleReviewSection"
               @toggle-all="toggleAllReviewChanges"
               @edit="updateReviewOverride"
               @reset="resetReviewOverride"
               @apply="applySelectedReviewChanges"
+              @save-as="openSaveAsFromReview"
               @discard="discardReview"
               @exit="dismissReview"
             />
@@ -1220,6 +1561,8 @@ async function sendInitialPrompt() {
                 :show-style="false"
                 :is-wide="isWide"
                 @change="markChanged"
+                @open-library-import="openInfoLibraryImport"
+                @save-to-library="handleSaveToLibrary"
               />
             </template>
           </div>
@@ -1227,7 +1570,33 @@ async function sendInitialPrompt() {
           <!-- AI Workbench Mode -->
           <div v-show="mainMode === 'ai'" class="flex flex-col flex-1 min-h-0 overflow-hidden bg-white">
             <div class="relative min-h-0 flex-1 overflow-hidden p-0 md:p-0">
-                <ResumeAiChatPanel v-if="sidePanel === 'chat'" key="chat" v-model:selected-model-id="selectedChatModelKey" :chat-models="chatModels" :model-choices="modelChoices" :messages="chatMessages" :loading="chatLoading" :error="chatError" :decision-loading-id="chatDecisionLoadingId" :active="mainMode === 'ai' && sidePanel === 'chat'" :supports-multimodal="supportsChatImages" @send="sendChatMessage" @regenerate="regenerateChatMessage" @clear="clearChatMessages" @new-session="startNewChatSession" @confirm="resolveChatDecision($event, 'apply')" @reject="resolveChatDecision($event, 'reject')" @answer-questions="handleAnswerQuestions" @review="goToReviewMode" />
+                <ResumeAiChatPanel
+                  v-if="sidePanel === 'chat'"
+                  ref="chatPanelRef"
+                  key="chat"
+                  v-model:selected-model-id="selectedChatModelKey"
+                  :chat-models="chatModels"
+                  :model-choices="modelChoices"
+                  :messages="chatMessages"
+                  :loading="chatLoading"
+                  :error="chatError"
+                  :insufficient-points-message="insufficientPointsMessage"
+                  :decision-loading-id="chatDecisionLoadingId"
+                  :jd-message-id="jdOptimizedMessageId"
+                  :active="mainMode === 'ai' && sidePanel === 'chat'"
+                  :supports-multimodal="supportsChatImages"
+                  @send="handleSendChatMessage"
+                  @cancel="stopChatTurn"
+                  @regenerate="regenerateChatMessage"
+                  @clear="clearChatMessages"
+                  @new-session="startNewChatSession"
+                  @confirm="resolveChatDecision($event, 'apply')"
+                  @save-as="openSaveAsFromChat"
+                  @reject="resolveChatDecision($event, 'reject')"
+                  @answer-questions="handleAnswerQuestions"
+                  @dismiss-points-warning="insufficientPointsMessage = ''"
+                  @review="goToReviewMode"
+                />
             </div>
           </div>
         </div>
@@ -1245,9 +1614,51 @@ async function sendInitialPrompt() {
 
         <!-- Preview Canvas -->
         <div ref="previewPaneRef" :class="['relative flex-1 bg-zinc-100/50 flex-col overflow-hidden', mobileTab === 'preview' ? 'flex' : (isMobile ? 'hidden' : 'flex')]">
-          <A4Preview class="flex-1" :html="resumeStore.previewHtml" :scale="previewScale" :auto-fit="previewAutoFit" @zoom-in="zoomPreview(0.05)" @zoom-out="zoomPreview(-0.05)" @fit="editor.fitPreviewWidth()" />
-          <div v-if="previewRefreshing" class="pointer-events-none absolute right-5 top-16 rounded-md border border-zinc-200/80 bg-white px-2.5 py-1 text-xs font-medium text-zinc-500">
-            预览更新中
+          <div
+            v-if="reviewActive && pendingReviewMessage"
+            role="status"
+            class="flex shrink-0 flex-wrap items-center gap-2 border-b border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-800"
+          >
+            <Sparkles class="h-3.5 w-3.5 shrink-0 text-amber-600" />
+            <span class="min-w-0 flex-1 font-medium">
+              {{ previewMode === "pdf" ? "PDF 精确预览展示的是已保存简历（不含未应用的 AI 建议；切回 HTML 实时可查看建议效果）" : "正在预览 AI 建议（尚未写入简历；此时导出仍为原保存版本）" }}
+            </span>
+            <button
+              type="button"
+              class="rounded-md bg-white px-2.5 py-1 font-medium text-zinc-800 ring-1 ring-zinc-200 transition-colors hover:bg-zinc-100"
+              @click="goToReviewMode"
+            >
+              逐条审阅
+            </button>
+            <button
+              type="button"
+              class="rounded-md bg-zinc-900 px-2.5 py-1 font-medium text-white transition-colors hover:bg-zinc-800 disabled:opacity-50"
+              :disabled="chatDecisionLoadingId === pendingReviewMessage.id || !selectedDiffIds.length"
+              @click="applySelectedReviewChanges"
+            >
+              应用修改
+            </button>
+          </div>
+          <A4Preview
+            class="flex-1"
+            :html="resumeStore.previewHtml"
+            :pdf-blob="resumeStore.previewPdfBlob"
+            :scale="previewScale"
+            :auto-fit="previewAutoFit"
+            :mode="previewMode"
+            :show-mode-toggle="true"
+            :show-one-page-fit="true"
+            :pdf-loading="pdfPreviewLoading"
+            :pdf-error="pdfPreviewError"
+            @zoom-in="zoomPreview(0.05)"
+            @zoom-out="zoomPreview(-0.05)"
+            @fit="editor.fitPreviewWidth()"
+            @update:mode="setPreviewMode"
+            @refresh-pdf="refreshPreviewPdf(true)"
+            @fit-one-page="fitOnePageLayout"
+          />
+          <div v-if="(previewMode === 'html' && previewRefreshing) || (previewMode === 'pdf' && pdfPreviewLoading && resumeStore.previewPdfBlob)" class="pointer-events-none absolute right-5 top-16 rounded-md border border-zinc-200/80 bg-white px-2.5 py-1 text-xs font-medium text-zinc-500">
+            {{ previewMode === "pdf" ? "精确 PDF 更新中" : "预览更新中" }}
           </div>
         </div>
       </div>
@@ -1266,6 +1677,7 @@ async function sendInitialPrompt() {
         @set-language="setResumeLanguage"
         @change="markChanged"
         @reset-default="resetStyleChanged"
+        @fit-one-page="fitOnePageLayout"
       />
 
       <Transition name="apply-success">
@@ -1283,9 +1695,12 @@ async function sendInitialPrompt() {
       <TemplatePickerDrawer
         :open="showTemplateModal"
         :templates="templates"
+        :loading="templatesLoading"
+        :error="templatesError"
         :current-template-id="resumeStore.currentResume?.template_id"
         @close="showTemplateModal = false"
         @select="selectTemplate"
+        @retry="fetchTemplatesList"
       />
     </div>
 
@@ -1327,17 +1742,6 @@ async function sendInitialPrompt() {
         </button>
       </div>
     </div>
-
-    <!-- Toast Notification -->
-    <Teleport to="body">
-      <Transition name="toast-slide">
-        <div v-if="toastMessage" class="fixed bottom-10 left-1/2 z-toast flex w-max max-w-[90vw] -translate-x-1/2 items-center gap-2 rounded-lg bg-zinc-900 px-4 py-2.5 text-[13px] font-medium text-white shadow-wb-popup">
-          <CheckCircle2 v-if="toastType === 'success'" class="h-4 w-4 shrink-0 text-emerald-400" />
-          <AlertCircle v-else-if="toastType === 'error'" class="h-4 w-4 shrink-0 text-red-400" />
-          <span class="break-words">{{ toastMessage }}</span>
-        </div>
-      </Transition>
-    </Teleport>
 
     <Transition name="export-fade">
       <!-- 只有 PDF 需要全屏等待（Chromium 渲染可能几秒）；JSON 是毫秒级序列化，
@@ -1382,6 +1786,15 @@ async function sendInitialPrompt() {
 
     <QuestionDialog :open="questionsDialogOpen" :questions="questionsDialogList" @close="questionsDialogOpen = false" @submit="submitQuestionAnswers" />
     <SaveAsResumeDialog :open="saveAsDialogOpen" :default-title="saveAsTitle" :loading="saveAsLoading" @close="saveAsDialogOpen = false" @confirm="confirmSaveAsNewResume" />
+    <InfoLibraryPickerDialog
+      v-model:open="infoLibraryPickerOpen"
+      :section-key="infoLibraryPickerSection.sectionKey"
+      :section-title="infoLibraryPickerSection.sectionTitle"
+      :preset-type="infoLibraryPickerSection.presetType"
+      :applying="infoLibraryApplying"
+      @apply="handleApplyInfoFragments"
+      @manage="goToInfoLibraryFromPicker"
+    />
   </div>
   <div v-else class="flex h-full w-full flex-col items-center justify-center bg-zinc-50">
     <div class="h-8 w-8 animate-spin rounded-full border-4 border-zinc-200 border-t-zinc-900 mb-4"></div>
@@ -1444,17 +1857,4 @@ async function sendInitialPrompt() {
   .workspace-surface { transition-duration: 0.01ms !important; }
   .apply-success-ring { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
 }
-</style>
-
-<style>
-.toast-slide-enter-active,
-.toast-slide-leave-active {
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-}
-.toast-slide-enter-from,
-.toast-slide-leave-to {
-  opacity: 0;
-  transform: translate(-50%, 20px) scale(0.95);
-}
-
 </style>

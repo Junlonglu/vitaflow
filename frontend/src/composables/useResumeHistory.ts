@@ -95,8 +95,18 @@ export function useResumeHistory(options: ResumeHistoryOptions) {
     await restoreHistorySnapshot(editor.takeRedoSnapshot())
   }
 
+  function isEditableTarget(target: EventTarget | null) {
+    const element = target as HTMLElement | null
+    if (!element) return false
+    if (element.tagName === "INPUT" || element.tagName === "TEXTAREA" || element.isContentEditable) return true
+    if (element.closest?.("input, textarea, [contenteditable='true'], [role='dialog']")) return true
+    return false
+  }
+
   function handleHistoryShortcut(event: KeyboardEvent) {
     if (!(event.metaKey || event.ctrlKey) || event.altKey) return
+    // 焦点在任意输入框、富文本、AI 对话框或弹窗内时，把 Ctrl+Z/Y 留给原生文本撤销，绝不静默回滚简历。
+    if (isEditableTarget(event.target)) return
     const key = event.key.toLowerCase()
     const wantsUndo = key === "z" && !event.shiftKey
     const wantsRedo = (key === "z" && event.shiftKey) || (key === "y" && !event.shiftKey)

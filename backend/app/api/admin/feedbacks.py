@@ -12,6 +12,7 @@ from app.core.response import success
 from app.core.security import get_current_admin
 from app.models.ai_config import UserFeedback
 from app.models.user import User
+from app.services.admin_audit_service import record_admin_audit
 from app.services.email_service import send_feedback_result_email
 from app.services.rich_text_service import sanitize_rich_text_html
 from app.api.admin.common import page_data
@@ -86,32 +87,79 @@ def feedbacks(
 
 
 @router.patch("/feedbacks/{feedback_id}")
-def update_feedback(feedback_id: int, payload: FeedbackStatusUpdate, db: Session = Depends(get_db)):
+def update_feedback(
+    feedback_id: int,
+    payload: FeedbackStatusUpdate,
+    admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
     item = db.get(UserFeedback, feedback_id)
     if not item:
         raise AppException("反馈不存在", 404)
+    before_state = {"status": item.status, "admin_note": item.admin_note, "admin_reply": item.admin_reply}
     apply_feedback_update(item, payload)
     db.add(item)
+    record_admin_audit(
+        db,
+        admin,
+        "feedback.update",
+        "feedback",
+        target_id=item.id,
+        summary=f"更新反馈 #{item.id} 状态为 {item.status}",
+        before=before_state,
+        after={"status": item.status, "admin_note": item.admin_note, "admin_reply": item.admin_reply},
+    )
     db.commit()
     db.refresh(item)
     return success(feedback_update_data(item), "反馈状态已更新")
 
 
 @router.post("/feedbacks/{feedback_id}/send-email")
-def send_feedback_email(feedback_id: int, payload: FeedbackStatusUpdate, db: Session = Depends(get_db)):
+def send_feedback_email(
+    feedback_id: int,
+    payload: FeedbackStatusUpdate,
+    admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
     item = db.get(UserFeedback, feedback_id)
     if not item:
         raise AppException("反馈不存在", 404)
     user = db.get(User, item.user_id)
     if not user:
         raise AppException("反馈用户不存在", 404)
+    before_state = {"status": item.status, "admin_reply": item.admin_reply}
     apply_feedback_update(item, payload)
     if not item.admin_reply:
         raise AppException("请先填写用户可见回复", 400)
     db.add(item)
+    record_admin_audit(
+        db,
+        admin,
+        "feedback.update",
+        "feedback",
+        target_id=item.id,
+        summary=f"更新反馈 #{item.id} 状态为 {item.status}",
+        before=before_state,
+        after={"status": item.status, "admin_note": item.admin_note, "admin_reply": item.admin_reply},
+    )
     db.commit()
     db.refresh(item)
-    send_feedback_result_email(user.email, item, user)
+    user_email = user.email
+    target_id = item.id
+    after_status = item.status
+    after_reply = item.admin_reply
+    send_feedback_result_email(user_email, item, user)
     data = feedback_update_data(item)
+    record_admin_audit(
+        db,
+        admin,
+        "feedback.send_email",
+        "feedback",
+        target_id=target_id,
+        summary=f"向 {user_email} 发送反馈 #{target_id} 处理结果邮件",
+        before=before_state,
+        after={"status": after_status, "admin_reply": after_reply, "email": user_email},
+        commit=True,
+    )
     data["email_sent"] = True
     return success(data, "处理结果邮件已发送")

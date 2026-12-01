@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue"
-import { Check, ChevronRight, FileUp, FolderUp, KeyRound, LoaderCircle, Pencil, Plus, Search, Sparkles, Star, Trash2, Upload, X } from "lucide-vue-next"
+import { AlertTriangle, Check, ChevronRight, FileText, FileUp, FolderUp, KeyRound, LoaderCircle, Pencil, Plus, Search, Sparkles, Star, Trash2, Upload, X } from "lucide-vue-next"
 import WorkspacePage from "@/components/workspace/WorkspacePage.vue"
 import TrustSecurityPanel from "@/components/workspace/TrustSecurityPanel.vue"
 import AppDialog from "@/components/ui/dialog/AppDialog.vue"
@@ -47,8 +47,17 @@ import {
   type UserSkillInput,
 } from "@/api/userAi"
 import { showGlobalToast } from "@/utils/toast"
+import { syncPreferredUserModel } from "@/composables/useChatModels"
 
 const MAX_MODELS = 10
+const MAX_SKILL_INSTRUCTIONS = 8000
+const SKILL_TEMPLATE_SNIPPET = `## 目标
+帮助求职者用 STAR 法则重写工作和项目经历，并突出可量化结果。
+
+## 规则
+1. 保留所有真实公司、职位和时间线，不虚构未提及的数据。
+2. 每条重点 bullet 控制在 1-2 句，优先以强动词开头。
+3. 如缺少关键指标，优先提出具体追问而不是猜测数字。`
 /** 与后端 UserAiCredentialIn 的上下界一致：models.dev 给的最大输出常远超它，必须夹住。 */
 const MIN_CONTEXT = 1024
 const MAX_CONTEXT = 2_000_000
@@ -84,7 +93,14 @@ const selectedReasoningHint = computed(() => {
 const saving = ref(false)
 const testing = ref(false)
 const testResult = ref<CredentialTestResult | null>(null)
+const isTestWarning = computed(() => {
+  const result = testResult.value
+  if (!result || !result.ok) return false
+  if (/模型列表里没有|未在|未找到|不支持|注意|警告|未能确认|无法确认/.test(result.detail || "")) return true
+  return Boolean(result.models.length && form.value.model && !result.models.includes(form.value.model.trim()))
+})
 const showKey = ref(false)
+const showSkillFormatTip = ref(false)
 const deleteModelTarget = ref<UserAiCredential | null>(null)
 
 // 接入方式：选服务商 → 地址自动带出来 → 填密钥 → 拉上游列表挑模型。
@@ -119,10 +135,13 @@ const modelNotInList = computed(
   () => Boolean(remoteModels.value.length && form.value.model) && !currentModel.value,
 )
 
-// 地址变了，上一家拉到的列表就不再适用——留着会把 A 家的模型配到 B 家的地址上
+// 地址变了，上一家拉到的列表和测试结果就不再适用——留着会把 A 家的模型配到 B 家的地址上
 watch(
   () => form.value.base_url,
   () => {
+    testSeq += 1
+    testing.value = false
+    testResult.value = null
     remoteModels.value = []
     remoteError.value = ""
     remoteQuery.value = ""
@@ -158,6 +177,7 @@ function clampNumber(value: number, min: number, max: number) {
 }
 
 let remoteSeq = 0
+let testSeq = 0
 
 async function loadRemoteModels() {
   const baseUrl = form.value.base_url.trim()
@@ -238,6 +258,7 @@ async function clearAllKeys() {
   try {
     const result = await clearUserAiKeysApi()
     applyModelList(await listUserAiModelsApi())
+    syncPreferredUserModel(null)
     closeModelEditor()
     await loadTrustPanel()
     showGlobalToast(`已清除 ${result.removed} 条模型配置及密钥`)
@@ -292,6 +313,8 @@ function openModelEditor(model: UserAiCredential | null = null) {
     showGlobalToast(`最多保存 ${MAX_MODELS} 个模型配置`, "error")
     return
   }
+  testSeq += 1
+  testing.value = false
   editingModel.value = model
   form.value = model ? toInput(model) : { ...DEFAULT_MODEL, is_default: models.value.length === 0 }
   testResult.value = null
@@ -302,6 +325,8 @@ function openModelEditor(model: UserAiCredential | null = null) {
 
 function closeModelEditor() {
   remoteSeq += 1
+  testSeq += 1
+  testing.value = false
   modelEditorOpen.value = false
   editingModel.value = null
   form.value = { ...DEFAULT_MODEL }
@@ -353,7 +378,11 @@ async function saveModel() {
       const created = await createUserAiModelApi(payload)
       models.value = [...models.value, created]
     }
-    applyModelList(await listUserAiModelsApi())
+    const latestList = await listUserAiModelsApi()
+    applyModelList(latestList)
+    if (payload.is_default && payload.enabled && latestList.default_id) {
+      syncPreferredUserModel(latestList.default_id)
+    }
     closeModelEditor()
     void loadTrustPanel()
     showGlobalToast(isEdit ? "模型配置已保存" : "模型配置已添加")
@@ -367,19 +396,26 @@ async function saveModel() {
 async function testModel() {
   const payload = validateForm()
   if (!payload) return
+  const seq = ++testSeq
   testing.value = true
   testResult.value = null
   try {
     const probe = { base_url: payload.base_url, model: payload.model, api_key: payload.api_key }
-    testResult.value = editingModel.value
+    const result = editingModel.value
       ? await testUserAiModelApi(editingModel.value.id, probe)
       : await testUnsavedModelApi(probe)
-    showGlobalToast(testResult.value.detail, testResult.value.ok ? "success" : "error")
+    if (seq !== testSeq) return
+    testResult.value = result
+    showGlobalToast(
+      result.detail,
+      !result.ok ? "error" : isTestWarning.value ? undefined : "success",
+    )
     void loadTrustPanel()
   } catch (error) {
+    if (seq !== testSeq) return
     showGlobalToast(errorMessage(error, "测试连接失败"), "error")
   } finally {
-    testing.value = false
+    if (seq === testSeq) testing.value = false
   }
 }
 
@@ -400,8 +436,14 @@ async function removeModel() {
 }
 
 async function setDefault(model: UserAiCredential) {
+  if (!model.enabled) {
+    showGlobalToast("请先启用该模型后再设为默认", "error")
+    return
+  }
   try {
-    applyModelList(await setDefaultUserAiModelApi(model.id))
+    const next = await setDefaultUserAiModelApi(model.id)
+    applyModelList(next)
+    syncPreferredUserModel(model.id)
     showGlobalToast(`已将「${model.provider_label}」设为默认`)
     void loadTrustPanel()
   } catch (error) {
@@ -411,9 +453,13 @@ async function setDefault(model: UserAiCredential) {
 
 async function toggleModel(model: UserAiCredential, enabled: boolean) {
   try {
-    const updated = await updateUserAiModelApi(model.id, toInput(model, { enabled }))
+    const updated = await updateUserAiModelApi(model.id, toInput(model, { enabled, is_default: enabled ? model.is_default : false }))
     models.value = models.value.map((item) => (item.id === updated.id ? updated : item))
-    if (!enabled && defaultModelId.value === model.id) applyModelList(await listUserAiModelsApi())
+    if (!enabled && defaultModelId.value === model.id) {
+      const next = await listUserAiModelsApi()
+      applyModelList(next)
+      syncPreferredUserModel(next.default_id)
+    }
   } catch (error) {
     showGlobalToast(errorMessage(error, "切换状态失败"), "error")
   }
@@ -430,6 +476,10 @@ function openSkillDialog(skill: UserSkill | null = null) {
 async function saveSkill() {
   if (!skillForm.value.name.trim() || !skillForm.value.instructions.trim()) {
     showGlobalToast("请填写技能名称与指令内容", "error")
+    return
+  }
+  if (skillForm.value.instructions.trim().length > MAX_SKILL_INSTRUCTIONS) {
+    showGlobalToast(`技能指令不能超过 ${MAX_SKILL_INSTRUCTIONS} 字`, "error")
     return
   }
   skillSaving.value = true
@@ -572,7 +622,15 @@ async function handleSkillFolder(event: Event) {
                 </div>
                 <p class="mt-0.5 truncate text-[12px] text-zinc-500">{{ item.base_url }}</p>
               </div>
-              <button v-if="!item.is_default" type="button" class="grid h-8 w-8 place-items-center rounded-lg text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-900" :aria-label="`设为默认模型 ${item.provider_label}`" @click="setDefault(item)">
+              <button
+                v-if="!item.is_default"
+                type="button"
+                class="grid h-8 w-8 place-items-center rounded-lg text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-900 disabled:cursor-not-allowed disabled:opacity-35"
+                :disabled="!item.enabled"
+                :title="item.enabled ? '设为默认模型' : '请先启用该模型再设为默认'"
+                :aria-label="`设为默认模型 ${item.provider_label}`"
+                @click="setDefault(item)"
+              >
                 <Star class="h-3.5 w-3.5" />
               </button>
               <Switch :model-value="item.enabled" :aria-label="`${item.enabled ? '停用' : '启用'}模型 ${item.provider_label}`" @update:model-value="(value) => toggleModel(item, value)" />
@@ -742,18 +800,37 @@ async function handleSkillFolder(event: Event) {
                 支持图片输入
               </label>
               <label class="flex items-center gap-2 text-[13px] text-zinc-700">
-                <Switch :model-value="form.is_default" aria-label="设为默认模型" @update:model-value="(value) => (form.is_default = value)" />
+                <Switch
+                  :model-value="form.is_default"
+                  aria-label="设为默认模型"
+                  @update:model-value="(value) => { form.is_default = value; if (value) form.enabled = true }"
+                />
                 设为默认模型
               </label>
               <label class="flex items-center gap-2 text-[13px] text-zinc-700">
-                <Switch :model-value="form.enabled" aria-label="启用该模型" @update:model-value="(value) => (form.enabled = value)" />
+                <Switch
+                  :model-value="form.enabled"
+                  aria-label="启用该模型"
+                  @update:model-value="(value) => { form.enabled = value; if (!value) form.is_default = false }"
+                />
                 启用该模型
               </label>
             </div>
 
-            <div v-if="testResult" class="mt-4 flex items-start gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-2.5 text-[13px] leading-relaxed" :class="testResult.ok ? 'text-zinc-700' : 'text-red-600'">
-              <Check v-if="testResult.ok" class="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              <X v-else class="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <div
+              v-if="testResult"
+              class="mt-4 flex items-start gap-2 rounded-lg border px-3 py-2.5 text-[13px] leading-relaxed"
+              :class="
+                !testResult.ok
+                  ? 'border-red-200 bg-red-50/70 text-red-600'
+                  : isTestWarning
+                    ? 'border-amber-200 bg-amber-50/70 text-amber-800'
+                    : 'border-emerald-200 bg-emerald-50/60 text-emerald-800'
+              "
+            >
+              <AlertTriangle v-if="isTestWarning" class="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              <Check v-else-if="testResult.ok" class="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+              <X v-else class="mt-0.5 h-4 w-4 shrink-0 text-red-500" />
               <div class="min-w-0">
                 <span>{{ testResult.detail }}</span>
                 <div v-if="testResult.models.length" class="mt-1.5 flex flex-wrap gap-1.5">
@@ -804,9 +881,28 @@ async function handleSkillFolder(event: Event) {
               </Button>
             </div>
           </div>
-          <p class="mt-2 text-[13px] leading-relaxed text-zinc-500">
-            启用后在每轮对话中追加给 Agent。
-          </p>
+          <div class="mt-2 flex flex-wrap items-center justify-between gap-2">
+            <p class="text-[13px] leading-relaxed text-zinc-500">
+              启用后在每轮对话中追加给 Agent；支持单个 Markdown/TXT 文件或包含 <code class="rounded bg-zinc-100 px-1 py-0.5 font-mono text-xs text-zinc-700">SKILL.md</code> 的 ZIP / 文件夹。
+            </p>
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-900"
+              @click="showSkillFormatTip = !showSkillFormatTip"
+            >
+              <FileText class="h-3.5 w-3.5" />
+              {{ showSkillFormatTip ? "收起格式示例" : "查看 SKILL.md 示例" }}
+            </button>
+          </div>
+          <pre
+            v-if="showSkillFormatTip"
+            class="mt-2.5 overflow-x-auto rounded-lg border border-zinc-200 bg-zinc-50 p-3 font-mono text-xs leading-relaxed text-zinc-600"
+          >---
+name: 量化成果改写
+description: 用 STAR 法则补充可核验的数据指标
+---
+1. 保留真实公司与时间线，不编造业务数据。
+2. 每条项目成果尽量补充规模、耗时或转化率指标。</pre>
 
           <div v-if="!skills.length" class="mt-5 rounded-xl border border-dashed border-zinc-200 px-4 py-10 text-center">
             <p class="text-[13px] text-zinc-500">还没有自定义技能</p>
@@ -854,8 +950,25 @@ async function handleSkillFolder(event: Event) {
           <input v-model="skillForm.description" type="text" placeholder="一句话描述这个技能做什么" aria-label="技能描述" class="h-9 w-full rounded-lg border border-zinc-200 px-3 text-[13px] outline-none focus:border-zinc-500" />
         </label>
         <label class="block">
-          <span class="mb-1.5 block text-[12px] font-medium text-zinc-700">指令内容</span>
-          <textarea v-model="skillForm.instructions" rows="8" placeholder="用 Markdown 写清楚规则，例如：每条工作经历都补充一个可核验的数字…" aria-label="技能指令内容" class="w-full resize-y rounded-lg border border-zinc-200 px-3 py-2 text-[13px] leading-relaxed outline-none focus:border-zinc-500"></textarea>
+          <span class="mb-1.5 flex items-center justify-between gap-2 text-[12px] font-medium text-zinc-700">
+            <span>指令内容</span>
+            <span class="flex items-center gap-2 font-normal">
+              <button
+                type="button"
+                class="text-xs text-zinc-500 underline-offset-2 transition-colors hover:text-zinc-900 hover:underline"
+                @click.prevent="skillForm.instructions = skillForm.instructions.trim() ? `${skillForm.instructions.trim()}\n\n${SKILL_TEMPLATE_SNIPPET}` : SKILL_TEMPLATE_SNIPPET"
+              >
+                插入示例模板
+              </button>
+              <span
+                class="tabular-nums text-xs"
+                :class="skillForm.instructions.length > MAX_SKILL_INSTRUCTIONS ? 'font-medium text-red-600' : skillForm.instructions.length >= 7000 ? 'text-amber-600' : 'text-zinc-400'"
+              >
+                {{ skillForm.instructions.length }} / {{ MAX_SKILL_INSTRUCTIONS }}
+              </span>
+            </span>
+          </span>
+          <textarea v-model="skillForm.instructions" rows="8" :maxlength="MAX_SKILL_INSTRUCTIONS" placeholder="用 Markdown 写清楚规则，例如：每条工作经历都补充一个可核验的数字…" aria-label="技能指令内容" class="w-full resize-y rounded-lg border border-zinc-200 px-3 py-2 text-[13px] leading-relaxed outline-none focus:border-zinc-500"></textarea>
         </label>
         <label class="flex items-center gap-2 text-[13px] text-zinc-700">
           <Switch :model-value="skillForm.enabled" aria-label="启用该技能" @update:model-value="(value) => (skillForm.enabled = value)" />

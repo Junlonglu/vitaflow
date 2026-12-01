@@ -6,19 +6,26 @@ import AdminChart from "@/components/admin/AdminChart.vue"
 import DashboardCard from "./DashboardCard.vue"
 import { buildDailyTrendOption, buildHourlyActivityOption } from "./dashboardChartOptions"
 import { formatBytes, formatNumber } from "@/utils/adminFormat"
+import { useTheme } from "@/composables/useTheme"
 
 const props = defineProps<{ dashboard: DashboardData }>()
+const { resolved: theme } = useTheme()
 
-const dailyOption = computed(() =>
-  buildDailyTrendOption(props.dashboard.daily, [
-    { key: "users", name: "新增用户", color: "#18181b" },
-    { key: "resumes", name: "新建简历", color: "#3b82f6" },
-    { key: "exports", name: "文件导出", color: "#10b981" },
-  ]),
-)
+const dailyOption = computed(() => {
+  const dark = theme.value === "dark"
+  return buildDailyTrendOption(
+    props.dashboard.daily,
+    [
+      { key: "users", name: "新增用户", color: dark ? "#e4e4e7" : "#18181b" },
+      { key: "resumes", name: "新建简历", color: "#3b82f6" },
+      { key: "exports", name: "文件导出", color: "#10b981" },
+    ],
+    dark,
+  )
+})
 
 const hourlyItems = computed(() => props.dashboard.hourly_activity || [])
-const hourlyOption = computed(() => buildHourlyActivityOption(hourlyItems.value))
+const hourlyOption = computed(() => buildHourlyActivityOption(hourlyItems.value, theme.value === "dark"))
 
 const hasDaily = computed(() => props.dashboard.daily.some((day) => day.users || day.resumes || day.exports))
 

@@ -21,6 +21,7 @@ const props = defineProps<{
   /** AI 提案的整份数据，微调时取这一条的结构化原值 */
   optimizedData: unknown
   applying?: boolean
+  showSaveAs?: boolean
 }>()
 const emit = defineEmits<{
   toggle: [id: string]
@@ -29,6 +30,7 @@ const emit = defineEmits<{
   edit: [id: string, payload: unknown]
   reset: [id: string]
   apply: []
+  "save-as": []
   discard: []
   exit: []
 }>()
@@ -105,8 +107,10 @@ const openUnchanged = ref<Record<string, boolean>>({})
       :section-count="props.sections.length"
       :all-selected="allSelected"
       :applying="props.applying"
+      :show-save-as="props.showSaveAs"
       @toggle-all="emit('toggle-all')"
       @apply="emit('apply')"
+      @save-as="emit('save-as')"
       @discard="emit('discard')"
       @exit="emit('exit')"
     />

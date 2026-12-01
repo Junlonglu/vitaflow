@@ -20,8 +20,26 @@ const dimensionItems = [
   { value: "model", label: "按模型" },
 ]
 
+type ModelSortKey = "total" | "points_used" | "tokens"
+const modelSortKey = ref<ModelSortKey>("total")
+const modelSortOrder = ref<"desc" | "asc">("desc")
+
+function toggleModelSort(key: ModelSortKey) {
+  if (modelSortKey.value === key) {
+    modelSortOrder.value = modelSortOrder.value === "desc" ? "asc" : "desc"
+  } else {
+    modelSortKey.value = key
+    modelSortOrder.value = "desc"
+  }
+}
+
 const economics = computed(() => props.dashboard.economics)
-const modelRows = computed(() => props.dashboard.model_breakdown || [])
+const modelRows = computed(() => {
+  const factor = modelSortOrder.value === "asc" ? 1 : -1
+  return [...(props.dashboard.model_breakdown || [])].sort(
+    (left, right) => (Number(left[modelSortKey.value] || 0) - Number(right[modelSortKey.value] || 0)) * factor,
+  )
+})
 
 // 四张卡都必须是「本周期」口径。原来「消耗点数」的备注写「今日 N」，和旁边同窗口的
 // 成本、收入并排放着会被读成矛盾，改为窗口内调用次数。
@@ -79,9 +97,15 @@ const summary = computed(() => [
           <thead>
             <tr class="border-b border-zinc-100 text-xs text-zinc-500">
               <th class="py-2 text-left font-medium">模型</th>
-              <th class="py-2 text-right font-medium">调用</th>
-              <th class="py-2 text-right font-medium">点数</th>
-              <th class="py-2 text-right font-medium">Token（入 / 出）</th>
+              <th class="cursor-pointer select-none py-2 text-right font-medium" :class="modelSortKey === 'total' ? 'text-zinc-700' : ''" @click="toggleModelSort('total')">
+                调用 <span v-if="modelSortKey === 'total'" class="text-zinc-400">{{ modelSortOrder === "asc" ? "↑" : "↓" }}</span>
+              </th>
+              <th class="cursor-pointer select-none py-2 text-right font-medium" :class="modelSortKey === 'points_used' ? 'text-zinc-700' : ''" @click="toggleModelSort('points_used')">
+                点数 <span v-if="modelSortKey === 'points_used'" class="text-zinc-400">{{ modelSortOrder === "asc" ? "↑" : "↓" }}</span>
+              </th>
+              <th class="cursor-pointer select-none py-2 text-right font-medium" :class="modelSortKey === 'tokens' ? 'text-zinc-700' : ''" @click="toggleModelSort('tokens')">
+                Token（入 / 出） <span v-if="modelSortKey === 'tokens'" class="text-zinc-400">{{ modelSortOrder === "asc" ? "↑" : "↓" }}</span>
+              </th>
             </tr>
           </thead>
           <tbody>

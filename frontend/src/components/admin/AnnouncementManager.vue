@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { errorMessage } from "@/utils/errorText"
-import { onMounted, ref } from "vue"
-import { Edit3, Eye, Megaphone, Plus, Trash2, X } from "lucide-vue-next"
+import { onMounted, ref, watch } from "vue"
+import { Edit3, Eye, Megaphone, Plus, Trash2 } from "lucide-vue-next"
+import AppDialog from "@/components/ui/dialog/AppDialog.vue"
 import Button from "@/components/ui/button/Button.vue"
 import Select from "@/components/ui/select/Select.vue"
 import ConfirmDialog from "@/components/ui/dialog/ConfirmDialog.vue"
@@ -15,12 +16,17 @@ import {
 import { ADMIN_PAGE_SIZE_DEFAULT } from "@/utils/adminFormat"
 import { showGlobalToast } from "@/utils/toast"
 
+const props = defineProps<{ refreshToken?: number }>()
+
 const data = ref<PageData<AdminAnnouncement>>({ items: [], total: 0, page: 1, page_size: ADMIN_PAGE_SIZE_DEFAULT })
 const loading = ref(false)
 const saving = ref(false)
 const error = ref("")
+const modalError = ref("")
 const showConfirm = ref(false)
 const confirmTarget = ref<AdminAnnouncement | null>(null)
+const showStatusConfirm = ref(false)
+const statusConfirmTarget = ref<AdminAnnouncement | null>(null)
 const keyword = ref("")
 const status = ref("")
 const editorOpen = ref(false)
@@ -56,19 +62,22 @@ async function load(page = 1) {
 
 function openCreate() {
   editingId.value = null
+  modalError.value = ""
   form.value = { title: "", content: "", status: "draft" }
   editorOpen.value = true
 }
 
 function openEdit(item: AdminAnnouncement) {
   editingId.value = item.id
+  modalError.value = ""
   form.value = { title: item.title, content: item.content, status: item.status }
   editorOpen.value = true
 }
 
 async function save() {
-  if (!form.value.title.trim()) return (error.value = "请填写公告标题")
-  if (!form.value.content.replace(/<[^>]+>/g, "").replace(/&nbsp;/g, "").trim()) return (error.value = "请填写公告内容")
+  modalError.value = ""
+  if (!form.value.title.trim()) return (modalError.value = "请填写公告标题")
+  if (!form.value.content.replace(/<[^>]+>/g, "").replace(/&nbsp;/g, "").trim()) return (modalError.value = "请填写公告内容")
   saving.value = true
   error.value = ""
   try {
@@ -78,13 +87,22 @@ async function save() {
     await load(editingId.value ? data.value.page : 1)
     showGlobalToast("保存成功")
   } catch (err: unknown) {
-    error.value = errorMessage(err, "保存失败")
+    modalError.value = errorMessage(err, "保存失败")
   } finally {
     saving.value = false
   }
 }
 
-async function toggleStatus(item: AdminAnnouncement) {
+function requestToggleStatus(item: AdminAnnouncement) {
+  statusConfirmTarget.value = item
+  showStatusConfirm.value = true
+}
+
+async function executeToggleStatus() {
+  const item = statusConfirmTarget.value
+  showStatusConfirm.value = false
+  statusConfirmTarget.value = null
+  if (!item) return
   const next = item.status === "published" ? "draft" : "published"
   try {
     const updated = await updateAdminAnnouncementStatusApi(item.id, next)
@@ -92,6 +110,7 @@ async function toggleStatus(item: AdminAnnouncement) {
     showGlobalToast(next === "published" ? "发布成功" : "撤回成功")
   } catch (err: unknown) {
     error.value = errorMessage(err, "状态更新失败")
+    showGlobalToast(error.value, "error")
   }
 }
 
@@ -138,6 +157,13 @@ function openFormPreview() {
 }
 
 onMounted(() => load())
+
+watch(
+  () => props.refreshToken,
+  (value, prev) => {
+    if (value !== undefined && value !== prev) load(data.value.page || 1)
+  },
+)
 </script>
 
 <template>
@@ -159,21 +185,42 @@ onMounted(() => load())
       <div v-else class="divide-y divide-zinc-100">
         <article v-for="item in data.items" :key="item.id" class="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
           <div class="min-w-0"><div class="flex items-center gap-2"><h3 class="truncate font-medium text-zinc-900">{{ item.title }}</h3><span class="shrink-0 rounded-full px-2 py-1 text-xs" :class="item.status === 'published' ? 'bg-emerald-50 text-emerald-700' : 'bg-zinc-100 text-zinc-500'">{{ item.status === 'published' ? '已发布' : '草稿' }}</span><span class="shrink-0 rounded-full bg-blue-50 px-2 py-1 text-xs text-blue-700">{{ item.read_count || 0 }} 人已读</span></div><p class="mt-1.5 text-xs text-zinc-400">创建于 {{ formatDate(item.create_time) }}<span v-if="item.published_at"> · 发布于 {{ formatDate(item.published_at) }}</span></p></div>
-          <div class="flex shrink-0 items-center gap-2"><Button variant="outline" size="sm" @click="toggleStatus(item)">{{ item.status === 'published' ? '下架' : '发布' }}</Button><Button variant="outline" size="icon" title="预览" @click="openPreview(item)"><Eye class="h-4 w-4" /></Button><Button variant="outline" size="icon" title="编辑" @click="openEdit(item)"><Edit3 class="h-4 w-4" /></Button><Button variant="outline" size="icon" title="删除" @click="remove(item)"><Trash2 class="h-4 w-4 text-red-600" /></Button></div>
+          <div class="flex shrink-0 items-center gap-2"><Button variant="outline" size="sm" @click="requestToggleStatus(item)">{{ item.status === 'published' ? '下架' : '发布' }}</Button><Button variant="outline" size="icon" title="预览" @click="openPreview(item)"><Eye class="h-4 w-4" /></Button><Button variant="outline" size="icon" title="编辑" @click="openEdit(item)"><Edit3 class="h-4 w-4" /></Button><Button variant="outline" size="icon" title="删除" @click="remove(item)"><Trash2 class="h-4 w-4 text-red-600" /></Button></div>
         </article>
       </div>
       <footer v-if="data.total > data.page_size" class="flex items-center justify-between border-t border-zinc-100 px-5 py-3 text-sm text-zinc-500"><span>共 {{ data.total }} 条</span><div class="flex gap-2"><Button variant="outline" size="sm" :disabled="data.page <= 1" @click="load(data.page - 1)">上一页</Button><Button variant="outline" size="sm" :disabled="data.page * data.page_size >= data.total" @click="load(data.page + 1)">下一页</Button></div></footer>
     </div>
 
-    <Transition name="fade">
-      <div v-if="editorOpen" class="fixed inset-0 z-modal flex items-center justify-center bg-wb-scrim/45 p-4 backdrop-blur-sm">
-        <section class="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-wb-popup">
-          <header class="flex items-center justify-between border-b border-zinc-100 px-4 sm:px-6 py-3 sm:py-4"><h2 class="font-semibold text-zinc-900">{{ editingId ? '编辑公告' : '添加公告' }}</h2><button class="rounded-lg p-2 text-zinc-400 hover:bg-zinc-100" @click="editorOpen = false"><X class="h-5 w-5" /></button></header>
-          <div class="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-6"><div><label class="mb-1.5 block text-xs font-medium text-zinc-600">公告标题</label><input v-model="form.title" maxlength="120" class="h-10 w-full rounded-lg border border-zinc-200 px-3 text-sm outline-none focus:border-zinc-400" placeholder="请输入公告标题" /></div><div><label class="mb-1.5 block text-xs font-medium text-zinc-600">公告正文</label><RichTextEditor v-model="form.content" /></div><div><label class="mb-1.5 block text-xs font-medium text-zinc-600">保存状态</label><Select v-model="form.status" :options="formStatusOptions" placeholder="选择保存状态" /></div></div>
-          <footer class="flex items-center justify-end gap-2 sm:gap-3 border-t border-zinc-100 bg-zinc-50 px-4 py-3 sm:px-6 sm:py-4"><Button variant="outline" class="hidden sm:inline-flex whitespace-nowrap text-xs sm:text-sm px-3 sm:px-4" @click="openFormPreview"><Eye class="h-4 w-4 shrink-0" />预览</Button><Button variant="outline" class="whitespace-nowrap text-xs sm:text-sm px-3 sm:px-4" @click="editorOpen = false">取消</Button><Button :disabled="saving" class="whitespace-nowrap text-xs sm:text-sm px-3 sm:px-4" @click="save">{{ saving ? '保存中…' : (form.status === 'published' ? '保存并发布' : '保存草稿') }}</Button></footer>
-        </section>
-      </div>
-    </Transition>
+    <AppDialog
+      :open="editorOpen"
+      :title="editingId ? '编辑公告' : '添加公告'"
+      max-width-class="max-w-3xl"
+      panel-class="max-h-[92vh]"
+      header-class="border-b border-zinc-100 px-4 py-3 sm:px-6 sm:py-4"
+      body-class="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-6"
+      footer-class="flex items-center justify-end gap-2 sm:gap-3 border-t border-zinc-100 bg-zinc-50 px-4 py-3 sm:px-6 sm:py-4"
+      @update:open="(val) => (editorOpen = val)"
+    >
+      <div v-if="modalError" class="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700">{{ modalError }}</div>
+      <div><label class="mb-1.5 block text-xs font-medium text-zinc-600">公告标题</label><input v-model="form.title" maxlength="120" class="h-10 w-full rounded-lg border border-zinc-200 px-3 text-sm outline-none focus:border-zinc-400" placeholder="请输入公告标题" @input="modalError = ''" /></div>
+      <div><label class="mb-1.5 block text-xs font-medium text-zinc-600">公告正文</label><RichTextEditor v-model="form.content" /></div>
+      <div><label class="mb-1.5 block text-xs font-medium text-zinc-600">保存状态</label><Select v-model="form.status" :options="formStatusOptions" placeholder="选择保存状态" /></div>
+      <template #footer>
+        <Button variant="outline" class="hidden sm:inline-flex whitespace-nowrap text-xs sm:text-sm px-3 sm:px-4" @click="openFormPreview"><Eye class="h-4 w-4 shrink-0" />预览</Button>
+        <Button variant="outline" class="whitespace-nowrap text-xs sm:text-sm px-3 sm:px-4" @click="editorOpen = false">取消</Button>
+        <Button :disabled="saving" class="whitespace-nowrap text-xs sm:text-sm px-3 sm:px-4" @click="save">{{ saving ? '保存中…' : (form.status === 'published' ? '保存并发布' : '保存草稿') }}</Button>
+      </template>
+    </AppDialog>
+
+    <ConfirmDialog
+      v-model:open="showStatusConfirm"
+      :title="statusConfirmTarget?.status === 'published' ? '确认下架公告？' : '确认发布公告？'"
+      :description="statusConfirmTarget?.status === 'published'
+        ? `下架后公告 “${statusConfirmTarget?.title}” 将不再向用户弹出展示。`
+        : `发布后公告 “${statusConfirmTarget?.title}” 将向所有活跃用户弹出提醒。`"
+      :confirm-text="statusConfirmTarget?.status === 'published' ? '确认下架' : '确认发布'"
+      @confirm="executeToggleStatus"
+    />
 
     <ConfirmDialog
       v-model:open="showConfirm"
@@ -186,6 +233,7 @@ onMounted(() => load())
     <AnnouncementModal
       v-if="previewOpen && previewData"
       :announcement="previewData"
+      preview
       @close="previewOpen = false"
     />
   </div>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from "vue"
-import { AlertCircle, ArrowRight, Briefcase, ChevronLeft, ChevronRight, FileUp, LayoutTemplate, Sparkles, X } from "lucide-vue-next"
+import { AlertCircle, ArrowRight, Briefcase, ChevronLeft, ChevronRight, FileJson, FileUp, LayoutTemplate, Sparkles, X } from "lucide-vue-next"
 import Button from "@/components/ui/button/Button.vue"
 import AppDialog from "@/components/ui/dialog/AppDialog.vue"
 import TemplatePreview from "@/components/templates/TemplatePreview.vue"
@@ -41,6 +41,7 @@ const emit = defineEmits<{
   openStarter: []
   openBlank: []
   openImport: []
+  importJson: []
   loadStarterCatalog: []
   loadStarterRoles: [industryId: string]
   selectStarterIndustry: [industryId: string]
@@ -97,6 +98,8 @@ watch(
         <div class="flex min-w-0 items-start gap-2.5">
           <button
             v-if="['import', 'blank'].includes(templateSelectMode) || createMode === 'starter'"
+            type="button"
+            aria-label="返回"
             class="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-900"
             @click="emit('back')"
           >
@@ -142,6 +145,20 @@ watch(
                   <span class="mt-2 block text-sm leading-6 text-zinc-500">解析已有文件后套版式</span>
                 </span>
               </button>
+            </div>
+            <div class="mt-3 flex flex-col items-start justify-between gap-3 rounded-xl border border-zinc-200/80 bg-white px-4 py-3 sm:flex-row sm:items-center">
+              <div class="flex min-w-0 items-center gap-3">
+                <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-zinc-100 text-zinc-700">
+                  <FileJson class="h-4 w-4" />
+                </span>
+                <div class="min-w-0">
+                  <p class="text-sm font-medium text-zinc-900">已有 ResumeFlow JSON 备份？</p>
+                  <p class="text-xs text-zinc-500">直接恢复原简历内容与模板样式，免选版式、0 点数消耗（≤ 2 MB）</p>
+                </div>
+              </div>
+              <Button variant="outline" size="sm" class="shrink-0 rounded-lg border-zinc-200 text-xs text-zinc-700 hover:bg-zinc-100" @click="emit('importJson')">
+                导入 JSON 备份
+              </Button>
             </div>
           </div>
 
@@ -241,11 +258,21 @@ watch(
             </div>
           </div>
 
-          <div v-if="templateSelectMode === 'import'" class="mb-6 flex items-start gap-2 rounded-lg border border-zinc-200/60 bg-zinc-50 px-4 py-2.5 text-xs text-zinc-600 sm:items-center">
-            <AlertCircle class="mt-0.5 h-4 w-4 shrink-0 text-zinc-400 sm:mt-0" />
-            <span class="leading-normal">
-              <strong class="font-medium text-zinc-900">支持格式：</strong>PDF、Word、TXT、Markdown 智能解析；多图 JPG / PNG 合并识别；ResumeFlow 导出的 JSON 直接回填，不消耗点数。
-            </span>
+          <div v-if="templateSelectMode === 'import'" class="mb-6 flex flex-col gap-2.5 rounded-lg border border-zinc-200/60 bg-zinc-50 px-4 py-2.5 text-xs text-zinc-600 sm:flex-row sm:items-center sm:justify-between">
+            <div class="flex items-start gap-2 sm:items-center">
+              <AlertCircle class="mt-0.5 h-4 w-4 shrink-0 text-zinc-400 sm:mt-0" />
+              <span class="leading-normal">
+                <strong class="font-medium text-zinc-900">支持格式：</strong>PDF（含扫描件）、Word(.docx)、TXT、Markdown、最多 10 张图片（单文件 ≤ 10 MB）。
+              </span>
+            </div>
+            <button
+              type="button"
+              class="inline-flex shrink-0 items-center gap-1.5 self-start rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-100 hover:text-zinc-950 sm:self-auto"
+              @click="emit('importJson')"
+            >
+              <FileJson class="h-3.5 w-3.5 text-zinc-500" />
+              直接导入 JSON（0 点数）
+            </button>
           </div>
 
           <div v-if="['import', 'blank'].includes(templateSelectMode)">

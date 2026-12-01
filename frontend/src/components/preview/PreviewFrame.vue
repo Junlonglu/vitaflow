@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { settleResumePageBreaks } from "@/utils/resumePagination"
 
 const props = defineProps<{ html: string; scale: number }>()
+const emit = defineEmits<{ "page-count-change": [count: number] }>()
 
 interface PageSlice {
   index: number
@@ -214,6 +215,17 @@ function buildPageSlices(contentHeight: number, metrics: PageMetrics): PageSlice
   return slices
 }
 
+function sameSlices(a: PageSlice[], b: PageSlice[]) {
+  if (a.length !== b.length) return false
+  return a.every(
+    (item, idx) =>
+      item.index === b[idx].index
+      && Math.abs(item.sourceTopMm - b[idx].sourceTopMm) < 0.05
+      && Math.abs(item.viewportTopMm - b[idx].viewportTopMm) < 0.05
+      && Math.abs(item.viewportHeightMm - b[idx].viewportHeightMm) < 0.05,
+  )
+}
+
 function updatePageCount() {
   const frame = measureFrame.value
   const doc = frame?.contentDocument
@@ -226,7 +238,19 @@ function updatePageCount() {
   const contentHeight = getMeasuredContentHeight(doc, page, metrics)
   if (!contentHeight) return
   const slices = buildPageSlices(contentHeight, metrics)
-  pageSlices.value = slices
+  if (!sameSlices(pageSlices.value, slices)) {
+    const el = scroller.value
+    const savedTop = el ? el.scrollTop : 0
+    pageSlices.value = slices
+    emit("page-count-change", slices.length)
+    if (el && savedTop > 0) {
+      void nextTick(() => {
+        el.scrollTop = Math.min(savedTop, Math.max(0, el.scrollHeight - el.clientHeight))
+      })
+    }
+  } else {
+    emit("page-count-change", slices.length)
+  }
 }
 
 function scheduleUpdatePageCount(delays = [0, 80, 180, 420, 900]) {
@@ -282,8 +306,9 @@ function handleWheel(event: WheelEvent) {
   if (event.ctrlKey || event.metaKey) return
   const el = scroller.value
   if (!el || Math.abs(event.deltaY) < Math.abs(event.deltaX)) return
+  const deltaY = event.deltaMode === 1 ? event.deltaY * 32 : event.deltaMode === 2 ? event.deltaY * el.clientHeight : event.deltaY
   const before = el.scrollTop
-  el.scrollTop += event.deltaY
+  el.scrollTop += deltaY
   if (el.scrollTop !== before) event.preventDefault()
 }
 
@@ -324,10 +349,16 @@ async function centerHorizontal() {
 watch(
   () => props.html,
   async () => {
-    pageSlices.value = [{ index: 0, sourceTopMm: 0, viewportTopMm: 0, viewportHeightMm: 297 }]
+    // 保留现有页数与纵向滚动位置，等 measureFrame 重新量完再差异更新，避免每次保存闪跳回第 1 页顶部。
+    const el = scroller.value
+    const savedTop = el ? el.scrollTop : 0
     await nextTick()
     scheduleUpdatePageCount()
-    await centerHorizontal()
+    if (el && savedTop > 0) {
+      window.requestAnimationFrame(() => {
+        el.scrollTop = Math.min(savedTop, Math.max(0, el.scrollHeight - el.clientHeight))
+      })
+    }
   },
 )
 
@@ -369,7 +400,7 @@ onBeforeUnmount(() => {
 <template>
   <div
     ref="scroller"
-    class="h-full overflow-auto bg-[#eef0f4] p-8 pb-24 md:pb-8 thin-scrollbar select-none"
+    class="h-full overflow-auto bg-[#eef0f4] p-3 sm:p-8 pb-24 md:pb-8 thin-scrollbar select-none"
     :class="dragging ? 'cursor-grabbing' : 'cursor-grab'"
     @wheel.capture="handleWheel"
     @pointerdown="startDrag"

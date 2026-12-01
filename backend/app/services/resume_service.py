@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from copy import deepcopy
 from datetime import datetime
 import hashlib
@@ -6,7 +7,7 @@ import logging
 from typing import Any
 
 from sqlalchemy import and_, func, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.contracts import RESUME_TITLE_MAX, normalize_request_id
@@ -15,9 +16,11 @@ from app.core.resume_schema import normalize_resume_document
 from app.core.template_config import normalize_template_config
 from app.models.ai_chat import AiChatMessage, AiChatSession
 from app.models.resume import Resume, ResumeVersion
+from app.models.user import User
 from app.schemas.resume import ResumeCreate, ResumeUpdate, default_template_config
 from app.services.pdf_export_service import delete_cached_pdfs
 from app.services.resume_locale import normalize_resume_language
+from app.services.resume_placeholder import basics_look_like_template, is_placeholder_value
 
 logger = logging.getLogger(__name__)
 
@@ -109,12 +112,69 @@ def _find_by_request_id(db: Session, user_id: int, request_id: str) -> Resume | 
     return db.scalar(select(Resume).where(Resume.user_id == user_id, Resume.request_id == request_id))
 
 
+def _savepoint(db: Session):
+    """在支持 SAVEPOINT 的真实 SQLAlchemy 会话上开启嵌套事务，避免失败污染外层事务。"""
+    begin_nested = getattr(db, "begin_nested", None)
+    return begin_nested() if callable(begin_nested) else nullcontext()
+
+
+def _prefill_template_basics(db: Session, user_id: int, resume_data: dict[str, Any]) -> dict[str, Any]:
+    """新建空白/起手简历时用用户的默认个人信息（或账号信息）替代 Elliot 示例占位。
+
+    仅在基本信息仍为模板占位或空白时触发；用户/AI/导入显式传入的真实姓名与联系方式绝不覆盖。
+    """
+    basics = resume_data.get("basics")
+    if not isinstance(basics, dict):
+        return resume_data
+    identity_blank = not any(
+        str(basics.get(key) or "").strip() for key in ("name", "email", "phone")
+    )
+    if not identity_blank and not basics_look_like_template(basics):
+        return resume_data
+
+    # 1. 优先用信息库里的默认个人信息（resolve_default_basic）
+    try:
+        from app.services.info_fragment_service import merge_fragments_into_resume, resolve_default_basic
+
+        with _savepoint(db):
+            default_basic = resolve_default_basic(db, user_id)
+        if default_basic is not None:
+            merged, _ = merge_fragments_into_resume(resume_data, [default_basic], overwrite_placeholders=True)
+            resume_data = merged
+            basics = resume_data.get("basics") if isinstance(resume_data.get("basics"), dict) else {}
+    except SQLAlchemyError:
+        logger.debug("跳过信息库默认信息预填（表不可用或会话只读）", exc_info=True)
+
+    # 2. 仍残留 Elliot / zhangsan@example.com 等显式占位值时，回退用账号信息或清空
+    user = None
+    try:
+        with _savepoint(db):
+            user = db.get(User, user_id)
+    except SQLAlchemyError:
+        logger.debug("跳过账号资料回退预填（表不可用或会话只读）", exc_info=True)
+        user = None
+
+    if isinstance(basics, dict):
+        if is_placeholder_value("name", basics.get("name")):
+            account_name = str(getattr(user, "username", "") or "").strip()
+            basics["name"] = account_name if account_name and not is_placeholder_value("name", account_name) else ""
+        if is_placeholder_value("email", basics.get("email")):
+            email = str(getattr(user, "email", "") or "").strip()
+            basics["email"] = email if email and not is_placeholder_value("email", email) else ""
+        for key in ("phone", "website", "github"):
+            if is_placeholder_value(key, basics.get(key)):
+                basics[key] = ""
+
+    return resume_data
+
+
 def create_resume(
     db: Session,
     user_id: int,
     payload: ResumeCreate,
     *,
     request_id: str | None = None,
+    prefill_basics: bool = False,
 ) -> Resume:
     key = normalize_request_id(request_id)
     if key:
@@ -128,6 +188,8 @@ def create_resume(
     language = normalize_resume_language(payload.language)
     # 统一结构：补 schema 版本、条目 id、字段类型清洗（前端 / 导入 / AI 共用同一入口）
     resume_data = normalize_resume_document(payload.resume_data, {"language": language})
+    if prefill_basics:
+        resume_data = _prefill_template_basics(db, user_id, resume_data)
     resume = Resume(
         user_id=user_id,
         title=payload.title,
@@ -371,14 +433,25 @@ def duplicate_resume(
     return copy
 
 
-def resume_version_digest(resume_data: dict | None, template_config: dict | None) -> tuple[str, int]:
+def resume_version_digest(
+    resume_data: dict | None,
+    template_config: dict | None,
+    *,
+    title: str | None = None,
+    language: str | None = None,
+) -> tuple[str, int]:
     """返回 (内容指纹, 序列化字节数)。
 
     指纹用于「与上一版是否完全相同」的判断：编辑器是防抖整包 PUT，同一次
     保存可能被触发多次，没有指纹就会写出一串一模一样的快照。
     """
+    payload: dict[str, Any] = {"resume_data": resume_data or {}, "template_config": template_config or {}}
+    if title is not None:
+        payload["title"] = title
+    if language is not None:
+        payload["language"] = language
     raw = json.dumps(
-        {"resume_data": resume_data or {}, "template_config": template_config or {}},
+        payload,
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),
@@ -407,13 +480,22 @@ def stage_version(
     恢复与 AI 采纳都要求快照和简历写入是同一事务：写入撞上 409 时，那份
     「改动前备份」必须一起回滚，否则版本列表里会多出一条没有对应改动的孤儿。
     """
-    digest, size = resume_version_digest(resume.resume_data, resume.template_config)
+    resume_title = getattr(resume, "title", None)
+    resume_language = getattr(resume, "language", None)
+    digest, size = resume_version_digest(
+        resume.resume_data,
+        resume.template_config,
+        title=resume_title,
+        language=resume_language,
+    )
     latest = _latest_version(db, resume.id)
     if latest is not None and latest.content_hash == digest:
         return latest, False
 
     version = ResumeVersion(
         resume_id=resume.id,
+        resume_title=resume_title[:RESUME_TITLE_MAX] if isinstance(resume_title, str) and resume_title else None,
+        language=normalize_resume_language(resume_language) if resume_language else None,
         # 版本是快照：必须和当前简历脱离引用，否则后续编辑会改到历史版本。
         resume_data=deepcopy(resume.resume_data),
         template_config=deepcopy(resume.template_config),
@@ -568,7 +650,8 @@ def restore_version(
     # 标题属于内容：规范化会补默认标题，快照里已人工改过的标题必须原样保留。
     restored_data = deepcopy(version.resume_data or {})
     titles_in = deepcopy((restored_data.get("layout") or {}).get("section_titles"))
-    next_data = normalize_resume_document(restored_data, {"language": resume.language})
+    restored_language = normalize_resume_language(getattr(version, "language", None) or resume.language)
+    next_data = normalize_resume_document(restored_data, {"language": restored_language})
     if isinstance(titles_in, dict) and titles_in:
         next_data.setdefault("layout", {})["section_titles"] = {
             **(next_data.get("layout", {}).get("section_titles") or {}),
@@ -579,6 +662,13 @@ def restore_version(
     template_id = str(config.get("template_id") or resume.template_id)
     config["template_id"] = template_id
 
+    restore_values: dict[str, Any] = {"template_id": template_id, "template_config": config}
+    saved_title = getattr(version, "resume_title", None)
+    if isinstance(saved_title, str) and saved_title.strip():
+        restore_values["title"] = saved_title.strip()[:RESUME_TITLE_MAX]
+    if getattr(version, "language", None):
+        restore_values["language"] = restored_language
+
     resume = persist_resume_data(
         db,
         resume,
@@ -586,7 +676,7 @@ def restore_version(
         source=VERSION_SOURCE_RESTORE,
         expect_revision=expect,
         user_id=user_id,
-        values={"template_id": template_id, "template_config": config},
+        values=restore_values,
     )
     prune_versions(db, resume.id)
     db.commit()

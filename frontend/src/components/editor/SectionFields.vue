@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue"
+import { computed, ref, watch } from "vue"
 import Label from "@/components/ui/label/Label.vue"
 import Input from "@/components/ui/input/Input.vue"
 import RichTextEditor from "./RichTextEditor.vue"
@@ -56,17 +56,54 @@ const sectionHints: Record<string, { description: string; highlights: string }> 
 
 function splitInputTags(value: unknown) {
   if (Array.isArray(value)) return value.map((item) => String(item).trim()).filter(Boolean)
-  return String(value ?? "").split(/[,，、;；\n\r]+/).map((item) => item.trim()).filter(Boolean)
+  const parts = String(value ?? "").split(/[,，、;；\n\r]+/).map((item) => item.trim()).filter(Boolean)
+  return Array.from(new Set(parts))
 }
 
+// 关键词输入框保留独立文本草稿：逐键分词再 join 会立刻吃掉刚敲的逗号，导致无法分隔多个技能。
+const keywordDraft = ref(Array.isArray(props.item?.keywords) ? props.item.keywords.join(", ") : String(props.item?.keywords ?? ""))
+const editingKeywords = ref(false)
+
+watch(
+  () => props.item?.keywords,
+  (val) => {
+    if (editingKeywords.value) return
+    keywordDraft.value = Array.isArray(val) ? val.join(", ") : String(val ?? "")
+  },
+  { deep: true },
+)
+
 function getFieldValue(item: any, key: string) {
-  if (key === "keywords" && Array.isArray(item[key])) return item[key].join(", ")
+  if (key === "keywords") return keywordDraft.value
   return item[key]
 }
 
 function setFieldValue(item: any, key: string, value: unknown) {
-  item[key] = key === "keywords" ? splitInputTags(value) : value
+  if (key === "keywords") {
+    editingKeywords.value = true
+    keywordDraft.value = String(value ?? "")
+    item[key] = splitInputTags(keywordDraft.value)
+    emit("change")
+    return
+  }
+  item[key] = value
   emit("change")
+}
+
+function commitKeywords(item: any) {
+  editingKeywords.value = false
+  const prev = Array.isArray(item.keywords) ? item.keywords.map((v: unknown) => String(v)) : []
+  const parsed = splitInputTags(keywordDraft.value)
+  const changed = parsed.length !== prev.length || parsed.some((tag, idx) => tag !== prev[idx])
+  item.keywords = parsed
+  keywordDraft.value = parsed.join(", ")
+  if (changed) emit("change")
+}
+
+function handleFieldEnter(event: KeyboardEvent, item: any, key: string) {
+  if (key !== "keywords" || event.isComposing) return
+  event.preventDefault()
+  commitKeywords(item)
 }
 
 function displayFieldLabel(key: string) {
@@ -94,9 +131,20 @@ function displayFieldLabel(key: string) {
         </div>
         <Input 
           :model-value="getFieldValue(item, key)" 
-          :placeholder="displayFieldLabel(key)"
+          :placeholder="key === 'keywords' ? '多个关键词用逗号或顿号分隔，如 Python, FastAPI, Redis' : displayFieldLabel(key)"
           @update:model-value="setFieldValue(item, key, $event)"
+          @blur="key === 'keywords' && commitKeywords(item)"
+          @keydown.enter="handleFieldEnter($event, item, key)"
         />
+        <div v-if="key === 'keywords' && Array.isArray(item.keywords) && item.keywords.length" class="mt-2 flex flex-wrap gap-1.5">
+          <span
+            v-for="tag in item.keywords"
+            :key="tag"
+            class="inline-flex items-center rounded-md bg-zinc-100 px-2 py-0.5 text-xs text-zinc-600"
+          >
+            {{ tag }}
+          </span>
+        </div>
       </div>
     </div>
     <div class="mt-4">

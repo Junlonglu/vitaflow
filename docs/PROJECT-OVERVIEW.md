@@ -155,7 +155,7 @@ vitaflow/
 - `feedback.py`：`POST /feedback`、`GET /feedback`
 - `announcements.py`：`GET /announcements`、`GET /announcements/current`、`GET /announcements/{id}`、`POST /announcements/{id}/dismiss`
 - `resume_starters.py`：`GET /resume-starters`（按行业预置的简历起手式）
-- `api/admin/`（10 个路由模块 + `common.py` 共用辅助，`__init__.py` 聚合出 `/admin` 前缀，管理员专用）：公告 CRUD、数据看板（`/dashboard?range=`）、站点设置、反馈处理与回信、积分批量发放/撤销、积分流水、用户管理、简历总览、AI 任务（含 CSV 导出）、AI 模型定价（`/ai-configs`、`/model-pricing`）、**模型目录代理**（`/ai-catalog*`，转发到 ai-service）、积分规则、兑换码（含导入/导出）、导出记录、模板管理、起手式与行业模板管理
+- `api/admin/`（13 个路由模块 + `common.py` 共用辅助，`__init__.py` 聚合出 `/admin` 前缀，管理员专用）：公告 CRUD、操作审计日志（`GET /admin/audit-logs`）、数据看板（`/dashboard?range=`）、站点设置、反馈处理与回信、积分批量发放/撤销、积分流水、用户管理、简历总览、AI 任务（含 CSV 导出与单任务轨迹 `GET /admin/ai-tasks/{task_id}/trace`）、AI 模型定价（`/ai-configs`、`/model-pricing`）、**模型目录代理**（`/ai-catalog*`，转发到 ai-service）、积分规则、兑换码（含导入/导出）、导出记录、模板管理、起手式与行业模板管理、运维清扫与可观测性
 
 ### 5.3 服务层职责
 
@@ -177,6 +177,7 @@ vitaflow/
 | `storage/` | 统一存储抽象：MinIO / 阿里云 OSS / 本地，三种实现 |
 | `search_evidence_service.py` | 支撑 `web_search` 工具的证据落库与引用 |
 | `announcement_cache_service.py` | 公告 Redis 缓存，带前缀与 TTL |
+| `admin_audit_service.py` | 后台管理员写操作审计落库（保存点隔离）与分页筛选查询 |
 
 ### 5.4 数据模型
 
@@ -193,6 +194,7 @@ vitaflow/
 | `uploaded_files` | 上传文件元数据（对象名、大小、MIME、归属） |
 | `announcements` / `announcement_reads` | 公告与已读状态 |
 | `user_feedbacks` | 用户反馈与处理状态、回信记录 |
+| `admin_audit_logs` | 后台管理员写操作审计日志（操作人、动作、目标类型/ID、摘要、前后快照，无物理外键） |
 
 **AI 相关表**
 

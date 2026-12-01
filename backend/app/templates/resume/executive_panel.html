@@ -6,12 +6,13 @@
   <style>
     {% include 'resume/style-base.css' %}
     .executive-panel {
-      --ink: #152238;
+      --ink: var(--body-font-color);
       --muted: #667085;
       --panel: var(--theme-color);
       --accent: {{ config.accent_color or '#b7791f' }};
-      color: var(--ink);
+      color: var(--body-font-color);
       background: {{ config.bg_color or '#ffffff' }};
+      line-height: var(--line-height);
     }
     .executive-panel .resume-header {
       display: grid;
@@ -95,9 +96,9 @@
       grid-template-columns: 36mm minmax(0, 1fr);
       column-gap: 7mm;
       align-items: start;
-      margin: 0 0 calc(var(--section-margin-bottom) + 7px);
-      break-inside: avoid;
-      page-break-inside: avoid;
+      margin: var(--section-margin-top) 0 calc(var(--section-margin-bottom) + 7px);
+      break-inside: auto;
+      page-break-inside: auto;
     }
     .executive-panel .section-title {
       margin: 0;

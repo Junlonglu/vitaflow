@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { errorMessage } from "@/utils/errorText"
 import { onMounted, ref } from "vue"
-import { ChevronRight, Megaphone, RefreshCw, X } from "lucide-vue-next"
+import { ChevronRight, Megaphone, RefreshCw } from "lucide-vue-next"
 import WorkspacePage from "@/components/workspace/WorkspacePage.vue"
+import AppDialog from "@/components/ui/dialog/AppDialog.vue"
 import Button from "@/components/ui/button/Button.vue"
 import { sanitizeRichHtml } from "@/lib/sanitize"
 import {
@@ -70,20 +71,27 @@ onMounted(() => load())
       </section>
     </main>
 
-    <Transition name="fade">
-      <div v-if="detail" class="fixed inset-0 z-modal flex items-center justify-center bg-wb-scrim/45 p-4 backdrop-blur-sm" @click.self="detail = null">
-        <section role="dialog" aria-modal="true" class="flex max-h-[86vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-wb-popup">
-          <header class="flex items-start justify-between border-b border-zinc-100 px-6 py-5"><div><h2 class="text-xl font-semibold tracking-tight text-zinc-900">{{ detail.title }}</h2><p class="mt-1.5 text-xs text-zinc-400">发布于 {{ formatDate(detail.published_at) }}</p></div><button class="rounded-lg p-2 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700" aria-label="关闭" @click="detail = null"><X class="h-5 w-5" /></button></header>
-          <div class="history-announcement-content min-h-0 flex-1 overflow-y-auto px-6 py-5 text-sm leading-7 text-zinc-700 break-words whitespace-pre-wrap" v-html="sanitizeRichHtml(detail.content)"></div>
-          <footer class="flex justify-end border-t border-zinc-100 bg-zinc-50 px-6 py-4"><Button @click="detail = null">关闭</Button></footer>
-        </section>
-      </div>
-    </Transition>
+    <AppDialog
+      :open="Boolean(detail)"
+      :title="detail?.title || ''"
+      :description="detail?.published_at ? `发布于 ${formatDate(detail.published_at)}` : ''"
+      max-width-class="max-w-2xl"
+      panel-class="max-h-[86vh]"
+      header-class="border-b border-zinc-100 px-6 py-5"
+      body-class="min-h-0 flex-1 overflow-y-auto px-6 py-5 text-sm leading-7 text-zinc-700 break-words whitespace-pre-wrap"
+      footer-class="flex justify-end border-t border-zinc-100 bg-zinc-50 px-6 py-4"
+      @update:open="(val) => { if (!val) detail = null }"
+    >
+      <div v-if="detail" class="history-announcement-content" v-html="sanitizeRichHtml(detail.content)"></div>
+      <template #footer>
+        <Button @click="detail = null">关闭</Button>
+      </template>
+    </AppDialog>
   </WorkspacePage>
 </template>
 
 <style scoped>
-.history-announcement-content :deep(h1), .history-announcement-content :deep(h2), .history-announcement-content :deep(h3), .history-announcement-content :deep(h4) { margin: 1em 0 .45em; color: #18181b; font-weight: 700; line-height: 1.35; }
+.history-announcement-content :deep(h1), .history-announcement-content :deep(h2), .history-announcement-content :deep(h3), .history-announcement-content :deep(h4) { margin: 1em 0 .45em; color: var(--wb-n-900); font-weight: 700; line-height: 1.35; }
 .history-announcement-content :deep(h1) { font-size: 1.5rem; }
 .history-announcement-content :deep(h2) { font-size: 1.25rem; }
 .history-announcement-content :deep(h3) { font-size: 1.1rem; }
@@ -91,7 +99,7 @@ onMounted(() => load())
 .history-announcement-content :deep(ul), .history-announcement-content :deep(ol) { margin: .6em 0; padding-left: 1.5rem; }
 .history-announcement-content :deep(ul) { list-style: disc; }
 .history-announcement-content :deep(ol) { list-style: decimal; }
-.history-announcement-content :deep(blockquote) { margin: .8em 0; border-left: 3px solid #d4d4d8; background: #fafafa; padding: .6rem .9rem; color: #52525b; }
+.history-announcement-content :deep(blockquote) { margin: .8em 0; border-left: 3px solid var(--wb-n-300); background: var(--wb-n-50); padding: .6rem .9rem; color: var(--wb-n-600); }
 .history-announcement-content :deep(s), .history-announcement-content :deep(strike), .history-announcement-content :deep(del), .history-announcement-content :deep(span[style*="line-through"]) { text-decoration: line-through !important; text-decoration-line: line-through !important; }
 .history-announcement-content :deep(u) { text-decoration: underline; }
 .history-announcement-content :deep(b), .history-announcement-content :deep(strong) { font-weight: bold; }

@@ -38,7 +38,7 @@ PDF_DEPENDENCY_MESSAGE = (
     "PDF preview/export requires WeasyPrint system libraries. "
     "Please install pango, cairo, gdk-pixbuf and related font libraries on the server."
 )
-PDF_CACHE_VERSION = "2026-06-27-1"
+PDF_CACHE_VERSION = "2026-07-01-ats-native-1"
 PDF_RESOURCE_TIMEOUT = 3
 
 
@@ -83,267 +83,6 @@ _BLANK_IMAGE = base64.b64decode(
 )
 # 不需要走网络的内部 scheme：data URI 是内联内容，about/blob 由浏览器自处理。
 _OFFLINE_SCHEMES = frozenset({"data", "about", "blob"})
-
-PAGINATION_SCRIPT = r"""
-() => {
-  function pageHeightPx() {
-    const marker = document.createElement('div');
-    marker.style.cssText = 'position:absolute;left:-9999px;top:0;height:297mm;width:1px;';
-    document.body.appendChild(marker);
-    const height = marker.getBoundingClientRect().height;
-    marker.remove();
-    return height || 1123;
-  }
-
-  function cssLengthToPx(value, mmPx, fallbackPx) {
-    const raw = String(value || '').trim();
-    if (!raw) return fallbackPx || 0;
-    const number = parseFloat(raw);
-    if (!Number.isFinite(number)) return fallbackPx || 0;
-    if (raw.includes('px')) return number;
-    if (raw.includes('mm')) return number * mmPx;
-    return number * mmPx;
-  }
-
-  function clampMargin(value, pageHeight) {
-    if (!Number.isFinite(value) || value < 0) return 0;
-    return Math.min(value, pageHeight * 0.35);
-  }
-
-  function pageMetrics(page, pageHeight) {
-    const style = getComputedStyle(page);
-    const mmPx = pageHeight / 297;
-    let firstTop = cssLengthToPx(style.getPropertyValue('--page-margin-top'), mmPx, parseFloat(style.paddingTop));
-    let firstBottom = cssLengthToPx(style.getPropertyValue('--page-margin-bottom'), mmPx, parseFloat(style.paddingBottom));
-    firstTop = clampMargin(firstTop, pageHeight);
-    firstBottom = clampMargin(firstBottom, pageHeight);
-    const nextTop = clampMargin(cssLengthToPx(style.getPropertyValue('--page-margin-next-top'), mmPx, firstTop), pageHeight);
-    const nextBottom = clampMargin(cssLengthToPx(style.getPropertyValue('--page-margin-next-bottom'), mmPx, firstBottom), pageHeight);
-    const nextContentHeight = Math.max(pageHeight - nextTop - nextBottom, pageHeight * 0.35);
-    return {
-      pageHeight,
-      firstContentEnd: pageHeight - firstBottom,
-      contentHeight: nextContentHeight,
-    };
-  }
-
-  function distanceToContentBottom(top, metrics) {
-    if (top < metrics.firstContentEnd) return metrics.firstContentEnd - top;
-    const offset = top - metrics.firstContentEnd;
-    const rest = metrics.contentHeight - (offset % metrics.contentHeight);
-    return rest || metrics.contentHeight;
-  }
-
-  function settlePageBreaks() {
-    const page = document.querySelector('.resume-page');
-    if (!page) return;
-    const pageHeight = pageHeightPx();
-    const metrics = pageMetrics(page, pageHeight);
-    const selector = [
-      '.section-title',
-      '.item-head',
-      '.timeline-section-title',
-      '.timeline-item-head',
-      '.timeline-sub',
-      '.timeline-tech',
-      '.tag-row',
-      '.rich-text-body p',
-      '.rich-text-body li'
-    ].join(',');
-    const targets = Array.prototype.slice.call(document.querySelectorAll(selector));
-    targets.forEach((el) => { el.style.marginTop = ''; });
-    targets.forEach((el) => {
-      const rect = el.getBoundingClientRect();
-      if (!rect.height || rect.height > pageHeight * 0.65) return;
-      const pageRect = page.getBoundingClientRect();
-      const top = rect.top - pageRect.top;
-      if (top < 0) return;
-      const rest = distanceToContentBottom(top, metrics);
-      const guardHeight = Math.min(rect.height, 72);
-      if (rest > 0 && rest < guardHeight + 8) el.style.marginTop = `${rest + 1}px`;
-    });
-  }
-
-  settlePageBreaks();
-  settlePageBreaks();
-}
-"""
-PAGED_EXPORT_SCRIPT = r"""
-() => {
-  function pageHeightPx() {
-    const marker = document.createElement('div');
-    marker.style.cssText = 'position:absolute;left:-9999px;top:0;height:297mm;width:1px;';
-    document.body.appendChild(marker);
-    const height = marker.getBoundingClientRect().height;
-    marker.remove();
-    return height || 1123;
-  }
-
-  function cssLengthToPx(value, mmPx, fallbackPx) {
-    const raw = String(value || '').trim();
-    if (!raw) return fallbackPx || 0;
-    const number = parseFloat(raw);
-    if (!Number.isFinite(number)) return fallbackPx || 0;
-    if (raw.includes('px')) return number;
-    if (raw.includes('mm')) return number * mmPx;
-    return number * mmPx;
-  }
-
-  function clampMargin(value, pageHeight) {
-    if (!Number.isFinite(value) || value < 0) return 0;
-    return Math.min(value, pageHeight * 0.35);
-  }
-
-  function pageMetrics(page, pageHeight) {
-    const style = getComputedStyle(page);
-    const mmPx = pageHeight / 297;
-    let firstTop = cssLengthToPx(style.getPropertyValue('--page-margin-top'), mmPx, parseFloat(style.paddingTop));
-    let firstBottom = cssLengthToPx(style.getPropertyValue('--page-margin-bottom'), mmPx, parseFloat(style.paddingBottom));
-    firstTop = clampMargin(firstTop, pageHeight);
-    firstBottom = clampMargin(firstBottom, pageHeight);
-    const nextTop = clampMargin(cssLengthToPx(style.getPropertyValue('--page-margin-next-top'), mmPx, firstTop), pageHeight);
-    const nextBottom = clampMargin(cssLengthToPx(style.getPropertyValue('--page-margin-next-bottom'), mmPx, firstBottom), pageHeight);
-    const nextContentHeight = Math.max(pageHeight - nextTop - nextBottom, pageHeight * 0.35);
-    return {
-      pageHeight,
-      firstBottom,
-      nextTop,
-      nextBottom,
-      firstContentEnd: pageHeight - firstBottom,
-      contentHeight: nextContentHeight,
-    };
-  }
-
-  function buildSlices(contentHeight, metrics) {
-    const effectiveHeight = Math.max(contentHeight - metrics.firstBottom, 0);
-    // Keep this threshold aligned with the editor preview. Browser millimetre
-    // conversion and font rounding may otherwise create a blank final page.
-    const overflowTolerance = (metrics.pageHeight / 297) * 2;
-    const slices = [{
-      sourceTop: 0,
-      viewportTop: 0,
-      viewportHeight: metrics.firstContentEnd,
-    }];
-    if (effectiveHeight <= metrics.firstContentEnd + overflowTolerance) return slices;
-
-    let sourceTop = metrics.firstContentEnd;
-    let guard = 0;
-    while (sourceTop < effectiveHeight - overflowTolerance && guard < 80) {
-      slices.push({
-        sourceTop,
-        viewportTop: metrics.nextTop,
-        viewportHeight: metrics.contentHeight,
-      });
-      sourceTop += metrics.contentHeight;
-      guard += 1;
-    }
-    return slices;
-  }
-
-  function measuredContentHeight(page, metrics) {
-    const pageRect = page.getBoundingClientRect();
-    let contentBottom = 0;
-    page.querySelectorAll('*').forEach((element) => {
-      // Containers can include page padding; leaf nodes represent the actual
-      // visible content and avoid reserving that padding twice.
-      if (element.children.length > 0) return;
-      const rect = element.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
-      const style = getComputedStyle(element);
-      if (style.display === 'none' || style.visibility === 'hidden') return;
-      contentBottom = Math.max(contentBottom, rect.bottom - pageRect.top);
-    });
-
-    // Capture direct rich-text nodes without treating grid borders, wrapper
-    // padding or other structural overflow as printable page content.
-    const walker = document.createTreeWalker(page, NodeFilter.SHOW_TEXT);
-    let textNode = walker.nextNode();
-    while (textNode) {
-      if (textNode.textContent && textNode.textContent.trim()) {
-        const parent = textNode.parentElement;
-        const style = parent ? getComputedStyle(parent) : null;
-        if (!style || (style.display !== 'none' && style.visibility !== 'hidden')) {
-          const range = document.createRange();
-          range.selectNodeContents(textNode);
-          Array.from(range.getClientRects()).forEach((rect) => {
-            if (rect.width > 0 && rect.height > 0) {
-              contentBottom = Math.max(contentBottom, rect.bottom - pageRect.top);
-            }
-          });
-          range.detach();
-        }
-      }
-      textNode = walker.nextNode();
-    }
-
-    return Math.max(contentBottom, 0) + metrics.firstBottom;
-  }
-
-  const page = document.querySelector('.resume-page');
-  if (!page) return;
-
-  const pageHeight = pageHeightPx();
-  const metrics = pageMetrics(page, pageHeight);
-  const contentHeight = measuredContentHeight(page, metrics);
-  const slices = buildSlices(contentHeight, metrics);
-  const pageHtml = page.outerHTML;
-
-  const style = document.createElement('style');
-  style.textContent = `
-    @page { size: A4; margin: 0; }
-    html, body {
-      width: 210mm !important;
-      margin: 0 !important;
-      padding: 0 !important;
-      background: white !important;
-    }
-    .vitaflow-export-page {
-      position: relative;
-      width: 210mm;
-      height: 297mm;
-      overflow: hidden;
-      background: white;
-      page-break-after: always;
-      break-after: page;
-    }
-    .vitaflow-export-page:last-child {
-      page-break-after: auto;
-      break-after: auto;
-    }
-    .vitaflow-export-window {
-      position: absolute;
-      left: 0;
-      width: 210mm;
-      overflow: hidden;
-    }
-    .vitaflow-export-window > .resume-page {
-      width: 210mm !important;
-      min-height: 297mm !important;
-      margin: 0 !important;
-      box-shadow: none !important;
-      transform-origin: top left !important;
-    }
-  `;
-  document.head.appendChild(style);
-  document.body.innerHTML = '';
-
-  slices.forEach((slice) => {
-    const shell = document.createElement('section');
-    shell.className = 'vitaflow-export-page';
-    const viewport = document.createElement('div');
-    viewport.className = 'vitaflow-export-window';
-    viewport.style.top = `${slice.viewportTop}px`;
-    viewport.style.height = `${slice.viewportHeight}px`;
-    viewport.innerHTML = pageHtml;
-    const clonedPage = viewport.querySelector('.resume-page');
-    if (clonedPage) {
-      clonedPage.style.transform = `translateY(-${slice.sourceTop}px)`;
-    }
-    shell.appendChild(viewport);
-    document.body.appendChild(shell);
-  });
-}
-"""
 
 
 @lru_cache(maxsize=16)
@@ -456,6 +195,7 @@ def _fetch_public_asset_bytes(url: str) -> tuple[bytes, str] | None:
     """在 Python 侧受控拉取公网静态资源：禁 302 跳转、限大小与类型，防重定向 SSRF。"""
     if not _is_renderable_asset(url):
         return None
+    deadline = time.monotonic() + PDF_RESOURCE_TIMEOUT * 2
     try:
         with httpx.Client(timeout=PDF_RESOURCE_TIMEOUT, follow_redirects=False) as client:
             with client.stream("GET", url) as response:
@@ -467,6 +207,9 @@ def _fetch_public_asset_bytes(url: str) -> tuple[bytes, str] | None:
                 chunks: list[bytes] = []
                 total = 0
                 for chunk in response.iter_bytes():
+                    if time.monotonic() > deadline:
+                        logger.warning("PDF 渲染拉取外部资源超时（超过总时长上限）")
+                        return None
                     total += len(chunk)
                     if total > _MAX_EXTERNAL_ASSET_BYTES:
                         return None
@@ -552,7 +295,6 @@ def _renderer_signature() -> str:
     digest = hashlib.sha256()
     for path in [
         settings.backend_root / "app" / "templates" / "resume",
-        settings.backend_root / "app" / "static" / "resume",
     ]:
         digest.update(str(path).encode("utf-8"))
         digest.update(_hash_directory(path).encode("utf-8"))
@@ -636,19 +378,17 @@ def _render_pdf_with_chromium(html: str, file_path: Path) -> None:
             try:
                 page = browser.new_page(viewport={"width": 1280, "height": 1800})
                 page.route("**/*", _fulfill_uploaded_file_route)
-                page.emulate_media(media="screen")
                 page.set_content(html, wait_until="load", timeout=settings.pdf_render_timeout_ms)
                 page.wait_for_load_state("networkidle", timeout=settings.pdf_render_timeout_ms)
-                page.evaluate("() => document.fonts ? document.fonts.ready.then(() => true) : true")
-                page.evaluate(PAGINATION_SCRIPT)
-                page.evaluate(PAGED_EXPORT_SCRIPT)
                 page.emulate_media(media="print")
+                page.evaluate("() => document.fonts ? document.fonts.ready.then(() => true) : true")
+                # 使用 Chromium 原生 CSS @page 分页流（不传 margin，避免覆盖 @page / @page :first 页边距），
+                # 保证多页 PDF 文本层零重复、可被 ATS 与 Ctrl+A 准确解析。
                 page.pdf(
                     path=str(file_path),
                     format="A4",
                     print_background=True,
                     prefer_css_page_size=True,
-                    margin={"top": "0", "right": "0", "bottom": "0", "left": "0"},
                 )
             finally:
                 browser.close()

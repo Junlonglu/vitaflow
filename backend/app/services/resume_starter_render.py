@@ -345,4 +345,5 @@ def create_resume_from_starter(db: Session, user_id: int, starter_id: str, level
             resume_data=build_resume_data_from_starter(row, level_id),
             template_config=default_template_config(template),
         ),
+        prefill_basics=True,
     )

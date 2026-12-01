@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { errorMessage } from "@/utils/errorText"
 import { computed, onMounted, ref } from "vue"
+import { useRoute } from "vue-router"
 import { Briefcase, FileUp, LayoutTemplate, PanelLeft, Plus, Search, X } from "lucide-vue-next"
 import BrandLogo from "@/components/common/BrandLogo.vue"
 import StateBlock from "@/components/common/StateBlock.vue"
+import AppDialog from "@/components/ui/dialog/AppDialog.vue"
 import TemplatePreview from "@/components/templates/TemplatePreview.vue"
 import { listTemplatesApi, type TemplateItem } from "@/api/template"
 import { useWorkspaceCreate } from "@/composables/useWorkspaceCreate"
@@ -16,6 +18,7 @@ import { useWorkspaceDrawer } from "@/composables/useWorkspaceDrawer"
  * 大图预览 + 三种起稿方式，选好模板后直接带着 template_id 触发创建流程，
  * 不必在创建弹窗里再选一次模板。
  */
+const route = useRoute()
 const { openDrawer } = useWorkspaceDrawer()
 const { openCreate } = useWorkspaceCreate()
 
@@ -25,6 +28,7 @@ const error = ref("")
 const keyword = ref("")
 const activeCategory = ref("全部")
 const selectedId = ref("")
+const mobileDetailOpen = ref(false)
 
 const categories = computed(() => {
   const seen = new Set<string>()
@@ -51,7 +55,12 @@ const selectedTemplate = computed(
 onMounted(async () => {
   try {
     templates.value = await listTemplatesApi()
-    selectedId.value = templates.value[0]?.template_id || ""
+    const queryTemplate = typeof route.query.template === "string" ? route.query.template : ""
+    const matched = queryTemplate ? templates.value.find((item) => item.template_id === queryTemplate) : null
+    selectedId.value = matched?.template_id || templates.value[0]?.template_id || ""
+    if (matched && typeof window !== "undefined" && window.innerWidth < 1024) {
+      mobileDetailOpen.value = true
+    }
   } catch (err: unknown) {
     error.value = errorMessage(err, "模板加载失败")
   } finally {
@@ -80,13 +89,22 @@ function resetFilters() {
   activeCategory.value = "全部"
 }
 
+function selectTemplateCard(item: TemplateItem) {
+  selectedId.value = item.template_id
+  if (typeof window !== "undefined" && window.innerWidth < 1024) {
+    mobileDetailOpen.value = true
+  }
+}
+
 function useTemplate(item: TemplateItem) {
   selectedId.value = item.template_id
+  mobileDetailOpen.value = false
   openCreate("blank", { templateId: item.template_id })
 }
 
 function startFromTemplate(entry: "starter" | "import" | "blank") {
   const template = selectedTemplate.value
+  mobileDetailOpen.value = false
   openCreate(entry, { templateId: template?.template_id })
 }
 </script>
@@ -194,7 +212,7 @@ function startFromTemplate(entry: "starter" | "import" | "blank") {
               ? 'border-zinc-900'
               : 'border-zinc-200 hover:border-zinc-300'
           "
-          @click="selectedId = item.template_id"
+          @click="selectTemplateCard(item)"
         >
           <div class="relative aspect-[3/4] overflow-hidden bg-zinc-100/60 p-1.5">
             <div class="absolute inset-x-1.5 top-1.5 origin-top overflow-hidden rounded-sm transition-transform duration-150 group-hover:scale-[1.02]">
@@ -266,5 +284,47 @@ function startFromTemplate(entry: "starter" | "import" | "blank") {
         </div>
       </div>
     </aside>
+
+    <!-- 窄屏 (<1024px) 模板预览与起稿弹窗 -->
+    <AppDialog
+      :open="mobileDetailOpen && Boolean(selectedTemplate)"
+      :title="selectedTemplate?.name || '模板预览'"
+      :description="selectedTemplate?.category ? `${selectedTemplate.category}适用` : undefined"
+      max-width-class="max-w-md"
+      body-class="max-h-[70vh] overflow-y-auto px-5 py-4 space-y-4"
+      @update:open="mobileDetailOpen = $event"
+    >
+      <template v-if="selectedTemplate">
+        <TemplatePreview :html="selectedTemplate.preview_html" />
+        <div class="space-y-2 pt-1">
+          <button
+            type="button"
+            class="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-wb-primary px-3 text-sm font-medium text-white transition-colors hover:bg-wb-primary-hover"
+            @click="startFromTemplate('blank')"
+          >
+            <LayoutTemplate class="h-4 w-4" />
+            <span>用此模板创建</span>
+          </button>
+          <div class="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              class="flex h-9 items-center justify-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-700 hover:border-zinc-300 hover:text-zinc-950"
+              @click="startFromTemplate('starter')"
+            >
+              <Briefcase class="h-3.5 w-3.5 text-zinc-400" />
+              <span>按岗位起稿</span>
+            </button>
+            <button
+              type="button"
+              class="flex h-9 items-center justify-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-700 hover:border-zinc-300 hover:text-zinc-950"
+              @click="startFromTemplate('import')"
+            >
+              <FileUp class="h-3.5 w-3.5 text-zinc-400" />
+              <span>导入已有简历</span>
+            </button>
+          </div>
+        </div>
+      </template>
+    </AppDialog>
   </div>
 </template>

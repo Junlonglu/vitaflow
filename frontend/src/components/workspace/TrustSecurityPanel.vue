@@ -20,6 +20,26 @@ function formatAuditTime(value: string | null) {
   if (Number.isNaN(date.getTime())) return "—"
   return date.toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })
 }
+
+function formatAuditDetail(item: UserAiAuditLog) {
+  if (item.label) return item.label
+  const raw = (item.detail || "").trim()
+  if (!raw) return ""
+  const okMatch = raw.match(/^ok=(True|False);\s*(.*)$/i)
+  if (okMatch) {
+    const status = okMatch[1].toLowerCase() === "true" ? "成功" : "失败"
+    return okMatch[2] ? `${status} · ${okMatch[2]}` : status
+  }
+  const modelMatch = raw.match(/^model=(.+)$/)
+  if (modelMatch) return `模型 ${modelMatch[1]}`
+  const removedMatch = raw.match(/^removed=(\d+)$/)
+  if (removedMatch) return `共清除 ${removedMatch[1]} 条配置`
+  const upgradedMatch = raw.match(/^upgraded=(\d+)$/)
+  if (upgradedMatch) return `自动升级 ${upgradedMatch[1]} 条加密记录`
+  const deletedMatch = raw.match(/^id=\d+;\s*label=(.+)$/)
+  if (deletedMatch) return deletedMatch[1]
+  return raw
+}
 </script>
 
 <template>
@@ -34,7 +54,7 @@ function formatAuditTime(value: string | null) {
             class="shrink-0 rounded-md px-1.5 py-0.5 text-xs"
             :class="securityInfo.mode === 'dedicated' ? 'bg-zinc-100 text-zinc-600' : 'bg-amber-50 text-amber-700'"
           >
-            {{ securityInfo.mode === "dedicated" ? `独立密钥 · ${securityInfo.active_kid}` : "开发回退密钥" }}
+            {{ securityInfo.mode === "dedicated" ? `独立密钥 · ${securityInfo.active_kid}` : "兼容加密模式" }}
           </span>
         </div>
       </div>
@@ -45,7 +65,7 @@ function formatAuditTime(value: string | null) {
     </div>
 
     <p v-if="securityInfo?.mode === 'legacy'" class="mt-3 rounded-lg border border-amber-200/60 bg-amber-50 px-3 py-2 text-[12px] leading-relaxed text-amber-700">
-      尚未配置独立的 BYOK_ENCRYPTION_KEYS，已存密钥回退到登录密钥派生。生产环境请以独立随机口令启动。
+      当前环境处于本地兼容加密模式，你的 API Key 仍以密文保存；正式部署时建议由管理员配置独立加密密钥。
     </p>
 
     <dl class="mt-4 grid grid-cols-1 gap-x-6 gap-y-3 border-t border-zinc-100 pt-4 text-[12px] leading-relaxed sm:grid-cols-2">
@@ -78,7 +98,7 @@ function formatAuditTime(value: string | null) {
         <li v-for="item in auditLogs.slice(0, 8)" :key="item.id" class="flex items-baseline gap-3 py-2 text-[12px]">
           <span class="shrink-0 font-mono text-xs text-zinc-400">{{ formatAuditTime(item.create_time) }}</span>
           <span class="shrink-0 text-zinc-700">{{ item.action_label }}</span>
-          <span class="truncate text-zinc-400">{{ item.label || item.detail }}</span>
+          <span class="truncate text-zinc-400">{{ formatAuditDetail(item) }}</span>
         </li>
       </ul>
     </div>

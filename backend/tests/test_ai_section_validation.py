@@ -268,6 +268,70 @@ class ValidateProposeChangeTest(unittest.TestCase):
         self.assertEqual(suggestions, [])
         self.assertIn("变化", issue)
 
+    def test_multimodal_attachments_exempt_numeric_guard(self):
+        merged, suggestions, issue = validate_propose_change(
+            CURRENT,
+            [{"section": "summary", "proposed": {"content": "2024 年主导核心重构，接口吞吐提升 42%"}}],
+            [{"role": "user", "content": "把这张截图里的成绩写进简介"}],
+            "把这张截图里的成绩写进简介",
+            attachments=[{"kind": "image", "object_name": "chat/u1/demo.png"}],
+        )
+        self.assertEqual(issue, "")
+        self.assertIsNotNone(merged)
+        self.assertIn("42%", merged["summary"]["content"])
+
+    def test_pydantic_image_attachment_exempts_but_non_image_does_not(self):
+        from app.schemas.ai_chat import AiChatAttachment
+
+        image_att = AiChatAttachment(url="https://cdn.example.com/a.png", content_type="image/png")
+        merged, _, issue = validate_propose_change(
+            CURRENT,
+            [{"section": "summary", "proposed": {"content": "2024 年主导核心重构，接口吞吐提升 42%"}}],
+            [{"role": "user", "content": "把这张截图里的成绩写进简介"}],
+            "把这张截图里的成绩写进简介",
+            attachments=[image_att],
+        )
+        self.assertEqual(issue, "")
+        self.assertIsNotNone(merged)
+
+        for non_image in (
+            AiChatAttachment(url="https://cdn.example.com/a.pdf", content_type="application/pdf"),
+            {"url": "https://cdn.example.com/a.pdf", "content_type": "application/pdf"},
+            {"url": "https://cdn.example.com/raw"},
+        ):
+            with self.subTest(attachment=non_image):
+                blocked, _, err = validate_propose_change(
+                    CURRENT,
+                    [{"section": "summary", "proposed": {"content": "2024 年主导核心重构，接口吞吐提升 42%"}}],
+                    [{"role": "user", "content": "润色一下简介"}],
+                    "润色一下简介",
+                    attachments=[non_image],
+                )
+                self.assertIsNone(blocked)
+                self.assertIn("量化", err)
+
+    def test_library_evidence_counts_as_numeric_evidence(self):
+        merged, suggestions, issue = validate_propose_change(
+            CURRENT,
+            [{"section": "summary", "proposed": {"content": "优化核心链路，吞吐提升 35%"}}],
+            [{"role": "user", "content": "用我信息库里的成果润色一下简介"}],
+            "用我信息库里的成果润色一下简介",
+            library_evidence=[{"name": "核心链路优化", "highlights": ["系统吞吐提升 35%"]}],
+        )
+        self.assertEqual(issue, "")
+        self.assertIsNotNone(merged)
+        self.assertIn("35%", merged["summary"]["content"])
+
+    def test_rejected_numeric_claim_names_unverified_tokens(self):
+        merged, suggestions, issue = validate_propose_change(
+            CURRENT,
+            [{"section": "summary", "proposed": {"content": "支撑 12 万 QPS，降低 88% 延迟"}}],
+            [{"role": "user", "content": "帮我把简介写得更有说服力"}],
+            "帮我把简介写得更有说服力",
+        )
+        self.assertIsNone(merged)
+        self.assertIn("88%", issue)
+
 
 class GetSectionContextTest(unittest.TestCase):
     def test_reads_requested_section_on_demand(self):

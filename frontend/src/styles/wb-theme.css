@@ -465,6 +465,7 @@
   .bg-green-50 { background-color: #14240f; }
   .bg-rose-50 { background-color: #2a141a; }
   .bg-violet-50 { background-color: #1d1830; }
+  .bg-purple-50 { background-color: #211733; }
   .bg-indigo-50 { background-color: #1a1a33; }
 
   /* —— 浅底上的描边 —— */
@@ -473,7 +474,9 @@
   .border-blue-100 { border-color: var(--wb-tint-blue-100); }
   .border-blue-200 { border-color: var(--wb-tint-blue-200); }
   .border-emerald-200 { border-color: var(--wb-tint-emerald-200); }
+  .border-amber-100 { border-color: var(--wb-tint-amber-100); }
   .border-amber-200 { border-color: var(--wb-tint-amber-200); }
+  .border-purple-200 { border-color: #3a275c; }
   .ring-red-200 { --tw-ring-color: var(--wb-tint-red-200); }
   .ring-blue-200 { --tw-ring-color: var(--wb-tint-blue-200); }
   .ring-emerald-200 { --tw-ring-color: var(--wb-tint-emerald-200); }
@@ -489,8 +492,12 @@
   .text-blue-700 { color: #adc9ff; }
   .text-emerald-600 { color: #7dd3b0; }
   .text-emerald-700 { color: #96e0c2; }
+  .text-emerald-800 { color: #a7ebcf; }
   .text-green-600 { color: #86d99a; }
+  .text-purple-700 { color: #d5b4ff; }
   .text-amber-500 { color: #f2b06a; }
   .text-amber-600 { color: #f7c07f; }
   .text-amber-700 { color: #f9cf9a; }
+  .text-amber-800 { color: #fbdcb4; }
+  .text-amber-900 { color: #fde8cc; }
 }

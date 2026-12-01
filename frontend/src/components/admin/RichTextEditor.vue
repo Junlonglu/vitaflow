@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { errorMessage } from "@/utils/errorText"
 import { nextTick, onMounted, onUnmounted, ref, watch } from "vue"
-import { AlignCenter, AlignLeft, AlignRight, Bold, ImagePlus, Italic, Link, List, ListOrdered, LoaderCircle, Quote, Redo2, Strikethrough, Underline, Undo2, X } from "lucide-vue-next"
+import { AlignCenter, AlignLeft, AlignRight, Bold, ImagePlus, Italic, Link, List, ListOrdered, LoaderCircle, Quote, Redo2, Strikethrough, Underline, Undo2 } from "lucide-vue-next"
 import Select from "@/components/ui/select/Select.vue"
 import Button from "@/components/ui/button/Button.vue"
+import AppDialog from "@/components/ui/dialog/AppDialog.vue"
 import { uploadAiChatImageApi, uploadAnnouncementImageApi } from "@/api/file"
 import { sanitizeRichHtml } from "@/lib/sanitize"
 
@@ -12,11 +13,14 @@ const props = withDefaults(defineProps<{
   placeholder?: string
   allowImages?: boolean
   compact?: boolean
+  /** 简历正文编辑场景隐藏字号、标题级别、文字颜色、对齐与引用等后台富文本控件 */
+  minimal?: boolean
   uploadType?: "announcement" | "user"
 }>(), {
   placeholder: "输入正文…",
   allowImages: true,
   compact: false,
+  minimal: false,
   uploadType: "announcement",
 })
 const emit = defineEmits<{ "update:modelValue": [value: string] }>()
@@ -250,8 +254,8 @@ onUnmounted(() => {
         <button type="button" class="editor-button !rounded-lg" title="撤销" @mousedown.prevent @click="command('undo')"><Undo2 class="h-3.5 w-3.5 md:h-4 md:w-4" /></button>
         <button type="button" class="editor-button !rounded-lg" title="重做" @mousedown.prevent @click="command('redo')"><Redo2 class="h-3.5 w-3.5 md:h-4 md:w-4" /></button>
       </div>
-      <div class="h-3.5 md:h-4 w-[1px] bg-zinc-200 shrink-0 hidden sm:block"></div>
-      <div class="flex flex-wrap sm:flex-nowrap items-center gap-0.5 md:gap-1 shrink-0" @mousedown.prevent>
+      <div v-if="!minimal" class="h-3.5 md:h-4 w-[1px] bg-zinc-200 shrink-0 hidden sm:block"></div>
+      <div v-if="!minimal" class="flex flex-wrap sm:flex-nowrap items-center gap-0.5 md:gap-1 shrink-0" @mousedown.prevent>
         <div class="w-16 md:w-24 shrink-0">
           <Select v-model="currentBlockType" :options="blockTypeOptions" ghost size="sm" class="!h-7 md:!h-8 !bg-transparent !border-none !shadow-none !px-1 md:!px-2 !rounded-lg !font-medium !text-zinc-600 hover:!bg-zinc-300 hover:!text-zinc-950 data-[state=open]:!bg-zinc-300 data-[state=open]:!text-zinc-950 data-[state=open]:!ring-0 !transition" @change="handleBlockTypeChange" />
         </div>
@@ -265,10 +269,10 @@ onUnmounted(() => {
         <button type="button" class="editor-button !rounded-lg" title="粗体" @mousedown.prevent @click="command('bold')"><Bold class="h-3.5 w-3.5 md:h-4 md:w-4" /></button>
         <button type="button" class="editor-button !rounded-lg" title="斜体" @mousedown.prevent @click="command('italic')"><Italic class="h-3.5 w-3.5 md:h-4 md:w-4" /></button>
         <button type="button" class="editor-button !rounded-lg" title="下划线" @mousedown.prevent @click="command('underline')"><Underline class="h-3.5 w-3.5 md:h-4 md:w-4" /></button>
-        <button type="button" class="editor-button !rounded-lg" title="删除线" @mousedown.prevent @click="command('strikeThrough')"><Strikethrough class="h-3.5 w-3.5 md:h-4 md:w-4" /></button>
+        <button v-if="!minimal" type="button" class="editor-button !rounded-lg" title="删除线" @mousedown.prevent @click="command('strikeThrough')"><Strikethrough class="h-3.5 w-3.5 md:h-4 md:w-4" /></button>
       </div>
-      <div class="h-3.5 md:h-4 w-[1px] bg-zinc-200 shrink-0 hidden sm:block"></div>
-      <div class="flex flex-wrap sm:flex-nowrap items-center gap-0.5 md:gap-1 shrink-0">
+      <div v-if="!minimal" class="h-3.5 md:h-4 w-[1px] bg-zinc-200 shrink-0 hidden sm:block"></div>
+      <div v-if="!minimal" class="flex flex-wrap sm:flex-nowrap items-center gap-0.5 md:gap-1 shrink-0">
         <button type="button" class="editor-button !rounded-lg" title="左对齐" @mousedown.prevent @click="command('justifyLeft')"><AlignLeft class="h-3.5 w-3.5 md:h-4 md:w-4" /></button>
         <button type="button" class="editor-button !rounded-lg" title="居中对齐" @mousedown.prevent @click="command('justifyCenter')"><AlignCenter class="h-3.5 w-3.5 md:h-4 md:w-4" /></button>
         <button type="button" class="editor-button !rounded-lg" title="右对齐" @mousedown.prevent @click="command('justifyRight')"><AlignRight class="h-3.5 w-3.5 md:h-4 md:w-4" /></button>
@@ -277,7 +281,7 @@ onUnmounted(() => {
       <div class="flex flex-wrap sm:flex-nowrap items-center gap-0.5 md:gap-1 shrink-0">
         <button type="button" class="editor-button !rounded-lg" title="无序列表" @mousedown.prevent @click="command('insertUnorderedList')"><List class="h-3.5 w-3.5 md:h-4 md:w-4" /></button>
         <button type="button" class="editor-button !rounded-lg" title="有序列表" @mousedown.prevent @click="command('insertOrderedList')"><ListOrdered class="h-3.5 w-3.5 md:h-4 md:w-4" /></button>
-        <button type="button" class="editor-button !rounded-lg" title="引用" @mousedown.prevent @click="command('formatBlock', 'blockquote')"><Quote class="h-3.5 w-3.5 md:h-4 md:w-4" /></button>
+        <button v-if="!minimal" type="button" class="editor-button !rounded-lg" title="引用" @mousedown.prevent @click="command('formatBlock', 'blockquote')"><Quote class="h-3.5 w-3.5 md:h-4 md:w-4" /></button>
         <button type="button" class="editor-button !rounded-lg" title="链接" @mousedown.prevent @click="addLink"><Link class="h-3.5 w-3.5 md:h-4 md:w-4" /></button>
         <button v-if="allowImages" type="button" class="editor-button !rounded-lg" :disabled="uploadingImage" title="插入图片" @mousedown.prevent @click="chooseImage"><LoaderCircle v-if="uploadingImage" class="h-3.5 w-3.5 md:h-4 md:w-4 animate-spin" /><ImagePlus v-else class="h-3.5 w-3.5 md:h-4 md:w-4" /></button>
         <input v-if="allowImages" ref="imageInput" type="file" accept="image/jpeg,image/png,image/webp" class="hidden" @change="insertImage" />
@@ -299,37 +303,34 @@ onUnmounted(() => {
     ></div>
     <p v-if="imageError" class="border-t border-red-100 bg-red-50 px-3 py-2 text-xs text-red-600">{{ imageError }}</p>
 
-    <Transition name="fade">
-      <div v-if="linkDialogOpen" class="fixed inset-0 z-modal flex items-center justify-center bg-wb-scrim/45 p-4 backdrop-blur-sm" @click.self="linkDialogOpen = false">
-        <section class="flex w-full max-w-md flex-col overflow-hidden rounded-2xl bg-white shadow-wb-popup">
-          <header class="flex items-center justify-between border-b border-zinc-100 px-6 py-4">
-            <h3 class="font-semibold text-zinc-900">添加链接</h3>
-            <button class="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100" @click="linkDialogOpen = false"><X class="h-5 w-5" /></button>
-          </header>
-          <div class="p-6">
-            <label class="mb-1.5 block text-xs font-medium text-zinc-600">链接地址</label>
-            <input v-model="linkUrl" ref="linkInputRef" type="url" class="h-10 w-full rounded-lg border border-zinc-200 px-3 text-sm outline-none focus:border-zinc-400" placeholder="https://example.com" @keyup.enter="confirmAddLink" />
-          </div>
-          <footer class="flex justify-end gap-3 border-t border-zinc-100 bg-zinc-50 px-6 py-4">
-            <Button variant="outline" @click="linkDialogOpen = false">取消</Button>
-            <Button @click="confirmAddLink">确认</Button>
-          </footer>
-        </section>
-      </div>
-    </Transition>
+    <AppDialog
+      :open="linkDialogOpen"
+      title="添加链接"
+      max-width-class="max-w-md"
+      body-class="p-6"
+      footer-class="flex justify-end gap-3 border-t border-zinc-100 bg-zinc-50 px-6 py-4"
+      @update:open="linkDialogOpen = $event"
+    >
+      <label class="mb-1.5 block text-xs font-medium text-zinc-600">链接地址</label>
+      <input v-model="linkUrl" ref="linkInputRef" type="url" class="h-10 w-full rounded-lg border border-zinc-200 px-3 text-sm outline-none focus:border-zinc-400" placeholder="https://example.com" @keyup.enter="confirmAddLink" />
+      <template #footer>
+        <Button variant="outline" @click="linkDialogOpen = false">取消</Button>
+        <Button @click="confirmAddLink">确认</Button>
+      </template>
+    </AppDialog>
   </div>
 </template>
 
 <style scoped>
-.editor-button { display: inline-flex; height: 1.75rem; width: 1.75rem; align-items: center; justify-content: center; border-radius: 0.4rem !important; overflow: hidden !important; appearance: none !important; color: #52525b; background-color: transparent; transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1); }
+.editor-button { display: inline-flex; height: 1.75rem; width: 1.75rem; align-items: center; justify-content: center; border-radius: 0.4rem !important; overflow: hidden !important; appearance: none !important; color: var(--wb-n-600); background-color: transparent; transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1); }
 @media (min-width: 768px) {
   .editor-button { height: 2rem; width: 2rem; border-radius: 0.5rem !important; }
 }
-.editor-button:hover, .editor-button:focus-visible { background-color: #d4d4d8 !important; color: #09090b !important; }
-.editor-button:active { background-color: #a1a1aa !important; }
+.editor-button:hover, .editor-button:focus-visible { background-color: var(--wb-bg-hover) !important; color: var(--wb-n-950) !important; }
+.editor-button:active { background-color: var(--wb-bg-active) !important; }
 .editor-button:disabled { cursor: not-allowed; opacity: .5; }
-.rich-text-editor:empty::before { content: attr(data-placeholder); color: #a1a1aa; pointer-events: none; }
-.rich-text-editor :deep(h1), .rich-text-editor :deep(h2), .rich-text-editor :deep(h3), .rich-text-editor :deep(h4) { margin: 1em 0 .45em; color: #18181b; font-weight: 700; line-height: 1.35; }
+.rich-text-editor:empty::before { content: attr(data-placeholder); color: var(--wb-n-400); pointer-events: none; }
+.rich-text-editor :deep(h1), .rich-text-editor :deep(h2), .rich-text-editor :deep(h3), .rich-text-editor :deep(h4) { margin: 1em 0 .45em; color: var(--wb-n-900); font-weight: 700; line-height: 1.35; }
 .rich-text-editor :deep(h1) { font-size: 1.5rem; }
 .rich-text-editor :deep(h2) { font-size: 1.25rem; }
 .rich-text-editor :deep(h3) { font-size: 1.1rem; }
@@ -337,7 +338,7 @@ onUnmounted(() => {
 .rich-text-editor :deep(ul), .rich-text-editor :deep(ol) { margin: .6em 0; padding-left: 1.5rem; }
 .rich-text-editor :deep(ul) { list-style: disc; }
 .rich-text-editor :deep(ol) { list-style: decimal; }
-.rich-text-editor :deep(blockquote) { margin: .8em 0; border-left: 3px solid #d4d4d8; background: #fafafa; padding: .6rem .9rem; color: #52525b; }
+.rich-text-editor :deep(blockquote) { margin: .8em 0; border-left: 3px solid var(--wb-n-300); background: var(--wb-n-50); padding: .6rem .9rem; color: var(--wb-n-600); }
 .rich-text-editor :deep(s), .rich-text-editor :deep(strike), .rich-text-editor :deep(del), .rich-text-editor :deep(span[style*="line-through"]) { text-decoration: line-through !important; text-decoration-line: line-through !important; }
 .rich-text-editor :deep(u) { text-decoration: underline; }
 .rich-text-editor :deep(b), .rich-text-editor :deep(strong) { font-weight: bold; }

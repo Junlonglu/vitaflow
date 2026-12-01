@@ -18,16 +18,44 @@ from __future__ import annotations
 
 import re
 from typing import Any
+from urllib.parse import urlparse
 
 from app.schemas.resume import default_resume_data
 
+# 仅收录明确无歧义的模板示例字段，排除「上海」「本科」「应届生」「面议」等
+# 真实求职者高频值，避免把真实信息从信息库剥离或误判为示例模板。
+_EXPLICIT_PLACEHOLDER_KEYS = ("name", "email", "phone", "website", "github")
 _PLACEHOLDER_VALUES: dict[str, set[str]] = {}
+_TEMPLATE_DEFAULT_VALUES: dict[str, set[str]] = {}
 for _key, _value in (default_resume_data().get("basics") or {}).items():
     if isinstance(_value, str) and _value.strip():
-        _PLACEHOLDER_VALUES.setdefault(str(_key), set()).add(_value.strip())
+        _TEMPLATE_DEFAULT_VALUES.setdefault(str(_key), set()).add(_value.strip())
+        if _key in _EXPLICIT_PLACEHOLDER_KEYS:
+            _PLACEHOLDER_VALUES.setdefault(str(_key), set()).add(_value.strip())
 
 _EMPTY_PHONE = re.compile(r"^1[3-9]\d0{6,}$")
 _EMPTY_EMAIL_DOMAINS = ("example.com", "example.org", "test.com")
+_PLACEHOLDER_URL_HOSTS = frozenset({"example.com", "example.org", "example.net"})
+_PLACEHOLDER_GITHUB_PATHS = frozenset({"/example", "/yourname", "/username"})
+
+
+def _is_placeholder_url(text: str) -> bool:
+    """仅把示例保留域（example.com/.org/.net）或模板默认 GitHub 占位路径判定为占位。"""
+    candidate = text if "://" in text else f"https://{text}"
+    try:
+        parsed = urlparse(candidate)
+    except ValueError:
+        return False
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if not host:
+        return False
+    if host in _PLACEHOLDER_URL_HOSTS or any(host.endswith(f".{domain}") for domain in _PLACEHOLDER_URL_HOSTS):
+        return True
+    if host in {"github.com", "www.github.com"}:
+        path = (parsed.path or "").rstrip("/").lower()
+        if path in _PLACEHOLDER_GITHUB_PATHS:
+            return True
+    return False
 
 
 def is_blank(value: Any) -> bool:
@@ -35,7 +63,7 @@ def is_blank(value: Any) -> bool:
 
 
 def is_placeholder_value(key: str, value: Any) -> bool:
-    """这个字段值是不是模板示例（空值不算占位，算「没填」）。"""
+    """这个字段值是不是无歧义的模板示例（空值不算占位，算「没填」）。"""
     text = str(value or "").strip()
     if not text:
         return False
@@ -49,9 +77,17 @@ def is_placeholder_value(key: str, value: Any) -> bool:
         digits = re.sub(r"\D", "", text)
         if _EMPTY_PHONE.match(digits):
             return True
-    if key in ("github", "website") and "example" in text.lower():
+    if key in ("github", "website") and _is_placeholder_url(text):
         return True
     return False
+
+
+def is_template_default_value(key: str, value: Any) -> bool:
+    """当整份简历仍处于模板示例状态时，任意命中默认模板的值都允许被真实信息覆盖。"""
+    text = str(value or "").strip()
+    if not text:
+        return False
+    return is_placeholder_value(key, text) or text in _TEMPLATE_DEFAULT_VALUES.get(str(key), set())
 
 
 def placeholder_fields(basics: dict[str, Any] | None) -> list[str]:

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref, watch, computed } from "vue"
-import { CheckCircle2, LoaderCircle, Bot, HelpCircle, RotateCcw, X } from "lucide-vue-next"
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
+import { RouterLink } from "vue-router"
+import { AlertCircle, Check, CheckCircle2, Copy, LoaderCircle, Bot, HelpCircle, RotateCcw, X } from "lucide-vue-next"
 import Button from "@/components/ui/button/Button.vue"
 import AiComposer from "@/components/ai/AiComposer.vue"
 import { CHAT_SKILLS, type ChatSkill } from "@/components/ai/chatSkills"
@@ -21,6 +22,7 @@ const props = defineProps<{
   messages: ChatMessage[]
   loading?: boolean
   error?: string
+  insufficientPointsMessage?: string
   decisionLoadingId?: number | string | null
   active?: boolean
   supportsMultimodal?: boolean
@@ -28,17 +30,21 @@ const props = defineProps<{
   /** 由编辑器合并「平台模型 + 用户自带模型」后的完整选项；传入时优先使用。 */
   modelChoices?: ChatModelChoice[]
   selectedModelId?: string | number | null
+  jdMessageId?: number | null
 }>()
 
 const emit = defineEmits<{
   send: [content: string, attachments?: AiChatAttachment[]]
+  cancel: []
   clear: []
   "new-session": []
   regenerate: [message: ChatMessage, content: string, attachments?: AiChatAttachment[]]
   confirm: [message: ChatMessage]
+  "save-as": [message: ChatMessage]
   reject: [message: ChatMessage]
   review: [message: ChatMessage]
   "answer-questions": [message: ChatMessage]
+  "dismiss-points-warning": []
   "update:selectedModelId": [modelId: string | number | null]
 }>()
 
@@ -87,6 +93,44 @@ function cancelRegenerate() {
   composerRef.value?.reset()
 }
 
+function restoreDraft(text: string, attachments: AiChatAttachment[] = []) {
+  void composerRef.value?.setDraft(text, attachments)
+}
+
+defineExpose({ restoreDraft })
+
+function canSaveAsNew(message: ChatMessage, index: number): boolean {
+  if (!message.optimized_resume_data) return false
+  if (props.jdMessageId != null && Number(message.id) === props.jdMessageId) return true
+  for (let i = index - 1; i >= 0; i--) {
+    const prev = props.messages[i]
+    if (prev.role === "user") {
+      const text = (prev.content || "").trim()
+      return text.startsWith("/JD匹配") || text.startsWith("/JD优化")
+    }
+  }
+  return false
+}
+
+const copiedId = ref<number | string | null>(null)
+let copyTimer: ReturnType<typeof setTimeout> | undefined
+async function copyReply(message: ChatMessage) {
+  const text = String(message.content || "").trim()
+  if (!text) return
+  try {
+    await navigator.clipboard.writeText(text)
+    copiedId.value = message.id
+    if (copyTimer) clearTimeout(copyTimer)
+    copyTimer = setTimeout(() => (copiedId.value = null), 1800)
+  } catch {
+    showGlobalToast("复制失败，请手动选中文本复制", "error")
+  }
+}
+
+onBeforeUnmount(() => {
+  if (copyTimer) clearTimeout(copyTimer)
+})
+
 // 切换会话或列表清空时，避免残留的 regenerateSource 指向旧会话消息
 watch(
   () => props.messages,
@@ -124,9 +168,12 @@ watch(
 )
 
 watch(
-  () => [props.messages.length, props.loading, props.messages[props.messages.length - 1]?.content],
+  () => {
+    const last = props.messages[props.messages.length - 1]
+    return [props.messages.length, props.loading, last?.content, last?.thinking, last?.tool_trace?.length]
+  },
   async (newVals, oldVals) => {
-    const isNewMessage = Boolean(oldVals && newVals[0] > oldVals[0])
+    const isNewMessage = Boolean(oldVals && Number(newVals[0]) > Number(oldVals[0]))
     if (!isNewMessage && !pinnedToBottom.value) return
     await scrollToLatest(isNewMessage ? "smooth" : "auto")
   },
@@ -134,8 +181,12 @@ watch(
 )
 
 function actionStatus(message: ChatMessage) {
+  const status = message.action_status || "none"
+  // 后端在信息库提案 applied/rejected 后会清空 pending_info_fragments，
+  // 必须直接认领终态，否则「信息已保存到信息库 / 已忽略」状态条会凭空消失。
+  if (status === "applied" || status === "rejected") return status
   if (!message.optimized_resume_data && !message.pending_info_fragments?.length) return "none"
-  return message.action_status || "pending"
+  return status
 }
 
 /** 待确认卡的文案：简历修改 / 信息入库 / 两者同时存在。 */
@@ -194,13 +245,6 @@ function liveStatus(message: ChatMessage): string {
 
 const lastAssistantIndex = computed(() => {
   for (let i = props.messages.length - 1; i >= 0; i--) {
-    if (props.messages[i].role === 'assistant') return i
-  }
-  return -1
-})
-
-const firstAssistantIndex = computed(() => {
-  for (let i = 0; i < props.messages.length; i++) {
     if (props.messages[i].role === 'assistant') return i
   }
   return -1
@@ -297,6 +341,15 @@ watch(
                     >
                       逐条审阅
                     </button>
+                    <button
+                      v-if="canSaveAsNew(message, index)"
+                      type="button"
+                      class="h-8 rounded-md border border-zinc-200 bg-white px-3 text-xs md:text-[13px] font-medium text-zinc-700 transition-colors hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-50"
+                      :disabled="decisionLoadingId === message.id"
+                      @click="emit('save-as', message)"
+                    >
+                      另存为新简历
+                    </button>
                     <Button
                       type="button"
                       size="sm"
@@ -328,6 +381,13 @@ watch(
                   <span class="whitespace-nowrap">重新生成</span>
                 </button>
               </div>
+              <div v-else-if="message.role === 'assistant' && !message.streaming && message.content" class="touch-always-visible mt-1.5 flex items-center gap-2 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
+                <button type="button" class="hit-area inline-flex items-center gap-1 text-xs font-medium text-zinc-400 hover:text-zinc-800 transition-colors" aria-label="复制回复" @click="copyReply(message)">
+                  <Check v-if="copiedId === message.id" class="h-3 w-3 shrink-0 text-emerald-600" stroke-width="2" />
+                  <Copy v-else class="h-3 w-3 shrink-0" stroke-width="1.75" />
+                  <span class="whitespace-nowrap">{{ copiedId === message.id ? "已复制" : "复制" }}</span>
+                </button>
+              </div>
             </div>
           </article>
         </TransitionGroup>
@@ -337,10 +397,30 @@ watch(
            注意 AiComposer 有两个根节点，宽度类能落到 form 上靠的是组件内
            `inheritAttrs: false` + `v-bind="$attrs"`，别在组件里删掉那两行。 -->
       <div class="shrink-0 px-4 md:px-6">
+        <div
+          v-if="insufficientPointsMessage"
+          role="alert"
+          class="mx-auto mb-2 flex w-full max-w-[700px] flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800"
+        >
+          <AlertCircle class="h-4 w-4 shrink-0 text-amber-600" />
+          <span class="min-w-0 flex-1 leading-5">{{ insufficientPointsMessage }}</span>
+          <div class="flex shrink-0 items-center gap-2">
+            <RouterLink to="/workspace/ai-records" class="rounded-md bg-white px-2.5 py-1 font-medium text-zinc-900 ring-1 ring-zinc-200 transition-colors hover:bg-zinc-100">
+              兑换点数
+            </RouterLink>
+            <RouterLink to="/workspace/settings" class="rounded-md bg-zinc-900 px-2.5 py-1 font-medium text-white transition-colors hover:bg-zinc-800">
+              配置自带模型（0 点）
+            </RouterLink>
+            <button type="button" class="rounded p-1 text-amber-600 hover:bg-amber-100" aria-label="关闭提示" @click="emit('dismiss-points-warning')">
+              <X class="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
         <AiComposer
           ref="composerRef"
           class="mx-auto mb-3 mt-1 w-full max-w-[700px] sm:mb-4"
           :loading="loading"
+          cancellable
           :model-choices="modelChoices"
           :chat-models="chatModels"
           :has-messages="messages.length > 0"
@@ -348,6 +428,7 @@ watch(
           :selected-model-id="selectedModelId"
           :supports-multimodal="supportsMultimodal"
           @send="handleComposerSend"
+          @cancel="emit('cancel')"
           @clear="emit('clear')"
           @new-session="emit('new-session')"
           @cancel-regenerate="cancelRegenerate"
@@ -382,7 +463,7 @@ watch(
 .chat-markdown :deep(h2),
 .chat-markdown :deep(h3) {
   margin: 1rem 0 0.4rem;
-  color: #18181b;
+  color: var(--wb-n-900);
   font-weight: 600;
   line-height: 1.4;
   letter-spacing: -0.02em;
@@ -398,12 +479,12 @@ watch(
 .chat-markdown :deep(ul) { list-style: disc; }
 .chat-markdown :deep(ol) { list-style: decimal; }
 .chat-markdown :deep(li) { margin: 0.25rem 0; }
-.chat-markdown :deep(strong) { color: #18181b; font-weight: 600; }
+.chat-markdown :deep(strong) { color: var(--wb-n-900); font-weight: 600; }
 .chat-markdown :deep(code) {
   border-radius: 0.4rem;
-  background: #f4f4f5;
+  background: var(--wb-n-100);
   padding: 0.15rem 0.4rem;
-  color: #27272a;
+  color: var(--wb-n-800);
   font-size: 0.85em;
 }
 .chat-markdown :deep(pre) {
@@ -427,15 +508,15 @@ watch(
 }
 .chat-markdown :deep(th),
 .chat-markdown :deep(td) {
-  border: 1px solid #e4e4e7;
+  border: 1px solid var(--wb-n-200);
   padding: 0.5rem 0.75rem;
   text-align: left;
   min-width: 100px;
 }
 .chat-markdown :deep(th) {
-  background-color: #f4f4f5;
+  background-color: var(--wb-n-100);
   font-weight: 600;
-  color: #18181b;
+  color: var(--wb-n-900);
   white-space: nowrap;
 }
 

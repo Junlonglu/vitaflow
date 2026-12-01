@@ -6,8 +6,9 @@
  * （AGENTS.md 的组件拆分要求）。父级切换分区时本组件会被卸载重建，所以状态
  * 不需要外部重置。
  */
-import { onMounted, ref } from "vue"
-import { ArrowDown, ArrowUp, Gift, RefreshCw, Search, X } from "lucide-vue-next"
+import { onMounted, ref, watch } from "vue"
+import { ArrowDown, ArrowUp, Gift, RefreshCw, Search } from "lucide-vue-next"
+import AppDialog from "@/components/ui/dialog/AppDialog.vue"
 import Button from "@/components/ui/button/Button.vue"
 import Select from "@/components/ui/select/Select.vue"
 import ConfirmDialog from "@/components/ui/dialog/ConfirmDialog.vue"
@@ -33,14 +34,17 @@ import {
   statusClass,
   statusText,
 } from "@/utils/adminFormat"
+import { errorMessage } from "@/utils/errorText"
 import { showGlobalToast } from "@/utils/toast"
+
+const props = defineProps<{ refreshToken?: number; initialQuery?: Record<string, string> }>()
 
 type UserSortKey = "username" | "role" | "resume_count" | "flow_points" | "status" | "create_time"
 
 const data = ref<PageData<AdminUser>>({ items: [], total: 0, page: 1, page_size: ADMIN_PAGE_SIZE_DEFAULT })
 const loading = ref(false)
 const error = ref("")
-const keyword = ref("")
+const keyword = ref(props.initialQuery?.keyword || "")
 const statusFilter = ref("")
 const pageSize = ref(ADMIN_PAGE_SIZE_DEFAULT)
 const sortBy = ref<UserSortKey>("create_time")
@@ -61,6 +65,7 @@ const pointsTargetUser = ref<AdminUser | null>(null)
 // 后端据此把批次号算成确定值，重复提交不会二次加钱。
 const grantRequestId = ref("")
 const grantSubmitting = ref(false)
+const singleSubmitting = ref(false)
 
 function newGrantRequestId(): string {
   const cryptoObj = globalThis.crypto
@@ -82,11 +87,15 @@ const flowError = ref("")
 const flowTarget = ref<AdminUser | null>(null)
 const flow = ref<PageData<AdminFlowPointTransaction>>({ items: [], total: 0, page: 1, page_size: 10 })
 
+let loadSeq = 0
+let flowSeq = 0
+
 async function load(page = 1) {
+  const seq = ++loadSeq
   loading.value = true
   error.value = ""
   try {
-    data.value = await getAdminUsersApi({
+    const res = await getAdminUsersApi({
       page,
       page_size: pageSize.value,
       keyword: keyword.value,
@@ -94,10 +103,13 @@ async function load(page = 1) {
       sort_by: sortBy.value,
       sort_order: sortOrder.value,
     })
+    if (seq !== loadSeq) return
+    data.value = res
   } catch (err: unknown) {
-    error.value = err instanceof Error ? err.message : "用户列表加载失败"
+    if (seq !== loadSeq) return
+    error.value = errorMessage(err, "用户列表加载失败")
   } finally {
-    loading.value = false
+    if (seq === loadSeq) loading.value = false
   }
 }
 
@@ -129,7 +141,6 @@ function grantAllPoints() {
 }
 
 async function executePointsAdjust(points: number, description: string) {
-  showPointsModal.value = false
   if (pointsModalMode.value === "all") {
     // 双击 / 连点：第二次直接忽略，前后端各挡一道。
     if (grantSubmitting.value) return
@@ -152,25 +163,30 @@ async function executePointsAdjust(points: number, description: string) {
           : `已分 ${result?.batches ?? 0} 批向 ${count} 个用户发放 ${points} 点`,
       )
       grantRequestId.value = ""
+      showPointsModal.value = false
       await load(data.value.page)
     } catch (err: unknown) {
-      // 失败时保留 request_id：用户重试走同一批次，已发过的人不会再加一次。
-      showGlobalToast(err instanceof Error ? err.message : "全员发放失败", "error")
+      // 失败时保持弹窗打开并保留 request_id：点击重试走同一批次，已发过的人不会再加一次。
+      showGlobalToast(errorMessage(err, "全员发放失败"), "error")
     } finally {
       grantSubmitting.value = false
     }
     return
   }
   const user = pointsTargetUser.value
-  if (!user) return
+  if (!user || singleSubmitting.value) return
+  singleSubmitting.value = true
   try {
     const updated = (await updateAdminUserFlowPointsApi(user.id, { points_delta: points, description })) as unknown as {
       flow_points?: number
     }
     user.flow_points = Number(updated?.flow_points ?? user.flow_points + points)
-    showGlobalToast("充值调整成功")
+    showPointsModal.value = false
+    showGlobalToast(points < 0 ? "扣减调整成功" : "充值调整成功")
   } catch (err: unknown) {
-    showGlobalToast(err instanceof Error ? err.message : "Flow Points 调整失败", "error")
+    showGlobalToast(errorMessage(err, "Flow Points 调整失败"), "error")
+  } finally {
+    singleSubmitting.value = false
   }
 }
 
@@ -189,7 +205,7 @@ async function executeToggle() {
     user.status = next
     showGlobalToast(next === "active" ? "解禁成功" : "禁用成功")
   } catch (err: unknown) {
-    showGlobalToast(err instanceof Error ? err.message : "操作失败", "error")
+    showGlobalToast(errorMessage(err, "操作失败"), "error")
   } finally {
     showConfirm.value = false
     confirmTarget.value = null
@@ -199,18 +215,22 @@ async function executeToggle() {
 async function loadFlow(page = 1) {
   const user = flowTarget.value
   if (!user) return
+  const seq = ++flowSeq
   flowLoading.value = true
   flowError.value = ""
   try {
-    flow.value = await getAdminFlowPointTransactionsApi({
+    const res = await getAdminFlowPointTransactionsApi({
       page,
       page_size: flow.value.page_size,
       user_id: user.id,
     })
+    if (seq !== flowSeq || flowTarget.value?.id !== user.id) return
+    flow.value = res
   } catch (err: unknown) {
-    flowError.value = err instanceof Error ? err.message : "点数流水加载失败"
+    if (seq !== flowSeq || flowTarget.value?.id !== user.id) return
+    flowError.value = errorMessage(err, "点数流水加载失败")
   } finally {
-    flowLoading.value = false
+    if (seq === flowSeq) flowLoading.value = false
   }
 }
 
@@ -222,12 +242,21 @@ function openFlow(user: AdminUser) {
 }
 
 function closeFlow() {
+  ++flowSeq
   showFlow.value = false
   flowTarget.value = null
+  flowLoading.value = false
   flowError.value = ""
 }
 
 onMounted(() => load())
+
+watch(
+  () => props.refreshToken,
+  (value, prev) => {
+    if (value !== undefined && value !== prev) load(data.value.page || 1)
+  },
+)
 </script>
 
 <template>
@@ -303,7 +332,9 @@ onMounted(() => load())
       :open="showPointsModal"
       :mode="pointsModalMode"
       :username="pointsTargetUser?.username"
-      @close="showPointsModal = false"
+      :submitting="grantSubmitting || singleSubmitting"
+      :user-count="!keyword.trim() && statusFilter === 'active' ? data.total : undefined"
+      @close="!(grantSubmitting || singleSubmitting) && (showPointsModal = false)"
       @confirm="executePointsAdjust"
     />
 
@@ -315,71 +346,56 @@ onMounted(() => load())
       @confirm="executeToggle"
     />
 
-    <Teleport to="body">
-      <Transition
-        enter-active-class="transition duration-150 ease-out"
-        enter-from-class="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95"
-        enter-to-class="opacity-100 translate-y-0 sm:scale-100"
-        leave-active-class="transition duration-150 ease-in"
-        leave-from-class="opacity-100 translate-y-0 sm:scale-100"
-        leave-to-class="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95"
-      >
-        <div v-if="showFlow" class="fixed inset-0 z-overlay flex items-center justify-center bg-wb-scrim/40 p-4 backdrop-blur-sm" @click.self="closeFlow">
-          <div class="flex max-h-[86vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl bg-white shadow-wb-popup">
-            <div class="flex items-start justify-between gap-4 border-b border-zinc-100 px-6 py-4">
-              <div class="min-w-0">
-                <h3 class="text-base font-semibold text-zinc-900">点数流水</h3>
-                <p class="mt-1 truncate text-xs text-zinc-400">
-                  {{ flowTarget?.username }} · {{ flowTarget?.email }} · 当前 {{ formatNumber(flowTarget?.flow_points || 0) }} 点
-                </p>
-              </div>
-              <button class="rounded-full p-2 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-700" @click="closeFlow">
-                <X class="h-5 w-5" />
-              </button>
-            </div>
+    <AppDialog
+      :open="showFlow"
+      title="点数流水"
+      :description="flowTarget ? `${flowTarget.username} · ${flowTarget.email} · 当前 ${formatNumber(flowTarget.flow_points || 0)} 点` : ''"
+      max-width-class="max-w-6xl"
+      panel-class="max-h-[86vh]"
+      header-class="border-b border-zinc-100 px-6 py-4"
+      body-class="min-h-0 flex-1 overflow-auto p-0"
+      footer-class="border-t border-zinc-100 p-0"
+      @update:open="(val) => { if (!val) closeFlow() }"
+    >
+      <div v-if="flowError" class="mx-6 mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{{ flowError }}</div>
+      <div v-if="flowLoading" class="flex h-56 items-center justify-center text-sm text-zinc-400"><RefreshCw class="mr-2 h-4 w-4 animate-spin" />正在加载流水</div>
+      <table v-else class="w-full min-w-[980px] text-left text-sm">
+        <thead>
+          <tr class="border-b bg-zinc-50 text-xs text-zinc-500">
+            <th class="px-5 py-3">类型</th>
+            <th class="px-5 py-3">模型</th>
+            <th class="px-5 py-3">变动</th>
+            <th class="px-5 py-3">余额</th>
+            <th class="px-5 py-3">Token</th>
+            <th class="px-5 py-3">说明</th>
+            <th class="px-5 py-3">时间</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="item in flow.items" :key="item.id" class="border-b border-zinc-100 last:border-0">
+            <td class="px-5 py-4 whitespace-nowrap"><span class="whitespace-nowrap rounded-full bg-zinc-100 px-2.5 py-1 text-xs font-medium text-zinc-700">{{ item.feature_name }}</span></td>
+            <td class="px-5 py-4 whitespace-nowrap"><p class="font-medium text-zinc-800">{{ modelDisplay(item).display || '—' }}</p><p v-if="modelDisplay(item).raw" class="mt-0.5 text-xs text-zinc-400">{{ modelDisplay(item).raw }}</p></td>
+            <td class="px-5 py-4 whitespace-nowrap"><span class="font-semibold" :class="item.points_delta > 0 ? 'text-emerald-700' : 'text-red-600'">{{ item.points_delta > 0 ? '+' : '' }}{{ item.points_delta }}</span></td>
+            <td class="px-5 py-4 text-zinc-700">{{ item.balance_after }}</td>
+            <td class="px-5 py-4 text-zinc-500">{{ item.tokens_used ? formatTokenNumber(item.tokens_used) : '—' }}</td>
+            <td class="max-w-md truncate px-5 py-4 text-zinc-600" :title="item.description">{{ item.description || '—' }}</td>
+            <td class="px-5 py-4 text-zinc-500 whitespace-nowrap">{{ formatDate(item.create_time) }}</td>
+          </tr>
+        </tbody>
+      </table>
+      <div v-if="!flowLoading && !flow.items.length" class="flex h-48 items-center justify-center text-sm text-zinc-400">暂无点数流水</div>
 
-            <div v-if="flowError" class="mx-6 mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{{ flowError }}</div>
-            <div class="min-h-0 flex-1 overflow-auto">
-              <div v-if="flowLoading" class="flex h-56 items-center justify-center text-sm text-zinc-400"><RefreshCw class="mr-2 h-4 w-4 animate-spin" />正在加载流水</div>
-              <table v-else class="w-full min-w-[980px] text-left text-sm">
-                <thead>
-                  <tr class="border-b bg-zinc-50 text-xs text-zinc-500">
-                    <th class="px-5 py-3">类型</th>
-                    <th class="px-5 py-3">模型</th>
-                    <th class="px-5 py-3">变动</th>
-                    <th class="px-5 py-3">余额</th>
-                    <th class="px-5 py-3">Token</th>
-                    <th class="px-5 py-3">说明</th>
-                    <th class="px-5 py-3">时间</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="item in flow.items" :key="item.id" class="border-b border-zinc-100 last:border-0">
-                    <td class="px-5 py-4 whitespace-nowrap"><span class="whitespace-nowrap rounded-full bg-zinc-100 px-2.5 py-1 text-xs font-medium text-zinc-700">{{ item.feature_name }}</span></td>
-                    <td class="px-5 py-4 whitespace-nowrap"><p class="font-medium text-zinc-800">{{ modelDisplay(item).display || '—' }}</p><p v-if="modelDisplay(item).raw" class="mt-0.5 text-xs text-zinc-400">{{ modelDisplay(item).raw }}</p></td>
-                    <td class="px-5 py-4 whitespace-nowrap"><span class="font-semibold" :class="item.points_delta > 0 ? 'text-emerald-700' : 'text-red-600'">{{ item.points_delta > 0 ? '+' : '' }}{{ item.points_delta }}</span></td>
-                    <td class="px-5 py-4 text-zinc-700">{{ item.balance_after }}</td>
-                    <td class="px-5 py-4 text-zinc-500">{{ item.tokens_used ? formatTokenNumber(item.tokens_used) : '—' }}</td>
-                    <td class="max-w-md truncate px-5 py-4 text-zinc-600" :title="item.description">{{ item.description || '—' }}</td>
-                    <td class="px-5 py-4 text-zinc-500 whitespace-nowrap">{{ formatDate(item.create_time) }}</td>
-                  </tr>
-                </tbody>
-              </table>
-              <div v-if="!flowLoading && !flow.items.length" class="flex h-48 items-center justify-center text-sm text-zinc-400">暂无点数流水</div>
-            </div>
-
-            <PaginationFooter
-              :page="flow.page"
-              :total="flow.total"
-              :page-size="flow.page_size"
-              :page-size-options="ADMIN_PAGE_SIZE_OPTIONS"
-              @update:page="flow.page = $event"
-              @update:page-size="flow.page_size = $event"
-              @change="loadFlow"
-            />
-          </div>
-        </div>
-      </Transition>
-    </Teleport>
+      <template #footer>
+        <PaginationFooter
+          :page="flow.page"
+          :total="flow.total"
+          :page-size="flow.page_size"
+          :page-size-options="ADMIN_PAGE_SIZE_OPTIONS"
+          @update:page="flow.page = $event"
+          @update:page-size="flow.page_size = $event"
+          @change="loadFlow"
+        />
+      </template>
+    </AppDialog>
   </div>
 </template>

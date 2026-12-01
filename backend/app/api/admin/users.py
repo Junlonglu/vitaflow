@@ -12,8 +12,9 @@ from app.core.response import success
 from app.core.security import get_current_admin
 from app.models.resume import Resume
 from app.models.user import User
+from app.services.admin_audit_service import record_admin_audit
 from app.services.flow_points_service import add_point_transaction, point_number
-from app.api.admin.common import escape_like, page_data
+from app.api.admin.common import escape_like, page_data, parse_positive_int64
 
 
 router = APIRouter(prefix="", tags=["admin"], dependencies=[Depends(get_current_admin)])
@@ -43,8 +44,13 @@ def users(
     count_query = select(func.count()).select_from(User)
     filters = []
     if keyword.strip():
-        pattern = f"%{escape_like(keyword.strip())}%"
-        filters.append(or_(User.username.like(pattern, escape="\\"), User.email.like(pattern, escape="\\")))
+        kw = keyword.strip()
+        pattern = f"%{escape_like(kw)}%"
+        kw_conds = [User.username.like(pattern, escape="\\"), User.email.like(pattern, escape="\\")]
+        parsed_id = parse_positive_int64(kw)
+        if parsed_id is not None:
+            kw_conds.append(User.id == parsed_id)
+        filters.append(or_(*kw_conds))
     if status:
         filters.append(User.status == status)
     if filters:
@@ -96,7 +102,18 @@ def update_user_status(
         raise AppException("不能停用当前管理员账号", 403)
     if user.role == "admin":
         raise AppException("不能在此停用其他管理员", 403)
+    before_status = user.status
     user.status = payload.status
+    record_admin_audit(
+        db,
+        admin,
+        "user.status_update",
+        "user",
+        target_id=user.id,
+        summary=f"{'停用' if payload.status == 'disabled' else '恢复'}用户 {user.username}（#{user.id}）",
+        before={"status": before_status},
+        after={"status": user.status},
+    )
     db.commit()
     return success({"id": user.id, "status": user.status}, "用户状态已更新")
 
@@ -106,22 +123,36 @@ def update_user_flow_points(
     user_id: int,
     payload: UserPointsUpdate,
     db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
 ):
     user = db.get(User, user_id)
     if not user:
         raise AppException("用户不存在", 404)
     if payload.points_delta == 0:
         raise AppException("调整点数不能为 0", 400)
-    add_point_transaction(
+    desc = payload.description.strip() or "管理员调整 Flow Points"
+    txn = add_point_transaction(
         db,
         user,
         "admin_adjust",
         payload.points_delta,
-        payload.description.strip() or "管理员调整 Flow Points",
+        desc,
+    )
+    before_points = point_number(txn.balance_after - txn.points_delta)
+    after_points = point_number(txn.balance_after)
+    record_admin_audit(
+        db,
+        admin,
+        "user.points_adjust",
+        "user",
+        target_id=user.id,
+        summary=f"调整用户 {user.username}（#{user.id}）点数 {payload.points_delta:+}",
+        before={"flow_points": before_points},
+        after={"flow_points": after_points, "points_delta": point_number(txn.points_delta), "description": desc},
     )
     db.commit()
     db.refresh(user)
-    return success({"id": user.id, "flow_points": point_number(user.flow_points)}, "Flow Points 已调整")
+    return success({"id": user.id, "flow_points": after_points}, "Flow Points 已调整")
 
 
 @router.get("/resumes")

@@ -67,6 +67,13 @@
       align-items: center;
       white-space: nowrap;
     }
+    .blue-timeline-meta a {
+      color: inherit;
+      text-decoration: none;
+    }
+    .blue-timeline-meta a:hover {
+      text-decoration: underline;
+    }
     .blue-timeline-meta svg {
       width: 4.2mm;
       height: 4.2mm;
@@ -204,7 +211,7 @@
       font-weight: 800;
     }
     .timeline-date {
-      color: #8a8a8a;
+      color: #6b7280;
       font-weight: 400;
       white-space: nowrap;
     }
@@ -228,8 +235,8 @@
     .blue-timeline-template .rich-text-body li {
       margin: 0.6mm 0;
       padding-left: 0.6mm;
-      break-inside: auto;
-      page-break-inside: auto;
+      break-inside: avoid;
+      page-break-inside: avoid;
     }
     .blue-timeline-template .tag-row {
       gap: 1.2mm;
@@ -253,18 +260,40 @@
       -webkit-print-color-adjust: exact;
       print-color-adjust: exact;
     }
+    {% set bt_page_margin_top = config.page_margin_top if config.page_margin_top is defined and config.page_margin_top is not none else 14 %}
+    {% set bt_page_margin_bottom = config.page_margin_bottom if config.page_margin_bottom is defined and config.page_margin_bottom is not none else 14 %}
+    {% set bt_next_page_margin_top = config.next_page_margin_top if config.next_page_margin_top is defined and config.next_page_margin_top is not none else bt_page_margin_top %}
+    {% set bt_next_page_margin_bottom = config.next_page_margin_bottom if config.next_page_margin_bottom is defined and config.next_page_margin_bottom is not none else bt_page_margin_bottom %}
+    @page {
+      size: A4;
+      margin: {{ bt_next_page_margin_top }}mm 0 {{ bt_next_page_margin_bottom }}mm 0;
+    }
+    @page :first {
+      margin: 0 0 {{ bt_page_margin_bottom }}mm 0;
+    }
     @media print {
+      .blue-timeline-template .blue-timeline-body {
+        padding-bottom: 0;
+      }
       .blue-timeline-template .timeline-section,
-      .blue-timeline-template .timeline-item,
-      .blue-timeline-template .rich-text-body li,
-      .blue-timeline-template .tag-row {
-        break-inside: auto !important;
-        page-break-inside: auto !important;
+      .blue-timeline-template .timeline-item {
+        break-inside: auto;
+        page-break-inside: auto;
       }
       .blue-timeline-template .timeline-section-title,
       .blue-timeline-template .timeline-item-head {
-        break-after: auto !important;
-        page-break-after: auto !important;
+        break-after: avoid;
+        page-break-after: avoid;
+      }
+      .blue-timeline-template .tag-row {
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+      .blue-timeline-template .rich-text-body li {
+        break-inside: avoid;
+        page-break-inside: avoid;
+        orphans: 2;
+        widows: 2;
       }
     }
   </style>
@@ -385,11 +414,32 @@
               {% if item.content %}<div class="rich-text-body">{{ item.content|rich_text|safe }}</div>{% endif %}
             </div>
           {% else %}
-            {% set title = item.name or item.company or item.organization or item.title or item.publisher or item.platform %}
+            {% set title_ns = namespace(value='', key='') %}
+            {% for title_key in ['name', 'company', 'organization', 'title', 'publisher', 'platform'] %}
+              {% if not title_ns.value and item.get(title_key) %}
+                {% set title_ns.value = item.get(title_key) %}
+                {% set title_ns.key = title_key %}
+              {% endif %}
+            {% endfor %}
+            {% set title = title_ns.value %}
             {% set meta = [] %}
-            {% for meta_key in ['issuer', 'level', 'score', 'award', 'role', 'position', 'institution', 'publisher', 'platform', 'date', 'start_date', 'end_date', 'credential_id', 'url'] %}
-              {% if item.get(meta_key) %}
-                {% set _ = meta.append(item.get(meta_key)) %}
+            {% for meta_key in ['issuer', 'level', 'score', 'award', 'role', 'position', 'institution', 'publisher', 'platform', 'date'] %}
+              {% set val = item.get(meta_key) %}
+              {% if val and meta_key != title_ns.key and val != title %}
+                {% set _ = meta.append(val) %}
+              {% endif %}
+            {% endfor %}
+            {% if item.start_date and item.end_date %}
+              {% set _ = meta.append(item.start_date ~ ' ~ ' ~ item.end_date) %}
+            {% elif item.start_date %}
+              {% set _ = meta.append(item.start_date) %}
+            {% elif item.end_date %}
+              {% set _ = meta.append(item.end_date) %}
+            {% endif %}
+            {% for meta_key in ['credential_id', 'url'] %}
+              {% set val = item.get(meta_key) %}
+              {% if val and val != title %}
+                {% set _ = meta.append(val) %}
               {% endif %}
             {% endfor %}
             {% if title or meta or item.description or item.highlights or item.tech_stack or item.research_area %}

@@ -260,7 +260,7 @@ function submit() {
               </td>
               <td class="px-2 py-2.5">
                 <div class="flex justify-center">
-                  <button type="button" role="radio" :aria-checked="row.isDefault" :aria-label="`把 ${row.name} 设为默认`" class="flex h-4 w-4 items-center justify-center rounded border transition-colors" :class="row.isDefault ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-zinc-300 bg-white hover:border-zinc-400'" :disabled="saving" @click="chooseDefault(row)">
+                  <button type="button" role="radio" :aria-checked="row.isDefault" :aria-label="`把 ${row.name} 设为默认`" class="flex h-4 w-4 items-center justify-center rounded border transition-colors" :class="row.isDefault ? 'border-emerald-600 bg-emerald-600 text-wb-on-solid' : 'border-zinc-300 bg-white hover:border-zinc-400'" :disabled="saving" @click="chooseDefault(row)">
                     <Check v-if="row.isDefault" class="h-3 w-3 stroke-[3]" />
                   </button>
                 </div>
@@ -289,6 +289,12 @@ function submit() {
                   <button v-if="row.missing" class="ml-auto inline-flex items-center gap-1 pb-1.5 text-xs font-medium text-red-600 transition-colors hover:text-red-700" :disabled="saving" @click="dropRow(row)">
                     <Trash2 class="h-3.5 w-3.5" />移除这行定价
                   </button>
+                  <span v-else-if="!row.isDefault && !row.visible" class="ml-auto pb-1.5 text-xs text-zinc-400">
+                    已下架，可在上方「模型目录」中取消勾选或移除
+                  </span>
+                  <span v-else class="ml-auto pb-1.5 text-xs text-zinc-400">
+                    如需从目录移除该模型，请先取消上架或更换默认
+                  </span>
                 </div>
               </td>
             </tr>

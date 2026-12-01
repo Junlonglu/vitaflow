@@ -8,8 +8,9 @@ const props = defineProps<{
   sectionCount: number
   allSelected: boolean
   applying?: boolean
+  showSaveAs?: boolean
 }>()
-const emit = defineEmits<{ "toggle-all": []; apply: []; discard: []; exit: [] }>()
+const emit = defineEmits<{ "toggle-all": []; apply: []; "save-as": []; discard: []; exit: [] }>()
 </script>
 
 <template>
@@ -45,7 +46,18 @@ const emit = defineEmits<{ "toggle-all": []; apply: []; discard: []; exit: [] }>
       >
         放弃
       </button>
-      <Button type="button" size="sm" class="h-8 shrink-0 rounded-full px-3.5 text-xs font-medium" :disabled="props.applying || props.selectedCount === 0" @click="emit('apply')">
+      <Button
+        v-if="props.showSaveAs"
+        type="button"
+        size="sm"
+        variant="outline"
+        class="h-8 shrink-0 rounded-lg px-3 text-xs font-medium"
+        :disabled="props.applying || props.selectedCount === 0"
+        @click="emit('save-as')"
+      >
+        另存为新简历
+      </Button>
+      <Button type="button" size="sm" class="h-8 shrink-0 rounded-lg px-3.5 text-xs font-medium" :disabled="props.applying || props.selectedCount === 0" @click="emit('apply')">
         应用所选（{{ props.selectedCount }}）
       </Button>
     </div>

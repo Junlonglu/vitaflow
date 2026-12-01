@@ -47,8 +47,18 @@ const modalPage = ref(1)
 const isImportRendering = ref(false)
 // 从模板中心带过来的模板：空白创建直接套用，岗位起稿 / 导入沿用它而不必再选一次。
 const pendingTemplateId = ref("")
-// 空白创建的幂等键：失败重试复用，成功后清空（见 createResume）。
+// 空白创建的幂等键与并发锁：失败重试同模板复用，换模板或成功后重置（见 createResume）。
+const creatingBlank = ref(false)
 const createRequestId = ref("")
+const createRequestTemplateId = ref("")
+let importRenderTimer: ReturnType<typeof window.setTimeout> | null = null
+
+function clearImportRenderTimer() {
+  if (importRenderTimer !== null) {
+    window.clearTimeout(importRenderTimer)
+    importRenderTimer = null
+  }
+}
 
 const templates = ref<TemplateItem[]>([])
 const templatesLoaded = ref(false)
@@ -80,14 +90,26 @@ const loadedStarterIndustryIds = new Set<string>()
 let starterRoleRequestId = 0
 
 const importFileInput = ref<HTMLInputElement | null>(null)
+const jsonFileInput = ref<HTMLInputElement | null>(null)
 const importingResume = ref(false)
+const importingJsonMode = ref(false)
 const importProgress = ref(0)
 const importStageIndex = ref(0)
 const importConfirmOpen = ref(false)
 const selectedImportTemplateId = ref("tech")
 let importProgressTimer: ReturnType<typeof window.setInterval> | null = null
+let importAbortController: AbortController | null = null
 
-const importStages = ["读取文件内容", "识别简历文本", "提取履历结构", "生成简历数据", "创建并准备跳转"]
+const MAX_IMPORT_BYTES = 10 * 1024 * 1024
+const MAX_JSON_IMPORT_BYTES = 2 * 1024 * 1024
+const MAX_IMPORT_IMAGES = 10
+const MAX_MULTI_IMAGE_TOTAL_BYTES = 20 * 1024 * 1024
+const IMPORT_ALLOWED_EXT_RE = /\.(pdf|docx|txt|md|json|png|jpe?g|webp|bmp)$/i
+const IMPORT_IMAGE_EXT_RE = /\.(png|jpe?g|webp|bmp)$/i
+
+const aiImportStages = ["读取文件内容", "识别简历文本", "提取履历结构", "生成简历数据", "创建并准备跳转"]
+const jsonImportStages = ["读取 JSON 备份", "校验简历结构", "恢复版式并创建简历"]
+const activeImportStages = computed(() => (importingJsonMode.value ? jsonImportStages : aiImportStages))
 
 const pointConfirmOpen = ref(false)
 const pointConfirmPayload = ref<any>(null)
@@ -146,6 +168,8 @@ function openCreateChoice() {
 }
 
 function openAiCreate() {
+  aiLoading.value = false
+  aiError.value = ""
   aiInitialTargetPosition.value = ""
   aiInitialPersonalInfo.value = ""
   aiInitialStyle.value = "技术型"
@@ -166,11 +190,13 @@ function openImportFlow() {
   createMode.value = "entry"
   showCreate.value = true
   modalPage.value = 1
+  void ensureTemplates()
   // 模板网格有一层 250ms 的占位（避免打开瞬间闪白），期间先拉数据
   isImportRendering.value = true
-  setTimeout(() => {
+  clearImportRenderTimer()
+  importRenderTimer = window.setTimeout(() => {
+    importRenderTimer = null
     isImportRendering.value = false
-    void ensureTemplates()
   }, 250)
   refreshPoints()
 }
@@ -180,10 +206,12 @@ function openBlankFlow() {
   createMode.value = "entry"
   showCreate.value = true
   modalPage.value = 1
+  void ensureTemplates()
   isImportRendering.value = true
-  setTimeout(() => {
+  clearImportRenderTimer()
+  importRenderTimer = window.setTimeout(() => {
+    importRenderTimer = null
     isImportRendering.value = false
-    void ensureTemplates()
   }, 250)
 }
 
@@ -312,6 +340,8 @@ function openStarterAiGenerate() {
   ]
     .filter(Boolean)
     .join("\n")
+  aiLoading.value = false
+  aiError.value = ""
   showCreate.value = false
   showAiCreate.value = true
 }
@@ -358,16 +388,24 @@ function selectTemplate(templateId: string) {
 }
 
 async function createResume(templateId: string) {
-  // 幂等键跟着「这次创建」走：失败重试仍用同一个键，服务端就不会建出第二份；
-  // 成功后才作废，下次创建是新的动作。
-  createRequestId.value = createRequestId.value || newRequestId()
+  if (creatingBlank.value) return
+  creatingBlank.value = true
+  // 幂等键跟着「这次创建（同一模板）」走：失败重试仍用同一个键，服务端就不会建出第二份；
+  // 切换模板或成功后作废，下次创建是新的动作。
+  if (!createRequestId.value || createRequestTemplateId.value !== templateId) {
+    createRequestId.value = newRequestId()
+    createRequestTemplateId.value = templateId
+  }
   try {
     const item = await store.createResume(templateId, createRequestId.value)
     createRequestId.value = ""
+    createRequestTemplateId.value = ""
     showCreate.value = false
     emit("created", item.id)
   } catch (error: unknown) {
     showGlobalToast(errorMessage(error, "创建失败，请重试"), "error")
+  } finally {
+    creatingBlank.value = false
   }
 }
 
@@ -379,15 +417,16 @@ let generateController: AbortController | null = null
 function cancelGenerate() {
   generateController?.abort()
   generateController = null
+  aiLoading.value = false
 }
 
 onBeforeUnmount(cancelGenerate)
 
 async function generateResume(payload: any) {
+  cancelGenerate()
   aiLoading.value = true
   aiError.value = ""
   aiStreamText.value = ""
-  cancelGenerate()
   generateController = new AbortController()
   const controller = generateController
   try {
@@ -464,27 +503,124 @@ function stopImportProgress() {
   importProgressTimer = null
 }
 
-function startImportProgress() {
+function startImportProgress(isJson = false) {
   stopImportProgress()
-  importProgress.value = 8
+  importingJsonMode.value = isJson
+  importProgress.value = isJson ? 25 : 8
   importStageIndex.value = 0
+  const stages = isJson ? jsonImportStages : aiImportStages
   importProgressTimer = window.setInterval(() => {
     if (importProgress.value >= 92) return
     const nextProgress = Math.min(92, importProgress.value + (importProgress.value < 45 ? 7 : importProgress.value < 72 ? 5 : 3))
     importProgress.value = nextProgress
-    importStageIndex.value = Math.min(importStages.length - 1, Math.floor((nextProgress / 100) * importStages.length))
-  }, 900)
+    importStageIndex.value = Math.min(stages.length - 1, Math.floor((nextProgress / 100) * stages.length))
+  }, isJson ? 350 : 900)
 }
 
 function finishImportProgress() {
   stopImportProgress()
   importProgress.value = 100
-  importStageIndex.value = importStages.length - 1
+  importStageIndex.value = activeImportStages.value.length - 1
+}
+
+function cancelImport() {
+  importAbortController?.abort()
+  importAbortController = null
+  stopImportProgress()
+  importingResume.value = false
+  showGlobalToast("已取消导入", "success")
 }
 
 function handleImportConfirm() {
   importConfirmOpen.value = false
-  setTimeout(() => importFileInput.value?.click(), 60)
+  // 必须在点击事件的同步调用栈内触发 file input，否则 Safari / iOS 会拦截非用户手势弹窗。
+  importFileInput.value?.click()
+}
+
+function triggerDirectJsonImport() {
+  showCreate.value = false
+  importConfirmOpen.value = false
+  // 跳过模板选择与点数扣费确认，同步唤起 JSON 文件选择框。
+  jsonFileInput.value?.click()
+}
+
+function isImageUpload(file: File) {
+  return file.type.startsWith("image/") || IMPORT_IMAGE_EXT_RE.test(file.name)
+}
+
+function validateImportFiles(files: File[], jsonOnly = false): string | null {
+  if (!files.length) return "请选择要导入的文件"
+  if (jsonOnly) {
+    if (files.length > 1) return "JSON 备份请单独上传"
+    const file = files[0]
+    if (!/\.json$/i.test(file.name)) return "请选择 ResumeFlow 导出的 .json 文件"
+    if (file.size <= 0) return "上传的 JSON 文件为空，请重新选择"
+    if (file.size > MAX_JSON_IMPORT_BYTES) return "JSON 简历文件不能超过 2 MB"
+    return null
+  }
+  if (files.length > 1) {
+    if (files.length > MAX_IMPORT_IMAGES) return `一次最多同时导入 ${MAX_IMPORT_IMAGES} 张图片简历`
+    if (!files.every(isImageUpload)) return "多文件导入仅支持多张图片，PDF/Word/JSON 请单独上传"
+    let totalBytes = 0
+    for (const file of files) {
+      if (file.size <= 0) return `文件「${file.name}」为空，请重新选择`
+      if (file.size > MAX_IMPORT_BYTES) return `图片「${file.name}」超过 10 MB，请压缩后重试`
+      totalBytes += file.size
+    }
+    if (totalBytes > MAX_MULTI_IMAGE_TOTAL_BYTES) return "多张图片总大小不能超过 20 MB，请压缩后重试"
+    return null
+  }
+  const file = files[0]
+  if (/\.doc$/i.test(file.name)) return "暂不支持旧版 .doc 格式，请先另存为 .docx 或 PDF 后再导入"
+  if (!IMPORT_ALLOWED_EXT_RE.test(file.name) && !file.type.startsWith("image/")) {
+    return "仅支持 PDF、Word(.docx)、图片、TXT/Markdown 或 .json 简历导入"
+  }
+  if (file.size <= 0) return "上传文件为空，请重新选择"
+  if (/\.json$/i.test(file.name)) {
+    if (file.size > MAX_JSON_IMPORT_BYTES) return "JSON 简历文件不能超过 2 MB"
+    return null
+  }
+  if (file.size > MAX_IMPORT_BYTES) return "单个导入文件不能超过 10 MB，请压缩后重试"
+  return null
+}
+
+async function runImportUpload(files: File[], options: { jsonOnly?: boolean } = {}) {
+  const validationError = validateImportFiles(files, options.jsonOnly)
+  if (validationError) {
+    showGlobalToast(validationError, "error")
+    return
+  }
+  const isJson = files.length === 1 && /\.json$/i.test(files[0].name)
+  importAbortController?.abort()
+  const controller = new AbortController()
+  importAbortController = controller
+  importingResume.value = true
+  startImportProgress(isJson)
+  try {
+    const templateId = isJson ? "" : selectedImportTemplateId.value
+    const item = await importResumeFileApi(files.length === 1 ? files[0] : files, templateId, {
+      signal: controller.signal,
+    })
+    if (controller.signal.aborted) return
+    finishImportProgress()
+    const warnings = Array.isArray(item.import_warnings) ? item.import_warnings.filter(Boolean) : []
+    if (warnings.length) {
+      showGlobalToast(`导入成功：${warnings.join("；")}`, "success", 5500)
+    } else {
+      showGlobalToast("导入成功", "success")
+    }
+    emit("created", item.id)
+  } catch (error: unknown) {
+    if (controller.signal.aborted || isAbortError(error)) return
+    showGlobalToast(errorMessage(error, "导入失败，未识别到有效简历内容"), "error")
+    stopImportProgress()
+  } finally {
+    if (importAbortController === controller) {
+      importAbortController = null
+      importingResume.value = false
+    }
+    refreshPoints()
+  }
 }
 
 async function handleImportFile(event: Event) {
@@ -492,25 +628,15 @@ async function handleImportFile(event: Event) {
   const files = Array.from(input.files || [])
   input.value = ""
   if (!files.length) return
-  const imageFiles = files.filter((file) => file.type.startsWith("image/") || /\.(png|jpe?g|webp|bmp)$/i.test(file.name))
-  if (files.length > 1 && imageFiles.length !== files.length) {
-    showGlobalToast("多文件导入仅支持多张图片，PDF/Word/JSON 请单独上传", "error")
-    return
-  }
-  importingResume.value = true
-  startImportProgress()
-  try {
-    const item = await importResumeFileApi(files.length === 1 ? files[0] : files, selectedImportTemplateId.value)
-    finishImportProgress()
-    showGlobalToast("导入成功", "success")
-    emit("created", item.id)
-  } catch (error: unknown) {
-    showGlobalToast(errorMessage(error, "导入失败，未识别到有效简历内容"), "error")
-    stopImportProgress()
-  } finally {
-    importingResume.value = false
-    refreshPoints()
-  }
+  await runImportUpload(files)
+}
+
+async function handleJsonImportFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files || [])
+  input.value = ""
+  if (!files.length) return
+  await runImportUpload(files, { jsonOnly: true })
 }
 
 /* ---------- 外部触发 ---------- */
@@ -538,6 +664,9 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  clearImportRenderTimer()
+  importAbortController?.abort()
+  importAbortController = null
   stopImportProgress()
 })
 </script>
@@ -552,13 +681,22 @@ onBeforeUnmount(() => {
       multiple
       @change="handleImportFile"
     />
+    <input
+      ref="jsonFileInput"
+      type="file"
+      class="hidden"
+      accept=".json,application/json"
+      @change="handleJsonImportFile"
+    />
 
     <ResumeImportProgress
       :open="importingResume"
       :progress="importProgress"
       :stage-index="importStageIndex"
-      :stages="importStages"
-      :template-name="templateNames[selectedImportTemplateId] || '所选模板'"
+      :stages="activeImportStages"
+      :title="importingJsonMode ? '正在恢复 JSON 备份' : '正在智能导入简历'"
+      :template-name="importingJsonMode ? '' : (templateNames[selectedImportTemplateId] || '所选模板')"
+      @cancel="cancelImport"
     />
 
     <CreateResumeModal
@@ -589,6 +727,7 @@ onBeforeUnmount(() => {
       @open-starter="openStarterFlow"
       @open-blank="openBlankFlow"
       @open-import="openImportFlow"
+      @import-json="triggerDirectJsonImport"
       @load-starter-catalog="loadStarterCatalog"
       @load-starter-roles="loadStarterRoles"
       @select-starter-industry="selectStarterIndustry"

@@ -7,11 +7,52 @@
 {{ config.font_family|font_face_css }}
 @page {
   size: A4;
-  margin: 0;
+  margin: {{ next_page_margin_top }}mm {{ page_margin_right }}mm {{ next_page_margin_bottom }}mm {{ page_margin_left }}mm;
+}
+@page :first {
+  margin: {{ page_margin_top }}mm {{ page_margin_right }}mm {{ page_margin_bottom }}mm {{ page_margin_left }}mm;
 }
 @media print {
-  body { background: white; }
-  .resume-page { margin: 0; box-shadow: none; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: {{ config.bg_color or '#ffffff' }};
+  }
+  .resume-page {
+    width: auto !important;
+    min-height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+  }
+  .section,
+  .experience-item,
+  .timeline-item {
+    break-inside: auto;
+    page-break-inside: auto;
+  }
+  .section-title,
+  .item-head,
+  .timeline-section-title,
+  .timeline-item-head {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+  .resume-header,
+  .tag-row {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .rich-text-body p {
+    orphans: 2;
+    widows: 2;
+  }
+  .rich-text-body li {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    orphans: 2;
+    widows: 2;
+  }
 }
 
 :root {
@@ -91,6 +132,13 @@ body {
   display: inline-block;
   margin-right: 12px;
   white-space: nowrap;
+}
+.resume-meta a {
+  color: inherit;
+  text-decoration: none;
+}
+.resume-meta a:hover {
+  text-decoration: underline;
 }
 .meta-icon {
   display: inline-block;

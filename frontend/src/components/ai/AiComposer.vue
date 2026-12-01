@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from "vue"
-import { ArrowUp, LoaderCircle, Plus, RotateCcw, SquarePen, Trash2, X } from "lucide-vue-next"
+import { computed, nextTick, ref, watch } from "vue"
+import { ArrowUp, LoaderCircle, Plus, RotateCcw, Square, SquarePen, Trash2, X } from "lucide-vue-next"
 import Select from "@/components/ui/select/Select.vue"
 import ConfirmDialog from "@/components/ui/dialog/ConfirmDialog.vue"
 import {
@@ -13,7 +13,7 @@ import {
 import { CHAT_SKILLS, type ChatSkill } from "@/components/ai/chatSkills"
 import { uploadAiChatImageApi } from "@/api/file"
 import type { AiChatAttachment, AiChatModelOption } from "@/api/ai"
-import type { ChatModelChoice } from "@/composables/useChatModels"
+import { formatPlatformModelPrice, type ChatModelChoice } from "@/composables/useChatModels"
 import { CHAT_ATTACHMENT_MAX, CHAT_ATTACHMENT_TOTAL_MAX_MB } from "@/types/chat"
 
 /**
@@ -30,6 +30,8 @@ defineOptions({ inheritAttrs: false })
 const props = withDefaults(
   defineProps<{
     loading?: boolean
+    /** 加载中是否允许点击中止当前请求（流式对话为 true，工作区首页建简历为 false）。 */
+    cancellable?: boolean
     placeholder?: string
     /** 合并后的完整模型选项；没有时退回平台模型列表。 */
     modelChoices?: ChatModelChoice[]
@@ -44,6 +46,7 @@ const props = withDefaults(
     regenerate?: boolean
   }>(),
   {
+    cancellable: false,
     placeholder: "说你想改的地方，或输入 / 选一个技能...",
     showSessionActions: true,
   },
@@ -51,6 +54,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   send: [content: string, attachments: AiChatAttachment[]]
+  cancel: []
   clear: []
   "new-session": []
   "cancel-regenerate": []
@@ -114,9 +118,24 @@ async function setDraft(text: string, nextAttachments: AiChatAttachment[] = []) 
 
 defineExpose({ setDraft, reset, focus })
 
+/** 单条消息字符上限（与后端 schemas/ai_chat.py CHAT_CONTENT_MAX 同源）。 */
+const CHAT_CONTENT_MAX = 8000
+const imageUnsupportedWarning = computed(
+  () => attachments.value.length > 0 && props.supportsMultimodal === false,
+)
+
 function submit() {
   const text = input.value.trim()
   if ((!text && !attachments.value.length) || props.loading) return
+  // 发送前校验不通过时绝不清空草稿与图片，避免用户长文与附件被瞬间抹掉。
+  if (imageUnsupportedWarning.value) {
+    uploadError.value = "当前选择的模型不支持图片输入，请切换支持多模态的模型或移除图片后再发送"
+    return
+  }
+  if (text.length > CHAT_CONTENT_MAX) {
+    uploadError.value = `单条消息最多 ${CHAT_CONTENT_MAX} 字（当前 ${text.length} 字），请精简后再发送`
+    return
+  }
   const sendingAttachments = [...attachments.value]
   reset()
   emit("send", text || "请结合我上传的图片分析简历。", sendingAttachments)
@@ -132,6 +151,19 @@ const slashMatches = computed<ChatSkill[]>(() => {
   return CHAT_SKILLS.filter((skill) => skill.name.toLowerCase().startsWith(prefix))
 })
 const slashOpen = computed(() => !slashDismissed.value && slashMatches.value.length > 0 && !props.loading)
+
+// 按 Esc 关闭斜杠菜单后，只要用户修改/清空/重新输入 /，菜单必须恢复可用。
+watch(input, () => {
+  slashDismissed.value = false
+  slashActiveIndex.value = 0
+  if (uploadError.value && input.value.length <= CHAT_CONTENT_MAX) uploadError.value = ""
+})
+watch(
+  () => props.supportsMultimodal,
+  (supported) => {
+    if (supported && uploadError.value.includes("不支持图片输入")) uploadError.value = ""
+  },
+)
 
 function applySlashCommand(skill: ChatSkill) {
   input.value = `/${skill.name} `
@@ -239,32 +271,19 @@ function confirmClear() {
 }
 
 const platformModelOptions = computed<ChatModelChoice[]>(() =>
-  (props.chatModels || []).map((model) => {
-    const call = model.points_per_call
-    const inputRate = model.points_per_million_input_tokens
-    const outputRate = model.points_per_million_output_tokens
-    let priceText = ""
-    if (call != null || inputRate != null || outputRate != null) {
-      const parts: string[] = []
-      if (call != null) parts.push(`${call}点/次`)
-      if (inputRate != null) parts.push(`输入${inputRate}/百万`)
-      if (outputRate != null) parts.push(`输出${outputRate}/百万`)
-      priceText = `${model.uses_default_pricing ? "默认 " : ""}${parts.join(" · ")}`
-    }
-    return {
-      label: model.name,
-      value: `p:${model.id}`,
-      icon: model.supports_multimodal ? "image" : "text",
-      price: priceText,
-    }
-  }),
+  (props.chatModels || []).map((model) => ({
+    label: model.name,
+    value: `p:${model.id}`,
+    icon: model.supports_multimodal ? "image" : "text",
+    price: formatPlatformModelPrice(model),
+  })),
 )
 const modelOptions = computed<ChatModelChoice[]>(() => props.modelChoices ?? platformModelOptions.value)
 </script>
 
 <template>
   <form v-bind="$attrs" :class="COMPOSER_SHELL_CLASS" class="relative" @submit.prevent="submit">
-    <div v-if="attachments.length || uploadError" class="flex flex-wrap gap-2 px-3 pt-3 sm:gap-3">
+    <div v-if="attachments.length || uploadError || imageUnsupportedWarning" class="flex flex-wrap gap-2 px-3 pt-3 sm:gap-3">
       <div v-for="(item, index) in attachments" :key="item.url" class="group relative h-14 w-14 sm:h-16 sm:w-16 shrink-0 rounded-lg border border-zinc-200/80 bg-white">
         <img :src="item.url" :alt="item.name || '待发送图片'" class="h-full w-full rounded-lg object-cover" />
         <button type="button" class="absolute -right-2 -top-2 flex h-5 w-5 items-center justify-center rounded-full bg-white text-zinc-400 ring-1 ring-zinc-200/80 transition hover:text-red-500 active:scale-95" aria-label="移除图片" @click="removeAttachment(index)">
@@ -272,6 +291,7 @@ const modelOptions = computed<ChatModelChoice[]>(() => props.modelChoices ?? pla
         </button>
       </div>
       <p v-if="uploadError" class="w-full text-xs text-red-500">{{ uploadError }}</p>
+      <p v-else-if="imageUnsupportedWarning" class="w-full text-xs text-amber-600">当前模型不支持图片输入，请切换模型或移除图片后再发送</p>
     </div>
     <div class="relative flex items-start">
       <div v-if="slashOpen" class="absolute bottom-full left-0 right-0 z-popover mb-2 overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-wb-popup">
@@ -327,8 +347,15 @@ const modelOptions = computed<ChatModelChoice[]>(() => props.modelChoices ?? pla
       />
       <span v-else class="px-2 text-[13px] text-zinc-400">默认模型</span>
 
-      <!-- 右：新对话 / 清空 / 发送 -->
+      <!-- 右：字数提示 / 新对话 / 清空 / 停止或发送 -->
       <div class="ml-auto flex shrink-0 items-center gap-0.5">
+        <span
+          v-if="input.length > 6500"
+          class="mr-1.5 text-xs tabular-nums"
+          :class="input.length > CHAT_CONTENT_MAX ? 'font-medium text-red-600' : 'text-zinc-400'"
+        >
+          {{ input.length }}/{{ CHAT_CONTENT_MAX }}
+        </span>
         <template v-if="showSessionActions">
           <button v-if="!loading && !regenerate" type="button" :class="COMPOSER_TOOL_BUTTON_CLASS" class="text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700" aria-label="新对话" @click="emit('new-session')">
             <SquarePen class="h-4 w-4" stroke-width="1.75" />
@@ -340,10 +367,31 @@ const modelOptions = computed<ChatModelChoice[]>(() => props.modelChoices ?? pla
         <button v-if="regenerate" type="button" class="flex h-9 items-center justify-center rounded-lg px-2.5 text-[12.5px] font-medium text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-800 active:scale-95" @click="emit('cancel-regenerate')">
           取消
         </button>
+        <!-- 流式进行中且允许中止时切换为「停止生成」；不可中止场景保持禁用加载态 -->
+        <button
+          v-if="loading && cancellable"
+          type="button"
+          :class="COMPOSER_SEND_CLASS"
+          class="ml-1"
+          aria-label="停止生成"
+          title="停止生成"
+          @click="emit('cancel')"
+        >
+          <Square class="h-3.5 w-3.5 fill-current" />
+        </button>
+        <button
+          v-else-if="loading"
+          type="button"
+          :class="COMPOSER_SEND_CLASS"
+          class="ml-1"
+          disabled
+          aria-label="正在生成"
+        >
+          <LoaderCircle class="h-4 w-4 animate-spin" stroke-width="2" />
+        </button>
         <!-- 只靠 form submit 触发：按钮再挂 @click 会连发两次（第二次恰好被空输入挡住，看着没事，改天就成双发） -->
-        <button type="submit" :class="COMPOSER_SEND_CLASS" class="group ml-1" :disabled="loading || (!input.trim() && !attachments.length)" :aria-label="regenerate ? '确认重新生成' : '发送'">
+        <button v-else type="submit" :class="COMPOSER_SEND_CLASS" class="group ml-1" :disabled="!input.trim() && !attachments.length" :aria-label="regenerate ? '确认重新生成' : '发送'">
           <RotateCcw v-if="regenerate" class="h-4 w-4 transition-transform duration-100 ease-out group-hover:rotate-[-25deg]" stroke-width="2" />
-          <LoaderCircle v-else-if="loading" class="h-4 w-4 animate-spin" stroke-width="2" />
           <ArrowUp v-else class="h-4 w-4 transition-transform duration-100 ease-out group-hover:-translate-y-0.5" stroke-width="2" />
         </button>
       </div>

@@ -1,3 +1,4 @@
+from app.models.admin_audit import AdminAuditLog
 from app.models.ai_task import AiTask
 from app.models.ai_config import (
     AppSetting,
@@ -19,6 +20,7 @@ from app.models.user import User
 from app.models.user_ai import UserAiAuditLog, UserAiCredential, UserSkill
 
 __all__ = [
+    "AdminAuditLog",
     "AiChatMessage",
     "AiChatSession",
     "AiAgentTrace",

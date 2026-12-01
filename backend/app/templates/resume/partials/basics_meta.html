@@ -18,17 +18,18 @@
       {% set merged = [] %}
       {% for key, cfg in (basics.field_config or {}).items() %}
         {% if (cfg.row or 1)|int == row and basics.get(key) %}
-          {% set _ = merged.append({'order': (cfg.get('order') if cfg.get('order') is not none else 9999)|int, 'icon': cfg.icon, 'value': basics.get(key)}) %}
+          {% set _ = merged.append({'order': (cfg.get('order') if cfg.get('order') is not none else 9999)|int, 'icon': cfg.icon, 'value': basics.get(key), 'key': key}) %}
         {% endif %}
       {% endfor %}
       {% for field in basics.custom_fields or [] %}
         {% if (field.row or 1)|int == row and field.value %}
-          {% set _ = merged.append({'order': (field.get('order') if field.get('order') is not none else 9999)|int, 'icon': field.icon, 'value': field.value}) %}
+          {% set _ = merged.append({'order': (field.get('order') if field.get('order') is not none else 9999)|int, 'icon': field.icon, 'value': field.value, 'key': field.get('preset_key') or ''}) %}
         {% endif %}
       {% endfor %}
       <div class="{{ container_class }}">
         {% for item in merged|sort(attribute='order') %}
-          <span>{{ icon_render(item.icon) }}{{ item.value }}</span>
+          {% set href = item.value|safe_contact_href(item.key) %}
+          <span>{{ icon_render(item.icon) }}{% if href %}<a href="{{ href }}" target="_blank" rel="noopener noreferrer">{{ item.value }}</a>{% else %}{{ item.value }}{% endif %}</span>
         {% endfor %}
       </div>
     {% endif %}

@@ -9,6 +9,7 @@ import {
   CatalogError,
   applyModelDelta,
   assertGroupMembersExist,
+  type CatalogFile,
   type CatalogProvider,
   fauxCatalog,
   listApiKeyEnvNames,
@@ -28,6 +29,20 @@ import type { ServiceConfig } from "../config.js";
 import { enrichProviderFromModelsDev, fetchModelsDev, guessModelsDevKey } from "../modelsdev.js";
 import { queryPlanUsage } from "../planusage.js";
 import { fetchRemoteModels, probeCatalogModel, type RemoteModel } from "../probe.js";
+
+export class CatalogConflictError extends CatalogError {}
+
+export function assertRefsNotInRoutingGroups(catalog: CatalogFile, removedRefs: Iterable<string>): void {
+  const removed = new Set(Array.from(removedRefs, (ref) => ref.trim()).filter(Boolean));
+  if (!removed.size) return;
+  for (const group of catalog.routing_groups ?? []) {
+    for (const member of group.members ?? []) {
+      if (removed.has(member)) {
+        throw new CatalogConflictError(`模型 ${member} 仍在路由组 group/${group.id} 中，请先从路由组移除`);
+      }
+    }
+  }
+}
 
 export interface CatalogRouteDeps {
   config: ServiceConfig;
@@ -86,6 +101,10 @@ export function registerCatalogRoutes(app: express.Express, deps: CatalogRouteDe
   }
 
   function handleCatalogError(res: express.Response, err: unknown): void {
+    if (err instanceof CatalogConflictError) {
+      res.status(409).json({ type: "error", message: err.message });
+      return;
+    }
     if (err instanceof CatalogError) {
       res.status(400).json({ type: "error", message: err.message });
       return;
@@ -149,6 +168,12 @@ export function registerCatalogRoutes(app: express.Express, deps: CatalogRouteDe
       const delta = parseModelDelta(req.body ?? {});
       await mutateCatalog(agentDir, (catalog) => {
         const provider = requireEditableProvider(catalog, key);
+        if (delta.removed.length) {
+          assertRefsNotInRoutingGroups(
+            catalog,
+            delta.removed.map((modelId) => `${key}/${modelId}`),
+          );
+        }
         provider.name = name;
         provider.baseUrl = baseUrl;
         if (apiKey) provider.apiKey = apiKey;
@@ -168,9 +193,17 @@ export function registerCatalogRoutes(app: express.Express, deps: CatalogRouteDe
     if (rejectMutations(res)) return;
     try {
       const key = validateProviderKey(req.params.key);
+      const cascade = req.query.cascade === "1" || req.query.cascade === "true";
       await mutateCatalog(agentDir, (catalog) => {
         const provider = requireEditableProvider(catalog, key);
-        if ((provider.models || []).length) throw new CatalogError("请先删除该服务商下的全部模型");
+        const models = provider.models || [];
+        if (!cascade && models.length) throw new CatalogError("请先删除该服务商下的全部模型");
+        if (models.length) {
+          assertRefsNotInRoutingGroups(
+            catalog,
+            models.map((model) => `${key}/${model.id}`),
+          );
+        }
         delete catalog.providers[key];
       });
       await rebuildRuntime();
@@ -231,6 +264,7 @@ export function registerCatalogRoutes(app: express.Express, deps: CatalogRouteDe
         const models = provider.models || [];
         const next = models.filter((model) => model.id !== id);
         if (next.length === models.length) throw new CatalogError(`模型 ${key}/${id} 不存在`);
+        assertRefsNotInRoutingGroups(catalog, [`${key}/${id}`]);
         provider.models = next;
       });
       await rebuildRuntime();

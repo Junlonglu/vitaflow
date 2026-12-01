@@ -7,7 +7,11 @@ from app.core.request_utils import get_client_ip
 from app.core.response import success
 from app.core.throttle import hit
 from app.services.preview_service import render_resume_html
-from app.services.resume_share_service import get_shared_resume, prepare_public_share_content
+from app.services.resume_share_service import (
+    format_share_time,
+    get_shared_resume,
+    prepare_public_share_content,
+)
 
 
 router = APIRouter(prefix="/shares", tags=["public-shares"])
@@ -30,6 +34,6 @@ def shared_resume(token: str, request: Request, response: Response, db: Session 
         {
             "title": title,
             "html": html,
-            "expire_time": resume.share_expire_time,
+            "expire_time": format_share_time(resume.share_expire_time),
         }
     )

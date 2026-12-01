@@ -53,6 +53,8 @@ class ResumeVersion(Base):
 
     id: Mapped[int] = mapped_column(BIGINT_PK, primary_key=True, autoincrement=True)
     resume_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    resume_title: Mapped[Optional[str]] = mapped_column(String(RESUME_TITLE_MAX), nullable=True)
+    language: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     resume_data: Mapped[dict[str, Any]] = mapped_column(JSON)
     template_config: Mapped[dict[str, Any]] = mapped_column(JSON)
     reason: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)

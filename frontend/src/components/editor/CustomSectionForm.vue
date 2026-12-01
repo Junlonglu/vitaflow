@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue"
-import { ArrowDown, ArrowUp, ChevronRight, FileEdit, Plus, Trash2 } from "lucide-vue-next"
+import { ArrowDown, ArrowUp, BookmarkPlus, ChevronRight, FileEdit, Plus, Trash2 } from "lucide-vue-next"
 import Button from "@/components/ui/button/Button.vue"
 import Input from "@/components/ui/input/Input.vue"
 import Label from "@/components/ui/label/Label.vue"
@@ -24,6 +24,7 @@ const emit = defineEmits<{
   change: []
   updateFieldLabel: [fieldKey: string, value: string]
   resetFieldLabel: [fieldKey: string]
+  saveToLibrary: [item: Record<string, any>]
 }>()
 
 const showDeleteConfirm = ref(false)
@@ -51,6 +52,12 @@ function addItem() {
   const item = createPresetItem(props.section.preset_type)
   props.section.items.push(item)
   activeItemId.value = item.id
+  emit("change")
+}
+
+function addBlankItem() {
+  props.section.items ||= []
+  props.section.items.push({ id: `item_${Date.now()}`, title: "", content: "" })
   emit("change")
 }
 
@@ -84,19 +91,65 @@ function displayFieldLabel(field: { key: string; label: string }) {
             <div class="text-[14px] font-semibold text-zinc-900 truncate tracking-tight">{{ presetItemTitle(preset, item, `新${preset.title}`) }}</div>
             <div class="text-[12px] text-zinc-500 truncate mt-0.5">{{ presetItemSubtitle(preset, item) }}</div>
           </div>
-          <div class="flex items-center gap-1 transition-opacity shrink-0" :class="activeItemId === item.id ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none sm:group-hover:opacity-100 sm:group-hover:pointer-events-auto'" @click.stop>
-            <Button size="icon" variant="ghost" class="h-7 w-7 text-zinc-400 hover:text-zinc-700" :disabled="i === 0" @click="moveItem(Number(i), -1)">
+          <div class="touch-always-visible flex items-center gap-1 transition-opacity shrink-0" :class="activeItemId === item.id ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none sm:group-hover:opacity-100 sm:group-hover:pointer-events-auto'" @click.stop>
+            <Button size="icon" variant="ghost" class="h-7 w-7 text-zinc-400 hover:text-blue-600 hover:bg-blue-50" title="存入信息库" aria-label="存入信息库" @click="emit('saveToLibrary', item)">
+              <BookmarkPlus class="h-3.5 w-3.5" />
+            </Button>
+            <Button size="icon" variant="ghost" class="h-7 w-7 text-zinc-400 hover:text-zinc-700" :disabled="i === 0" aria-label="上移" @click="moveItem(Number(i), -1)">
               <ArrowUp class="h-3.5 w-3.5" />
             </Button>
-            <Button size="icon" variant="ghost" class="h-7 w-7 text-zinc-400 hover:text-zinc-700" :disabled="i === section.items.length - 1" @click="moveItem(Number(i), 1)">
+            <Button size="icon" variant="ghost" class="h-7 w-7 text-zinc-400 hover:text-zinc-700" :disabled="i === section.items.length - 1" aria-label="下移" @click="moveItem(Number(i), 1)">
               <ArrowDown class="h-3.5 w-3.5" />
             </Button>
-            <Button size="icon" variant="ghost" class="h-7 w-7 text-zinc-400 hover:text-red-600 hover:bg-red-50" @click="triggerDelete(i)">
+            <Button size="icon" variant="ghost" class="h-7 w-7 text-zinc-400 hover:text-red-600 hover:bg-red-50" aria-label="删除" @click="triggerDelete(i)">
               <Trash2 class="h-3.5 w-3.5" />
             </Button>
           </div>
           <div v-if="activeItemId !== item.id" class="sm:group-hover:hidden text-zinc-400">
             <ChevronRight class="h-4 w-4" />
+          </div>
+        </div>
+
+        <!-- 窄屏就地展开当前条目编辑区，不再落到列表最底端 -->
+        <div v-if="!isWide && activeItemId === item.id" class="mt-2.5 rounded-2xl border border-zinc-200/80 bg-white overflow-hidden wb-anim-rise">
+          <div class="px-5 py-3.5 border-b border-zinc-100 bg-zinc-50/50">
+            <h3 class="text-sm font-semibold text-zinc-800 tracking-tight">编辑: {{ presetItemTitle(preset, item, `新${preset.title}`) }}</h3>
+          </div>
+          <div class="px-5 py-4">
+            <div class="grid grid-cols-1 gap-4">
+              <div v-for="field in preset.fields.filter((field) => field.type !== 'rich' && field.type !== 'list')" :key="field.key">
+                <EditableFieldLabel
+                  v-if="editableDisplayFields?.includes(field.key)"
+                  :model-value="displayFieldLabel(field)"
+                  :fallback-label="field.label"
+                  :customized="customizedDisplayFields?.includes(field.key)"
+                  @update:model-value="emit('updateFieldLabel', field.key, $event)"
+                  @reset="emit('resetFieldLabel', field.key)"
+                />
+                <Label v-else class="text-[13px] text-zinc-600 mb-1.5 block font-medium">{{ displayFieldLabel(field) }}</Label>
+                <Input
+                  :model-value="item[field.key]"
+                  :placeholder="field.placeholder || displayFieldLabel(field)"
+                  @update:model-value="updateField(item, field.key, $event)"
+                />
+              </div>
+            </div>
+            <div v-for="field in preset.fields.filter((field) => field.type === 'rich')" :key="field.key" class="mt-4">
+              <Label class="text-[13px] text-zinc-600 mb-1.5 block font-medium">{{ field.label }}</Label>
+              <RichTextEditor
+                :model-value="item[field.key]"
+                :placeholder="field.placeholder || '填写详细说明'"
+                @update:model-value="updateField(item, field.key, $event)"
+              />
+            </div>
+            <div v-for="field in preset.fields.filter((field) => field.type === 'list')" :key="field.key" class="mt-4">
+              <Label class="text-[13px] text-zinc-600 mb-1.5 block font-medium">{{ field.label }}</Label>
+              <RichTextListEditor
+                :model-value="item[field.key] || []"
+                :placeholder="field.placeholder || '每行一条亮点，可使用加粗等格式'"
+                @update:model-value="updateField(item, field.key, $event)"
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -155,54 +208,20 @@ function displayFieldLabel(field: { key: string; label: string }) {
         <span class="text-[15px] font-medium text-zinc-500">在左侧选择一个条目进行编辑</span>
       </div>
     </div>
-
-    <div v-if="!isWide && activeItem" class="rounded-2xl border border-zinc-200/80 bg-white overflow-hidden wb-anim-rise">
-      <div class="px-5 py-4 border-b border-zinc-100 bg-zinc-50/50">
-        <h3 class="text-sm font-semibold text-zinc-800 tracking-tight">编辑: {{ presetItemTitle(preset, activeItem, `新${preset.title}`) }}</h3>
-      </div>
-      <div class="px-5 py-5">
-        <div class="grid grid-cols-1 gap-4">
-          <div v-for="field in preset.fields.filter((field) => field.type !== 'rich' && field.type !== 'list')" :key="field.key">
-            <EditableFieldLabel
-              v-if="editableDisplayFields?.includes(field.key)"
-              :model-value="displayFieldLabel(field)"
-              :fallback-label="field.label"
-              :customized="customizedDisplayFields?.includes(field.key)"
-              @update:model-value="emit('updateFieldLabel', field.key, $event)"
-              @reset="emit('resetFieldLabel', field.key)"
-            />
-            <Label v-else class="text-[13px] text-zinc-600 mb-1.5 block font-medium">{{ displayFieldLabel(field) }}</Label>
-            <Input
-              :model-value="activeItem[field.key]"
-              :placeholder="field.placeholder || displayFieldLabel(field)"
-              @update:model-value="updateField(activeItem, field.key, $event)"
-            />
-          </div>
-        </div>
-        <div v-for="field in preset.fields.filter((field) => field.type === 'rich')" :key="field.key" class="mt-4">
-          <Label class="text-[13px] text-zinc-600 mb-1.5 block font-medium">{{ field.label }}</Label>
-          <RichTextEditor
-            :model-value="activeItem[field.key]"
-            :placeholder="field.placeholder || '填写详细说明'"
-            @update:model-value="updateField(activeItem, field.key, $event)"
-          />
-        </div>
-        <div v-for="field in preset.fields.filter((field) => field.type === 'list')" :key="field.key" class="mt-4">
-          <Label class="text-[13px] text-zinc-600 mb-1.5 block font-medium">{{ field.label }}</Label>
-          <RichTextListEditor
-            :model-value="activeItem[field.key] || []"
-            :placeholder="field.placeholder || '每行一条亮点，可使用加粗等格式'"
-            @update:model-value="updateField(activeItem, field.key, $event)"
-          />
-        </div>
-      </div>
-    </div>
   </div>
 
   <div v-else v-bind="$attrs" class="space-y-3">
-    <Button size="sm" variant="outline" @click="section.items.push({ id: `item_${Date.now()}`, title: '', content: '' }); $emit('change')"><Plus class="h-4 w-4" />新增内容</Button>
+    <Button size="sm" variant="outline" @click="addBlankItem"><Plus class="h-4 w-4" />新增内容</Button>
     <div v-for="(item, i) in section.items" :key="item.id" class="rounded-lg border border-zinc-200 p-4">
-      <div class="mb-3 flex justify-between"><Label>标题</Label><Button size="icon" variant="ghost" @click="triggerDelete(i)"><Trash2 class="h-4 w-4" /></Button></div>
+      <div class="mb-3 flex items-center justify-between gap-2">
+        <Label>标题</Label>
+        <div class="flex items-center gap-1">
+          <Button size="icon" variant="ghost" class="h-7 w-7 text-zinc-400 hover:text-blue-600 hover:bg-blue-50" title="存入信息库" aria-label="存入信息库" @click="emit('saveToLibrary', item)">
+            <BookmarkPlus class="h-3.5 w-3.5" />
+          </Button>
+          <Button size="icon" variant="ghost" class="h-7 w-7" aria-label="删除" @click="triggerDelete(i)"><Trash2 class="h-4 w-4" /></Button>
+        </div>
+      </div>
       <Input v-model="item.title" @update:model-value="$emit('change')" />
       <div class="mt-3"><Label>内容</Label><RichTextEditor v-model="item.content" placeholder="填写正文，可使用列表、加粗等格式" @update:model-value="$emit('change')" /></div>
     </div>

@@ -113,12 +113,25 @@
       padding: 1px 6px;
       font-size: 0.92em;
     }
+    {% set md_page_margin_top = config.page_margin_top if config.page_margin_top is defined and config.page_margin_top is not none else 14 %}
+    {% set md_page_margin_bottom = config.page_margin_bottom if config.page_margin_bottom is defined and config.page_margin_bottom is not none else 14 %}
+    {% set md_next_page_margin_top = config.next_page_margin_top if config.next_page_margin_top is defined and config.next_page_margin_top is not none else md_page_margin_top %}
+    {% set md_next_page_margin_bottom = config.next_page_margin_bottom if config.next_page_margin_bottom is defined and config.next_page_margin_bottom is not none else md_page_margin_bottom %}
+    @page {
+      size: A4;
+      margin: {{ md_next_page_margin_top }}mm 0 {{ md_next_page_margin_bottom }}mm 0;
+    }
+    @page :first {
+      margin: 0 0 {{ md_page_margin_bottom }}mm 0;
+    }
     @media print {
+      .modern-template .modern-body {
+        padding-bottom: 0;
+      }
       .modern-template .section,
-      .modern-template .experience-item,
-      .modern-template .rich-text-body li {
-        break-inside: auto !important;
-        page-break-inside: auto !important;
+      .modern-template .experience-item {
+        break-inside: auto;
+        page-break-inside: auto;
       }
     }
   </style>

@@ -31,7 +31,7 @@ from app.services.ai_config_service import (
 from app.services.ai_service_client import ai_service_chat_events, ai_service_task_result
 from app.services.ai_task_service import create_ai_task, finish_ai_task
 from app.services.flow_points_service import precheck_flow_points
-from app.services.info_fragment_service import apply_proposals, resolve_default_basic
+from app.services.info_fragment_service import MAX_FRAGMENTS_PER_USER, apply_proposals, resolve_default_basic
 from app.services.resume_normalization import localize_ai_text, strip_thinking_text
 from app.services.resume_placeholder import basics_look_like_template, is_placeholder_value, placeholder_fields
 from app.services.resume_service import (
@@ -572,6 +572,27 @@ def known_basics_for_user(db: Session, user_id: int) -> dict[str, Any]:
     return _known_basics_payload(db, user_id) or {}
 
 
+def library_evidence_for_user(db: Session, user_id: int) -> list[dict[str, Any]]:
+    """当前用户已启用的信息库条目载荷，作为数值防幻觉守卫的合法证据源。"""
+    if db is None or not hasattr(db, "scalars"):
+        return []
+    try:
+        from app.models.info_fragment import InfoFragment
+
+        payloads = list(
+            db.scalars(
+                select(InfoFragment.payload)
+                .where(InfoFragment.user_id == user_id, InfoFragment.enabled.is_(True))
+                .order_by(InfoFragment.update_time.desc())
+                .limit(MAX_FRAGMENTS_PER_USER)
+            )
+        )
+        return [payload for payload in payloads if isinstance(payload, dict)]
+    except Exception:
+        logger.warning("读取用户 %s 信息库证据失败，数值守卫将跳过信息库证据", user_id, exc_info=True)
+        return []
+
+
 def _known_basics_payload(db: Session, user_id: int) -> dict[str, Any] | None:
     """默认个人信息的可下发形态：只给「身份」字段。
 
@@ -928,11 +949,25 @@ async def _stream_ai_service_reply(
                     )
                 except Exception:
                     logger.warning("schedule chat summary failed", exc_info=True)
-                yield {"type": "result", "data": {"assistant_message": assistant.model_dump(mode="json")}}
+                yield {
+                    "type": "result",
+                    "data": {
+                        "assistant_message": assistant.model_dump(mode="json"),
+                        "user_message_id": getattr(user_message, "id", None),
+                    },
+                }
             else:
                 yield event
+    except AppException as exc:
+        yield {"type": "error", "message": exc.message, "code": exc.code}
     except Exception as exc:
-        yield {"type": "error", "message": f"AI 对话处理失败：{exc}"}
+        logger.exception("AI 对话流式处理异常 user_id=%s resume_id=%s", user.id, resume.id)
+        if settings.debug_enabled:
+            detail = str(exc).strip()
+            message = f"AI 对话处理失败：{detail}" if detail else "AI 对话处理失败，请稍后重试"
+        else:
+            message = "AI 对话处理失败，请稍后重试"
+        yield {"type": "error", "message": message}
 
 
 async def stream_ai_service_chat(
@@ -1275,11 +1310,36 @@ def _numeric_claims(value: Any, key: str | None = None) -> set[str]:
     return set()
 
 
+def _attachment_field(item: Any, key: str) -> Any:
+    if isinstance(item, dict):
+        return item.get(key)
+    return getattr(item, key, None)
+
+
+def _is_image_attachment(item: Any) -> bool:
+    """判断附件是否为有效图片（同时兼容 dict 与 AiChatAttachment 模型对象）。"""
+    if item is None:
+        return False
+    url = _attachment_field(item, "url")
+    object_name = _attachment_field(item, "object_name")
+    has_ref = bool(
+        (isinstance(url, str) and url.strip())
+        or (isinstance(object_name, str) and object_name.strip())
+    )
+    if not has_ref:
+        return False
+    content_type = str(_attachment_field(item, "content_type") or "").strip().lower()
+    kind = str(_attachment_field(item, "kind") or "").strip().lower()
+    if content_type:
+        return content_type == "image" or content_type.startswith("image/")
+    return kind == "image"
+
+
 def _unverified_numeric_claims(payload: dict[str, Any], optimized_data: dict[str, Any]) -> set[str]:
     # Multimodal chat can extract dates, phone numbers, and other numeric facts
     # directly from the uploaded image. The text-only evidence check cannot see
     # those pixels, so do not treat image-derived numbers as hallucinations here.
-    if any(isinstance(item, dict) and item.get("url") for item in payload.get("attachments") or []):
+    if any(_is_image_attachment(item) for item in payload.get("attachments") or []):
         return set()
 
     source = {
@@ -1293,6 +1353,8 @@ def _unverified_numeric_claims(payload: dict[str, Any], optimized_data: dict[str
         # 证据里就会被当成「未提供的量化结果」，整份 basics 更新被拦下
         # （真实故障：补手机号连续被拦 8 次）。
         "known_basics": payload.get("known_basics") or {},
+        # 信息库其余已启用条目：模型经 search_library 检索后改写进简历的数字也是既有事实。
+        "library_evidence": payload.get("library_evidence") or [],
     }
     return _numeric_claims(optimized_data) - _numeric_claims(source)
 
@@ -1542,6 +1604,8 @@ def validate_section_update(
     removed_ids: list[str] | None = None,
     search_evidence: list[str] | None = None,
     known_basics: dict[str, Any] | None = None,
+    attachments: list[dict[str, Any]] | None = None,
+    library_evidence: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any] | None, list[str], str]:
     """Validate a section-level change proposed by the AI service's ``update_section`` tool.
 
@@ -1570,12 +1634,15 @@ def validate_section_update(
         "resume": {"resume_data": current_data or {}},
         "history": history or [],
         "user_message": user_message,
-        "attachments": [],
+        "attachments": list(attachments or []),
         "search_evidence": search_evidence or [],
         "known_basics": known_basics or {},
+        "library_evidence": library_evidence or [],
     }
-    if _unverified_numeric_claims(payload, merged):
-        return None, [], "检测到方案包含简历和对话中未提供的量化结果，已阻止写入。"
+    unverified = _unverified_numeric_claims(payload, merged)
+    if unverified:
+        sample = "、".join(sorted(unverified)[:5])
+        return None, [], f"检测到方案包含简历和对话中未提供的量化结果（{sample}），已阻止写入。"
     suggestions = _actual_change_suggestions(current_data, merged)
     return merged, suggestions, ""
 
@@ -1587,6 +1654,8 @@ def validate_propose_change(
     user_message: str = "",
     search_evidence: list[str] | None = None,
     known_basics: dict[str, Any] | None = None,
+    attachments: list[dict[str, Any]] | None = None,
+    library_evidence: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any] | None, list[str], str]:
     """Validate an atomic change spanning several sections (``propose_change`` tool).
 
@@ -1628,12 +1697,15 @@ def validate_propose_change(
         "resume": {"resume_data": current_data or {}},
         "history": history or [],
         "user_message": user_message,
-        "attachments": [],
+        "attachments": list(attachments or []),
         "search_evidence": search_evidence or [],
         "known_basics": known_basics or {},
+        "library_evidence": library_evidence or [],
     }
-    if _unverified_numeric_claims(payload, merged):
-        return None, [], "检测到方案包含简历和对话中未提供的量化结果，已阻止写入。"
+    unverified = _unverified_numeric_claims(payload, merged)
+    if unverified:
+        sample = "、".join(sorted(unverified)[:5])
+        return None, [], f"检测到方案包含简历和对话中未提供的量化结果（{sample}），已阻止写入。"
     suggestions = _actual_change_suggestions(current_data, merged)
     return merged, suggestions, ""
 

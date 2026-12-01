@@ -15,6 +15,7 @@ from app.core.response import success
 from app.core.security import get_current_admin
 from app.models.ai_config import FlowPointRedeemCode, FlowPointRedeemRecord
 from app.models.user import User
+from app.services.admin_audit_service import record_admin_audit
 from app.services.flow_points_service import _normalize_redeem_code, generate_redeem_codes, import_redeem_codes, point_amount, point_number
 from app.api.admin.common import escape_like, page_data
 
@@ -164,8 +165,20 @@ def import_redeem_code_text(
         note=payload.note,
         price=payload.price,
     )
+    batch_no = items[0].batch_no if items else None
+    serialized = [redeem_code_data(item) for item in items]
+    record_admin_audit(
+        db,
+        admin,
+        "redeem_code.import",
+        "redeem_code",
+        target_id=batch_no,
+        summary=f"导入 {len(items)} 个兑换码（单码 {point_number(payload.points)} 点）",
+        after={"count": len(items), "points": point_number(payload.points), "price": point_number(payload.price), "note": payload.note},
+        commit=True,
+    )
     return success(
-        [redeem_code_data(item) for item in items],
+        serialized,
         f"已导入 {len(items)} 个兑换码",
     )
 
@@ -188,8 +201,20 @@ def create_redeem_codes(
         note=payload.note,
         price=payload.price,
     )
+    batch_no = items[0].batch_no if items else None
+    serialized = [redeem_code_data(item) for item in items]
+    record_admin_audit(
+        db,
+        admin,
+        "redeem_code.generate",
+        "redeem_code",
+        target_id=batch_no,
+        summary=f"生成 {len(items)} 个兑换码（单码 {point_number(payload.points)} 点）",
+        after={"count": len(items), "points": point_number(payload.points), "price": point_number(payload.price), "note": payload.note},
+        commit=True,
+    )
     return success(
-        [redeem_code_data(item) for item in items],
+        serialized,
         "兑换码已生成",
     )
 
@@ -197,6 +222,7 @@ def create_redeem_codes(
 @router.patch("/redeem-codes/batch-price")
 def update_redeem_code_batch_price(
     payload: RedeemCodeBatchPriceUpdate,
+    admin: User = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
     note = payload.note.strip() if payload.note else ""
@@ -224,6 +250,15 @@ def update_redeem_code_batch_price(
         .values(price=price)
         .execution_options(synchronize_session=False)
     )
+    record_admin_audit(
+        db,
+        admin,
+        "redeem_code.batch_price",
+        "redeem_code",
+        target_id=batch_no or note,
+        summary=f"批量更新 {len(code_ids)} 个兑换码价格为 ¥{point_number(price)}",
+        after={"note": note, "batch_no": batch_no, "price": point_number(price), "codes": len(code_ids), "redeemed": int(redeemed_res.rowcount or 0)},
+    )
     db.commit()
     return success(
         {
@@ -241,13 +276,25 @@ def update_redeem_code_batch_price(
 def update_redeem_code_status(
     code_id: int,
     payload: RedeemCodeStatusUpdate,
+    admin: User = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
     item = db.get(FlowPointRedeemCode, code_id)
     if not item:
         raise AppException("兑换码不存在", 404)
+    before_status = item.status
     item.status = payload.status
     db.add(item)
+    record_admin_audit(
+        db,
+        admin,
+        "redeem_code.status_update",
+        "redeem_code",
+        target_id=item.id,
+        summary=f"{'停用' if payload.status == 'disabled' else '启用'}兑换码 {item.code}",
+        before={"status": before_status},
+        after={"status": item.status, "code": item.code},
+    )
     db.commit()
     return success({"id": item.id, "status": item.status}, "兑换码状态已更新")
 
@@ -256,6 +303,7 @@ def update_redeem_code_status(
 def update_redeem_code(
     code_id: int,
     payload: RedeemCodeUpdate,
+    admin: User = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
     item = db.scalar(select(FlowPointRedeemCode).where(FlowPointRedeemCode.id == code_id).with_for_update())
@@ -276,6 +324,13 @@ def update_redeem_code(
     if item.used_count > 0 and normalized_code != item.code:
         raise AppException("已有兑换记录，不能修改兑换码", 409)
 
+    before_state = {
+        "code": item.code,
+        "points": point_number(item.points),
+        "price": point_number(item.price),
+        "total_count": item.total_count,
+        "status": item.status,
+    }
     item.code = normalized_code
     item.points = point_amount(payload.points)
     item.price = point_amount(payload.price)
@@ -284,14 +339,30 @@ def update_redeem_code(
     item.expire_time = payload.expire_time
     item.status = payload.status
     item.note = payload.note.strip() if payload.note and payload.note.strip() else None
-    db.add(item)
-    db.execute(
-        update(FlowPointRedeemRecord)
-        .where(FlowPointRedeemRecord.code_id == item.id)
-        .values(price=item.price)
-        .execution_options(synchronize_session=False)
-    )
     try:
+        db.add(item)
+        db.execute(
+            update(FlowPointRedeemRecord)
+            .where(FlowPointRedeemRecord.code_id == item.id)
+            .values(price=item.price)
+            .execution_options(synchronize_session=False)
+        )
+        record_admin_audit(
+            db,
+            admin,
+            "redeem_code.update",
+            "redeem_code",
+            target_id=item.id,
+            summary=f"更新兑换码 {item.code}",
+            before=before_state,
+            after={
+                "code": item.code,
+                "points": point_number(item.points),
+                "price": point_number(item.price),
+                "total_count": item.total_count,
+                "status": item.status,
+            },
+        )
         db.commit()
     except IntegrityError as exc:
         db.rollback()
@@ -303,6 +374,7 @@ def update_redeem_code(
 @router.delete("/redeem-codes/{code_id}")
 def delete_redeem_code(
     code_id: int,
+    admin: User = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
     item = db.scalar(select(FlowPointRedeemCode).where(FlowPointRedeemCode.id == code_id).with_for_update())
@@ -311,6 +383,16 @@ def delete_redeem_code(
     if item.used_count > 0:
         raise AppException("该兑换码已有兑换记录，不能删除，请改为下架", 409)
 
+    before_state = {"code": item.code, "points": point_number(item.points), "batch_no": item.batch_no}
     db.delete(item)
+    record_admin_audit(
+        db,
+        admin,
+        "redeem_code.delete",
+        "redeem_code",
+        target_id=code_id,
+        summary=f"删除兑换码 {before_state['code']}",
+        before=before_state,
+    )
     db.commit()
     return success({"id": code_id}, "兑换码已删除")

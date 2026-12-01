@@ -9,6 +9,7 @@
 import { errorMessage } from "@/utils/errorText"
 import { Check, Pencil, Plus, RefreshCw, Server, Trash2 } from "lucide-vue-next"
 import { computed, ref, watch } from "vue"
+import AppDialog from "@/components/ui/dialog/AppDialog.vue"
 import Button from "@/components/ui/button/Button.vue"
 import ConfirmDialog from "@/components/ui/dialog/ConfirmDialog.vue"
 import Select from "@/components/ui/select/Select.vue"
@@ -349,36 +350,37 @@ void loadEnvKeys()
     </div>
   </div>
 
-  <Teleport to="body">
-    <div v-if="groupDialogOpen" class="fixed inset-0 z-modal flex items-center justify-center bg-black/40 p-4" @click.self="groupDialogOpen = false">
-      <div class="flex max-h-[80vh] w-full max-w-md flex-col rounded-2xl bg-white p-5 shadow-wb-popup">
-        <h4 class="text-lg font-semibold text-zinc-900">{{ groupEditingId ? "编辑路由组" : "新增路由组" }}</h4>
-        <div class="mt-4 min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
-          <label class="block space-y-1.5 text-sm font-medium text-zinc-700">组标识<span class="text-red-500">*</span><input v-model="groupForm.id" :disabled="!!groupEditingId" class="block h-10 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm outline-none transition-colors focus:border-zinc-900 disabled:bg-zinc-50 disabled:text-zinc-400" placeholder="例如 main" /><p v-if="groupErrors.id" class="text-xs font-normal text-red-600">{{ groupErrors.id }}</p><span class="block text-xs font-normal text-zinc-400">引用为 group/{{ groupForm.id || "标识" }}，保存后不可改</span></label>
-          <label class="block space-y-1.5 text-sm font-medium text-zinc-700">选型策略
-            <Select v-model="groupForm.strategy" :options="STRATEGY_OPTIONS" class="!h-10 !rounded-lg text-sm" />
-          </label>
-          <div class="space-y-1.5 text-sm font-medium text-zinc-700">成员模型<span class="text-red-500">*</span>
-            <div class="space-y-1.5">
-              <label v-for="option in memberOptions" :key="option.ref" class="flex cursor-pointer select-none items-center gap-2.5 rounded-lg border px-3 py-2 text-sm transition-colors" :class="groupForm.members.includes(option.ref) ? 'border-zinc-900 bg-zinc-50' : 'border-zinc-200 bg-white hover:bg-wb-hover'">
-                <div class="relative flex h-4 w-4 shrink-0 items-center justify-center rounded border" :class="groupForm.members.includes(option.ref) ? 'border-zinc-900 bg-zinc-900' : 'border-zinc-300 bg-white'"><Check v-if="groupForm.members.includes(option.ref)" class="h-3 w-3 text-white stroke-[3]" /></div>
-                <input type="checkbox" class="sr-only" :checked="groupForm.members.includes(option.ref)" @change="toggleGroupMember(option.ref)" />
-                <span class="truncate text-zinc-800">{{ option.label }}</span>
-                <span class="ml-auto shrink-0 text-xs font-medium text-zinc-400">{{ option.ref }}</span>
-              </label>
-              <p v-if="!memberOptions.length" class="rounded-lg border border-dashed border-zinc-200 bg-zinc-50 py-4 text-center text-xs text-zinc-400">目录里还没有已保存的模型</p>
-            </div>
-            <p v-if="groupErrors.members" class="text-xs font-normal text-red-600">{{ groupErrors.members }}</p>
-            <span class="block text-xs font-normal text-zinc-400">只列出已在服务商卡里保存的模型</span>
-          </div>
-        </div>
-        <div class="mt-5 flex justify-end gap-2">
-          <Button variant="outline" size="sm" @click="groupDialogOpen = false">取消</Button>
-          <Button size="sm" :disabled="saving" @click="submitGroup"><Check class="h-4 w-4 shrink-0" />保存</Button>
-        </div>
+  <AppDialog
+    :open="groupDialogOpen"
+    :title="groupEditingId ? '编辑路由组' : '新增路由组'"
+    max-width-class="max-w-md"
+    panel-class="max-h-[80vh]"
+    body-class="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4"
+    footer-class="flex justify-end gap-2 border-t border-zinc-100 px-5 py-3.5"
+    @update:open="(val) => (groupDialogOpen = val)"
+  >
+    <label class="block space-y-1.5 text-sm font-medium text-zinc-700">组标识<span class="text-red-500">*</span><input v-model="groupForm.id" :disabled="!!groupEditingId" class="block h-10 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm outline-none transition-colors focus:border-zinc-900 disabled:bg-zinc-50 disabled:text-zinc-400" placeholder="例如 main" /><p v-if="groupErrors.id" class="text-xs font-normal text-red-600">{{ groupErrors.id }}</p><span class="block text-xs font-normal text-zinc-400">引用为 group/{{ groupForm.id || "标识" }}，保存后不可改</span></label>
+    <label class="block space-y-1.5 text-sm font-medium text-zinc-700">选型策略
+      <Select v-model="groupForm.strategy" :options="STRATEGY_OPTIONS" class="!h-10 !rounded-lg text-sm" />
+    </label>
+    <div class="space-y-1.5 text-sm font-medium text-zinc-700">成员模型<span class="text-red-500">*</span>
+      <div class="space-y-1.5">
+        <label v-for="option in memberOptions" :key="option.ref" class="flex cursor-pointer select-none items-center gap-2.5 rounded-lg border px-3 py-2 text-sm transition-colors" :class="groupForm.members.includes(option.ref) ? 'border-zinc-900 bg-zinc-50' : 'border-zinc-200 bg-white hover:bg-wb-hover'">
+          <div class="relative flex h-4 w-4 shrink-0 items-center justify-center rounded border" :class="groupForm.members.includes(option.ref) ? 'border-zinc-900 bg-zinc-900' : 'border-zinc-300 bg-white'"><Check v-if="groupForm.members.includes(option.ref)" class="h-3 w-3 text-white stroke-[3]" /></div>
+          <input type="checkbox" class="sr-only" :checked="groupForm.members.includes(option.ref)" @change="toggleGroupMember(option.ref)" />
+          <span class="truncate text-zinc-800">{{ option.label }}</span>
+          <span class="ml-auto shrink-0 text-xs font-medium text-zinc-400">{{ option.ref }}</span>
+        </label>
+        <p v-if="!memberOptions.length" class="rounded-lg border border-dashed border-zinc-200 bg-zinc-50 py-4 text-center text-xs text-zinc-400">目录里还没有已保存的模型</p>
       </div>
+      <p v-if="groupErrors.members" class="text-xs font-normal text-red-600">{{ groupErrors.members }}</p>
+      <span class="block text-xs font-normal text-zinc-400">只列出已在服务商卡里保存的模型</span>
     </div>
-  </Teleport>
+    <template #footer>
+      <Button variant="outline" size="sm" @click="groupDialogOpen = false">取消</Button>
+      <Button size="sm" :disabled="saving" @click="submitGroup"><Check class="h-4 w-4 shrink-0" />保存</Button>
+    </template>
+  </AppDialog>
 
   <!-- 一次只开一张：收起/切换会丢草稿，所以有未保存改动时先问一句 -->
   <ConfirmDialog

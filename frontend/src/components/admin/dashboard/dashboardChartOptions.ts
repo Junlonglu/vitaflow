@@ -7,13 +7,28 @@
 import type { EChartsOption } from "echarts"
 import type { DashboardData } from "@/api/admin"
 
-const AXIS_LABEL = { color: "#a1a1aa" }
-const AXIS_LINE = { lineStyle: { color: "#e4e4e7" } }
-const SPLIT_LINE = { lineStyle: { color: "#f4f4f5" } }
-const TOOLTIP_BASE = {
-  borderWidth: 0,
-  backgroundColor: "#18181b",
-  textStyle: { color: "#fff", fontSize: 12 },
+function chartPalette(dark: boolean) {
+  return dark
+    ? {
+        axisLabel: "#a1a1aa",
+        axisLine: "#2e3036",
+        splitLine: "#24262b",
+        legendText: "#a1a1aa",
+        tooltipBg: "#18181b",
+        tooltipBorder: "#34373d",
+        tooltipText: "#fafafa",
+        barColor: "#475569",
+      }
+    : {
+        axisLabel: "#71717a",
+        axisLine: "#e4e4e7",
+        splitLine: "#f4f4f5",
+        legendText: "#71717a",
+        tooltipBg: "#18181b",
+        tooltipBorder: "transparent",
+        tooltipText: "#ffffff",
+        barColor: "#cbd5e1",
+      }
 }
 
 export interface TrendSeries {
@@ -26,25 +41,30 @@ function tooltipShell(title: string, rows: string[]): string {
   return [`<div style="font-weight:700;margin-bottom:6px;">${title}</div>`, ...rows].join("<br/>")
 }
 
-/** 多序列图的图例：贴右上，与卡片标题同一行高度 */
-const LEGEND = {
-  top: 0,
-  right: 4,
-  itemWidth: 8,
-  itemHeight: 8,
-  itemGap: 12,
-  icon: "roundRect",
-  textStyle: { color: "#71717a", fontSize: 11 },
-}
-
 /** 按日趋势：多条折线，不再把量纲不同的动作相加成「总活动」。 */
-export function buildDailyTrendOption(daily: DashboardData["daily"], series: TrendSeries[]): EChartsOption {
+export function buildDailyTrendOption(daily: DashboardData["daily"], series: TrendSeries[], dark = false): EChartsOption {
+  const palette = chartPalette(dark)
+  const axisLabel = { color: palette.axisLabel }
+  const axisLine = { lineStyle: { color: palette.axisLine } }
+  const splitLine = { lineStyle: { color: palette.splitLine } }
   return {
     color: series.map((item) => item.color),
-    legend: { ...LEGEND, data: series.map((item) => item.name) },
+    legend: {
+      top: 0,
+      right: 4,
+      itemWidth: 8,
+      itemHeight: 8,
+      itemGap: 12,
+      icon: "roundRect",
+      textStyle: { color: palette.legendText, fontSize: 11 },
+      data: series.map((item) => item.name),
+    },
     tooltip: {
       trigger: "axis",
-      ...TOOLTIP_BASE,
+      borderWidth: dark ? 1 : 0,
+      borderColor: palette.tooltipBorder,
+      backgroundColor: palette.tooltipBg,
+      textStyle: { color: palette.tooltipText, fontSize: 12 },
       formatter: (params: unknown) => {
         const rows = Array.isArray(params) ? params : [params]
         const index = (rows[0] as { dataIndex?: number } | undefined)?.dataIndex ?? 0
@@ -61,10 +81,10 @@ export function buildDailyTrendOption(daily: DashboardData["daily"], series: Tre
       type: "category",
       data: daily.map((item) => item.date),
       axisTick: { show: false },
-      axisLine: AXIS_LINE,
-      axisLabel: AXIS_LABEL,
+      axisLine,
+      axisLabel,
     },
-    yAxis: { type: "value", minInterval: 1, splitLine: SPLIT_LINE, axisLabel: AXIS_LABEL, axisLine: { show: false }, axisTick: { show: false } },
+    yAxis: { type: "value", minInterval: 1, splitLine, axisLabel, axisLine: { show: false }, axisTick: { show: false } },
     series: series.map((item) => ({
       name: item.name,
       type: "line",
@@ -78,13 +98,29 @@ export function buildDailyTrendOption(daily: DashboardData["daily"], series: Tre
 }
 
 /** 近 7 天按小时分布：活跃用户折线 + 操作次数柱（双轴）。 */
-export function buildHourlyActivityOption(items: NonNullable<DashboardData["hourly_activity"]>): EChartsOption {
+export function buildHourlyActivityOption(items: NonNullable<DashboardData["hourly_activity"]>, dark = false): EChartsOption {
+  const palette = chartPalette(dark)
+  const axisLabel = { color: palette.axisLabel }
+  const axisLine = { lineStyle: { color: palette.axisLine } }
+  const splitLine = { lineStyle: { color: palette.splitLine } }
   return {
-    color: ["#10b981", "#cbd5e1"],
-    legend: { ...LEGEND, data: ["活跃用户", "操作次数"] },
+    color: ["#10b981", palette.barColor],
+    legend: {
+      top: 0,
+      right: 4,
+      itemWidth: 8,
+      itemHeight: 8,
+      itemGap: 12,
+      icon: "roundRect",
+      textStyle: { color: palette.legendText, fontSize: 11 },
+      data: ["活跃用户", "操作次数"],
+    },
     tooltip: {
       trigger: "axis",
-      ...TOOLTIP_BASE,
+      borderWidth: dark ? 1 : 0,
+      borderColor: palette.tooltipBorder,
+      backgroundColor: palette.tooltipBg,
+      textStyle: { color: palette.tooltipText, fontSize: 12 },
       formatter: (params: unknown) => {
         const rows = Array.isArray(params) ? params : [params]
         const index = (rows[0] as { dataIndex?: number } | undefined)?.dataIndex ?? 0
@@ -98,12 +134,12 @@ export function buildHourlyActivityOption(items: NonNullable<DashboardData["hour
       type: "category",
       data: items.map((item) => item.label),
       axisTick: { show: false },
-      axisLine: AXIS_LINE,
-      axisLabel: { ...AXIS_LABEL, interval: 3, formatter: (value: string) => value.slice(0, 2) },
+      axisLine,
+      axisLabel: { ...axisLabel, interval: 3, formatter: (value: string) => value.slice(0, 2) },
     },
     yAxis: [
-      { type: "value", minInterval: 1, splitLine: SPLIT_LINE, axisLabel: AXIS_LABEL, axisLine: { show: false }, axisTick: { show: false } },
-      { type: "value", minInterval: 1, splitLine: { show: false }, axisLabel: AXIS_LABEL, axisLine: { show: false }, axisTick: { show: false } },
+      { type: "value", minInterval: 1, splitLine, axisLabel, axisLine: { show: false }, axisTick: { show: false } },
+      { type: "value", minInterval: 1, splitLine: { show: false }, axisLabel, axisLine: { show: false }, axisTick: { show: false } },
     ],
     series: [
       {
@@ -113,7 +149,7 @@ export function buildHourlyActivityOption(items: NonNullable<DashboardData["hour
         showSymbol: false,
         symbolSize: 7,
         data: items.map((item) => item.active_users),
-        areaStyle: { color: "rgba(16,185,129,0.08)" },
+        areaStyle: { color: dark ? "rgba(16,185,129,0.14)" : "rgba(16,185,129,0.08)" },
         lineStyle: { width: 2.5 },
       },
       { name: "操作次数", type: "bar", yAxisIndex: 1, barMaxWidth: 8, itemStyle: { borderRadius: [4, 4, 0, 0] }, data: items.map((item) => item.actions) },

@@ -5,7 +5,7 @@
  * 从 `Admin.vue` 抽出。和其它列表不一样，这里保留「查询」按钮：关键字要等回车或
  * 点按钮才提交，下拉则是 `@change` 即重查。
  */
-import { onMounted, ref } from "vue"
+import { onMounted, ref, watch } from "vue"
 import { RefreshCw, Search } from "lucide-vue-next"
 import Button from "@/components/ui/button/Button.vue"
 import Select from "@/components/ui/select/Select.vue"
@@ -20,12 +20,18 @@ import {
 import { ADMIN_PAGE_SIZE_DEFAULT,
   ADMIN_PAGE_SIZE_OPTIONS, formatDate, formatTokenNumber, modelDisplay } from "@/utils/adminFormat"
 import { useAdminModelFilter } from "@/composables/useAdminModelFilter"
+import { errorMessage } from "@/utils/errorText"
 import { showGlobalToast } from "@/utils/toast"
+
+const props = defineProps<{ refreshToken?: number; initialQuery?: Record<string, string> }>()
 
 const data = ref<PageData<AdminFlowPointTransaction>>({ items: [], total: 0, page: 1, page_size: ADMIN_PAGE_SIZE_DEFAULT })
 const loading = ref(false)
 const error = ref("")
-const keyword = ref("")
+const keyword = ref(props.initialQuery?.keyword || "")
+const userIdFilter = ref<number | undefined>(
+  props.initialQuery?.user_id && /^\d+$/.test(props.initialQuery.user_id) ? Number(props.initialQuery.user_id) : undefined,
+)
 const direction = ref("")
 const featureType = ref("")
 const modelFilter = ref("")
@@ -66,9 +72,10 @@ async function load(page = 1) {
       direction: direction.value || undefined,
       feature_type: featureType.value || undefined,
       model: modelFilter.value || undefined,
+      user_id: userIdFilter.value,
     })
   } catch (err: unknown) {
-    error.value = err instanceof Error ? err.message : "点数流水加载失败"
+    error.value = errorMessage(err, "点数流水加载失败")
   } finally {
     loading.value = false
   }
@@ -101,7 +108,7 @@ async function executeRevoke() {
     // 撤回会新增流水行，原地刷新当前页（上面这条也还在这里）。
     await load(data.value.page || 1)
   } catch (err: unknown) {
-    showGlobalToast(err instanceof Error ? err.message : "撤回发放失败", "error")
+    showGlobalToast(errorMessage(err, "撤回发放失败"), "error")
   } finally {
     showRevokeConfirm.value = false
     revokeTarget.value = null
@@ -112,6 +119,13 @@ onMounted(async () => {
   await ensureModels()
   load()
 })
+
+watch(
+  () => props.refreshToken,
+  (value, prev) => {
+    if (value !== undefined && value !== prev) load(data.value.page || 1)
+  },
+)
 </script>
 
 <template>
@@ -138,6 +152,15 @@ onMounted(async () => {
         <Select v-model="modelFilter" :options="modelOptions" placeholder="全部模型" class="h-10 w-full rounded-lg" @change="load(1)" />
       </div>
       <Button class="w-full sm:w-auto" @click="load(1)">查询</Button>
+      <button
+        v-if="userIdFilter"
+        type="button"
+        class="inline-flex h-10 items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-3 text-xs font-medium text-zinc-700 hover:bg-zinc-100"
+        @click="userIdFilter = undefined; load(1)"
+      >
+        用户 #{{ userIdFilter }}
+        <span class="text-zinc-400">×</span>
+      </button>
     </div>
 
     <div class="overflow-hidden rounded-xl border border-zinc-200 bg-white">

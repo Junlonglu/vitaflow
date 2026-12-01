@@ -21,6 +21,7 @@ from app.core.security import get_current_admin
 from app.models.ai_task import AiTask
 from app.models.ai_config import FlowPointRule, FlowPointTransaction
 from app.models.user import User
+from app.services.admin_audit_service import record_admin_audit
 from app.services.flow_points_service import (
     add_point_transaction,
     ensure_default_point_rules,
@@ -141,10 +142,12 @@ class PointRuleWrite(BaseModel):
 def grant_all_users_flow_points(
     payload: UserPointsGrantAll,
     db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
 ):
     points = point_amount(payload.points)
     description = payload.description.strip() or "管理员统一发放 Flow Points"
     batch_no = _grant_batch_no(payload.request_id)
+    admin_snapshot = (int(admin.id or 0), (admin.username or "").strip()) if isinstance(admin, User) else admin
     lock_name = f"grant:{batch_no}"
     lock_token = _acquire_points_lock(lock_name)
     try:
@@ -182,6 +185,17 @@ def grant_all_users_flow_points(
             db.commit()
             db.expunge_all()
 
+        record_admin_audit(
+            db,
+            admin_snapshot,
+            "points.grant_all",
+            "points",
+            target_id=batch_no,
+            summary=f"全员发放 {point_number(points)} 点（共 {total_count} 人，批次 {batch_no}）",
+            after={"batch_no": batch_no, "points": point_number(points), "count": total_count, "skipped": len(granted_user_ids), "description": description},
+            commit=True,
+        )
+
         return success(
             {
                 "count": total_count,
@@ -203,10 +217,12 @@ def revoke_all_users_flow_points_grant(
     batch_no: str,
     payload: UserPointsGrantRevoke,
     db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
 ):
     batch_no = batch_no.strip().upper()
     if not batch_no or not _BATCH_NO_RE.fullmatch(batch_no):
         raise AppException("发放批次号格式无效", 400)
+    admin_snapshot = (int(admin.id or 0), (admin.username or "").strip()) if isinstance(admin, User) else admin
     lock_name = f"revoke:{batch_no}"
     lock_token = _acquire_points_lock(lock_name)
     try:
@@ -284,6 +300,17 @@ def revoke_all_users_flow_points_grant(
             last_transaction_id = int(grant_transactions[-1].id)
             db.commit()
             db.expunge_all()
+
+        record_admin_audit(
+            db,
+            admin_snapshot,
+            "points.grant_all_revoke",
+            "points",
+            target_id=batch_no,
+            summary=f"撤回全员发放批次 {batch_no}（共 {total_count} 人）",
+            after={"batch_no": batch_no, "count": total_count, "description": description},
+            commit=True,
+        )
 
         return success(
             {
@@ -445,11 +472,23 @@ def point_rules(db: Session = Depends(get_db)):
 
 
 @router.put("/point-rules/{feature_type}")
-def update_point_rule(feature_type: str, payload: PointRuleWrite, db: Session = Depends(get_db)):
+def update_point_rule(
+    feature_type: str,
+    payload: PointRuleWrite,
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
     ensure_default_point_rules(db)
     item = db.scalar(select(FlowPointRule).where(FlowPointRule.feature_type == feature_type))
     if not item:
         raise AppException("点数规则不存在", 404)
+    before_state = {
+        "display_name": item.display_name,
+        "points_per_call": point_number(item.points_per_call),
+        "points_per_million_input_tokens": point_number(item.points_per_million_input_tokens),
+        "points_per_million_output_tokens": point_number(item.points_per_million_output_tokens),
+        "enabled": item.enabled,
+    }
     item.display_name = payload.display_name.strip() or item.display_name
     item.points_per_call = point_amount(payload.points_per_call)
     item.points_per_1k_tokens = point_amount(0)
@@ -463,6 +502,22 @@ def update_point_rule(feature_type: str, payload: PointRuleWrite, db: Session = 
     item.points_per_million_tokens = max(input_rate, output_rate)
     item.enabled = payload.enabled
     db.add(item)
+    record_admin_audit(
+        db,
+        admin,
+        "point_rule.update",
+        "point_rule",
+        target_id=feature_type,
+        summary=f"更新点数规则「{item.display_name}」",
+        before=before_state,
+        after={
+            "display_name": item.display_name,
+            "points_per_call": point_number(item.points_per_call),
+            "points_per_million_input_tokens": point_number(item.points_per_million_input_tokens),
+            "points_per_million_output_tokens": point_number(item.points_per_million_output_tokens),
+            "enabled": item.enabled,
+        },
+    )
     db.commit()
     db.refresh(item)
     invalidate_point_rule_cache(feature_type)

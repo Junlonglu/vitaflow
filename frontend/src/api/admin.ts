@@ -116,8 +116,10 @@ export interface AdminAiTask {
   id: number
   user_id: number
   username: string
+  user_email?: string | null
   resume_id?: number
   resume_title?: string | null
+  turn_id?: number | null
   task_type: string
   feature?: string | null
   status: string
@@ -140,6 +142,54 @@ export interface AdminAiTask {
   output_data?: Record<string, unknown>
   create_time: string
   update_time: string
+}
+
+export interface AdminAiTraceEvent {
+  type?: string
+  name?: string
+  tool?: string
+  category?: string
+  ok?: boolean
+  duration_ms?: number | null
+  ms?: number | null
+  message?: string
+  error?: string
+  at?: string
+  [key: string]: unknown
+}
+
+export interface AdminAiTaskTraceDetail {
+  task_id: number
+  turn_id?: number | null
+  trace: {
+    id: number
+    trace_id: string
+    turn_id?: number | null
+    session_id?: number | null
+    user_id: number
+    resume_id?: number | null
+    outcome?: string | null
+    model?: string | null
+    prompt_versions?: Record<string, unknown> | null
+    events: AdminAiTraceEvent[]
+    event_count: number
+    create_time: string
+  } | null
+}
+
+export interface AdminAuditLog {
+  id: number
+  admin_id: number
+  admin_username: string
+  action: string
+  action_label: string
+  target_type: string
+  target_type_label: string
+  target_id?: string | null
+  summary: string
+  before_data?: Record<string, unknown> | null
+  after_data?: Record<string, unknown> | null
+  create_time: string
 }
 
 export interface AdminExport {
@@ -492,6 +542,10 @@ export const revokeAllUsersFlowPointsGrantApi = (batchNo: string, data: { descri
 export const getAdminFlowPointTransactionsApi = (params: Record<string, unknown>) => request.get<PageData<AdminFlowPointTransaction>, PageData<AdminFlowPointTransaction>>("/admin/flow-point-transactions", { params })
 export const getAdminResumesApi = (params: Record<string, unknown>) => request.get<PageData<AdminResume>, PageData<AdminResume>>("/admin/resumes", { params })
 export const getAdminAiTasksApi = (params: Record<string, unknown>) => request.get<PageData<AdminAiTask>, PageData<AdminAiTask>>("/admin/ai-tasks", { params })
+export const getAdminAiTaskTraceApi = (taskId: number) =>
+  request.get<AdminAiTaskTraceDetail, AdminAiTaskTraceDetail>(`/admin/ai-tasks/${taskId}/trace`)
+export const getAdminAuditLogsApi = (params: Record<string, unknown>) =>
+  request.get<PageData<AdminAuditLog>, PageData<AdminAuditLog>>("/admin/audit-logs", { params })
 /**
  * AI 任务明细 CSV（当前筛选条件，最多 5000 条）。
  *
@@ -522,15 +576,7 @@ export const createAdminAnnouncementApi = (data: { title: string; content: strin
 export const updateAdminAnnouncementApi = (id: number, data: { title: string; content: string; status: "draft" | "published" }) => request.put<AdminAnnouncement, AdminAnnouncement>(`/admin/announcements/${id}`, data)
 export const updateAdminAnnouncementStatusApi = (id: number, status: "draft" | "published") => request.patch<AdminAnnouncement, AdminAnnouncement>(`/admin/announcements/${id}/status`, { status })
 export const deleteAdminAnnouncementApi = (id: number) => request.delete(`/admin/announcements/${id}`)
-export interface AdminAiConfigSaveResult {
-  config: AdminAiConfig
-  warning?: string
-}
-
 export const getAdminAiConfigsApi = () => request.get<AdminAiConfig[], AdminAiConfig[]>("/admin/ai-configs")
-export const createAdminAiConfigApi = (data: Partial<AdminAiConfig>) => request.post<AdminAiConfigSaveResult, AdminAiConfigSaveResult>("/admin/ai-configs", data)
-export const updateAdminAiConfigApi = (id: number, data: Partial<AdminAiConfig>) => request.put<AdminAiConfigSaveResult, AdminAiConfigSaveResult>(`/admin/ai-configs/${id}`, data)
-export const deleteAdminAiConfigApi = (id: number) => request.delete(`/admin/ai-configs/${id}`)
 
 /** 一个目录模型（或路由组）的定价行：目录里有什么就有什么，不需要先「新建策略」。 */
 export interface AdminModelPricingConfig {
@@ -608,12 +654,6 @@ export interface AdminCatalogProviderPatch {
 export const updateAdminCatalogProviderApi = (key: string, data: AdminCatalogProviderPatch) =>
   request.put<AdminCatalog, AdminCatalog>(`/admin/ai-catalog/providers/${encodeURIComponent(key)}`, data)
 export const deleteAdminCatalogProviderApi = (key: string) => request.delete<AdminCatalog, AdminCatalog>(`/admin/ai-catalog/providers/${encodeURIComponent(key)}`)
-export const createAdminCatalogModelApi = (providerKey: string, data: AdminCatalogModelWrite) =>
-  request.post<AdminCatalog, AdminCatalog>(`/admin/ai-catalog/providers/${encodeURIComponent(providerKey)}/models`, data)
-export const updateAdminCatalogModelApi = (providerKey: string, modelId: string, data: Partial<AdminCatalogModelWrite>) =>
-  request.put<AdminCatalog, AdminCatalog>(`/admin/ai-catalog/providers/${encodeURIComponent(providerKey)}/models/${encodeURIComponent(modelId)}`, data)
-export const deleteAdminCatalogModelApi = (providerKey: string, modelId: string) =>
-  request.delete<AdminCatalog, AdminCatalog>(`/admin/ai-catalog/providers/${encodeURIComponent(providerKey)}/models/${encodeURIComponent(modelId)}`)
 export const syncAdminCatalogProviderDevApi = (key: string) =>
   request.post<AdminCatalog, AdminCatalog>(`/admin/ai-catalog/providers/${encodeURIComponent(key)}/sync-dev`)
 export interface AdminRemoteModel {
@@ -632,8 +672,6 @@ export interface AdminRemoteModelsProbe {
 }
 export const probeAdminRemoteModelsApi = (data: AdminRemoteModelsProbe) =>
   request.post<{ models: AdminRemoteModel[] }, { models: AdminRemoteModel[] }>("/admin/ai-catalog/remote-models", data)
-export const importAdminCatalogModelsApi = (key: string, ids: string[]) =>
-  request.post<AdminCatalog, AdminCatalog>(`/admin/ai-catalog/providers/${encodeURIComponent(key)}/import-models`, { ids })
 export interface AdminProbeResult {
   ok: boolean
   latency_ms: number | null

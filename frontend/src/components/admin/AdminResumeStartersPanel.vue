@@ -6,8 +6,9 @@
  * 一个——编辑器的表单结构、文本与 JSON 的互转全部随组件搬迁，行为保持原样。
  * 行业清单与模板清单都按需拉取一次并缓存，拉不到只让对应下拉为空，不影响列表。
  */
-import { computed, onMounted, ref } from "vue"
-import { Plus, RefreshCw, Search, X } from "lucide-vue-next"
+import { computed, onMounted, ref, watch } from "vue"
+import { Plus, RefreshCw, Search } from "lucide-vue-next"
+import AppDialog from "@/components/ui/dialog/AppDialog.vue"
 import Button from "@/components/ui/button/Button.vue"
 import Select from "@/components/ui/select/Select.vue"
 import Textarea from "@/components/ui/textarea/Textarea.vue"
@@ -19,7 +20,10 @@ import {
   type AdminResumeStarter, type AdminResumeStarterIndustry, type AdminTemplate, type PageData,
 } from "@/api/admin"
 import { ADMIN_PAGE_SIZE_DEFAULT, ADMIN_PAGE_SIZE_OPTIONS } from "@/utils/adminFormat"
+import { errorMessage } from "@/utils/errorText"
 import { showGlobalToast } from "@/utils/toast"
+
+const props = defineProps<{ refreshToken?: number }>()
 
 const keyword = ref("")
 const industryFilter = ref("")
@@ -292,7 +296,7 @@ async function save() {
     closeEditor()
     showGlobalToast(editorMode.value === "create" ? "岗位预设已创建" : "岗位预设已保存")
   } catch (err: unknown) {
-    showGlobalToast(err instanceof Error ? err.message : "保存岗位预设失败", "error")
+    showGlobalToast(errorMessage(err, "保存岗位预设失败"), "error")
   } finally {
     saving.value = false
   }
@@ -312,7 +316,7 @@ async function executeDelete() {
     data.value.total = Math.max(0, data.value.total - 1)
     showGlobalToast("岗位预设已删除")
   } catch (err: unknown) {
-    showGlobalToast(err instanceof Error ? err.message : "删除岗位预设失败", "error")
+    showGlobalToast(errorMessage(err, "删除岗位预设失败"), "error")
   } finally {
     showDeleteConfirm.value = false
     deleteTarget.value = null
@@ -334,7 +338,7 @@ async function load(page = 1) {
     })
     await ensureTemplateOptions()
   } catch (err: unknown) {
-    error.value = err instanceof Error ? err.message : "数据加载失败"
+    error.value = errorMessage(err, "数据加载失败")
   } finally {
     loading.value = false
   }
@@ -346,6 +350,13 @@ function changePageSize(value: number) {
 }
 
 onMounted(() => load())
+
+watch(
+  () => props.refreshToken,
+  (value, prev) => {
+    if (value !== undefined && value !== prev) load(data.value.page || 1)
+  },
+)
 </script>
 
 <template>
@@ -423,139 +434,124 @@ onMounted(() => load())
       />
     </div>
 
-    <Teleport to="body">
-      <Transition
-        enter-active-class="transition duration-150 ease-out"
-        enter-from-class="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95"
-        enter-to-class="opacity-100 translate-y-0 sm:scale-100"
-        leave-active-class="transition duration-150 ease-in"
-        leave-from-class="opacity-100 translate-y-0 sm:scale-100"
-        leave-to-class="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95"
-      >
-        <div v-if="showEditor" class="fixed inset-0 z-overlay flex items-center justify-center p-4 bg-wb-scrim/40 backdrop-blur-sm" @click.self="closeEditor">
-          <div class="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-wb-popup">
-            <div class="flex items-start justify-between gap-4 border-b border-zinc-100 px-6 py-4">
-              <div>
-                <h3 class="text-base font-semibold text-zinc-900">{{ editorMode === "create" ? "新增岗位预设" : "编辑岗位预设" }}</h3>
-                <p class="mt-1 text-xs text-zinc-400">{{ form.role_title || "配置岗位内容、默认模板和生成模块" }}</p>
-              </div>
-              <button class="rounded-full p-2 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-700" @click="closeEditor">
-                <X class="h-5 w-5" />
-              </button>
-            </div>
-
-            <div class="grid flex-1 gap-0 overflow-y-auto lg:grid-cols-[340px_minmax(0,1fr)]">
-              <aside class="space-y-4 border-b border-zinc-100 bg-zinc-50/60 p-5 lg:border-b-0 lg:border-r">
-                <div>
-                  <label class="mb-1.5 block text-xs font-medium text-zinc-600">岗位预设 ID</label>
-                  <input v-model.trim="form.starter_id" :disabled="editorMode === 'edit'" placeholder="留空自动生成" class="h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm outline-none transition focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 disabled:bg-zinc-100 disabled:text-zinc-400" />
-                </div>
-                <div class="grid grid-cols-2 gap-3">
-                  <div>
-                    <label class="mb-1.5 block text-xs font-medium text-zinc-600">岗位名称</label>
-                    <input v-model.trim="form.role_title" class="h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm outline-none transition focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" />
-                  </div>
-                  <div>
-                    <label class="mb-1.5 block text-xs font-medium text-zinc-600">排序</label>
-                    <input v-model.number="form.sort_order" type="number" min="0" class="h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm outline-none transition focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" />
-                  </div>
-                </div>
-                <div>
-                  <label class="mb-1.5 block text-xs font-medium text-zinc-600">岗位副标题</label>
-                  <input v-model.trim="form.role_subtitle" placeholder="例如：Web / 小程序 / 中后台" class="h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm outline-none transition focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" />
-                </div>
-                <div>
-                  <label class="mb-1.5 block text-xs font-medium text-zinc-600">行业分组</label>
-                  <Select v-model="form.industry_id" :options="industryOptions" class="h-10 w-full rounded-xl bg-white" @change="applyIndustry" />
-                </div>
-                <div class="grid grid-cols-2 gap-3">
-                  <div>
-                    <label class="mb-1.5 block text-xs font-medium text-zinc-600">行业 ID</label>
-                    <input v-model.trim="form.industry_id" class="h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm outline-none transition focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" />
-                  </div>
-                  <div>
-                    <label class="mb-1.5 block text-xs font-medium text-zinc-600">行业名称</label>
-                    <input v-model.trim="form.industry_name" class="h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm outline-none transition focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" />
-                  </div>
-                </div>
-                <div>
-                  <label class="mb-1.5 block text-xs font-medium text-zinc-600">默认简历模板</label>
-                  <Select v-model="form.default_template_id" :options="templateOptionsForSelect" class="h-10 w-full rounded-xl bg-white" />
-                </div>
-                <label class="flex items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-700">
-                  <input v-model="form.is_visible" type="checkbox" class="h-4 w-4 rounded border-zinc-300" />
-                  前台可见
-                </label>
-              </aside>
-
-              <div class="space-y-5 p-5">
-                <div>
-                  <label class="mb-1.5 block text-xs font-medium text-zinc-600">行业描述</label>
-                  <Textarea v-model="form.industry_description" :rows="2" />
-                </div>
-                <div class="grid gap-4 lg:grid-cols-2">
-                  <div>
-                    <label class="mb-1.5 block text-xs font-medium text-zinc-600">岗位关键词</label>
-                    <Textarea v-model="form.keywords_text" :rows="4" placeholder="一行一个，或用逗号分隔" />
-                  </div>
-                  <div>
-                    <label class="mb-1.5 block text-xs font-medium text-zinc-600">起稿关注点</label>
-                    <Textarea v-model="form.focus_text" :rows="4" placeholder="突出什么、避免什么、如何表达" />
-                  </div>
-                </div>
-                <div>
-                  <label class="mb-1.5 block text-xs font-medium text-zinc-600">生成模块</label>
-                  <textarea v-model="form.modules_text" rows="3" placeholder="summary|个人简介" class="w-full resize-none rounded-xl border border-zinc-200 bg-white px-3.5 py-3 font-mono text-xs leading-relaxed outline-none transition focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900"></textarea>
-                </div>
-                <div>
-                  <label class="mb-1.5 block text-xs font-medium text-zinc-600">个人简介初稿</label>
-                  <Textarea v-model="form.summary" :rows="3" />
-                </div>
-                <div>
-                  <label class="mb-1.5 block text-xs font-medium text-zinc-600">经验阶段配置 JSON</label>
-                  <textarea
-                    v-model="form.level_variants_text"
-                    rows="8"
-                    placeholder='{"fresh":{"summary":"...","work_title":"实习/实践经历"},"senior":{"summary_suffix":"...","work_title":"核心工作经历"}}'
-                    class="w-full resize-y rounded-xl border border-zinc-200 bg-white px-3.5 py-3 font-mono text-xs leading-relaxed outline-none transition focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900"
-                  ></textarea>
-                </div>
-                <div>
-                  <label class="mb-1.5 block text-xs font-medium text-zinc-600">专业技能</label>
-                  <Textarea v-model="form.skills_text" :rows="5" placeholder="能力名称 | 关键词1, 关键词2 | 能力描述" />
-                </div>
-                <div class="grid gap-4 lg:grid-cols-2">
-                  <div class="space-y-3">
-                    <label class="block text-xs font-medium text-zinc-600">工作经历样例</label>
-                    <input v-model.trim="form.work_position" placeholder="职位名称" class="h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm outline-none transition focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" />
-                    <Textarea v-model="form.work_description" :rows="3" placeholder="工作描述" />
-                    <Textarea v-model="form.work_highlights_text" :rows="4" placeholder="工作亮点，一行一个" />
-                  </div>
-                  <div class="space-y-3">
-                    <label class="block text-xs font-medium text-zinc-600">项目经历样例</label>
-                    <input v-model.trim="form.project_name" placeholder="项目名称" class="h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm outline-none transition focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" />
-                    <div class="grid grid-cols-2 gap-3">
-                      <input v-model.trim="form.project_role" placeholder="项目角色" class="h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm outline-none transition focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" />
-                      <input v-model.trim="form.project_tech_stack" placeholder="技术/工具/方法" class="h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm outline-none transition focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" />
-                    </div>
-                    <Textarea v-model="form.project_description" :rows="3" placeholder="项目描述" />
-                    <Textarea v-model="form.project_highlights_text" :rows="4" placeholder="项目亮点，一行一个" />
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div class="flex justify-end gap-2 border-t border-zinc-100 bg-zinc-50/60 px-6 py-4">
-              <button class="h-10 rounded-xl border border-zinc-200 bg-white px-5 text-sm font-medium text-zinc-700 transition hover:bg-wb-hover" @click="closeEditor">取消</button>
-              <button class="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-wb-primary px-6 text-sm font-medium text-white transition hover:bg-wb-primary-hover disabled:cursor-not-allowed disabled:opacity-60" :disabled="saving" @click="save">
-                <RefreshCw v-if="saving" class="h-4 w-4 animate-spin" />
-                保存
-              </button>
-            </div>
+    <AppDialog
+      :open="showEditor"
+      :title="editorMode === 'create' ? '新增岗位预设' : '编辑岗位预设'"
+      :description="form.role_title || '配置岗位内容、默认模板和生成模块'"
+      max-width-class="max-w-5xl"
+      panel-class="max-h-[90vh]"
+      header-class="border-b border-zinc-100 px-6 py-4"
+      body-class="grid flex-1 gap-0 overflow-y-auto p-0 lg:grid-cols-[340px_minmax(0,1fr)]"
+      footer-class="flex justify-end gap-2 border-t border-zinc-100 bg-zinc-50/60 px-6 py-4"
+      @update:open="(val) => { if (!val) closeEditor() }"
+    >
+      <aside class="space-y-4 border-b border-zinc-100 bg-zinc-50/60 p-5 lg:border-b-0 lg:border-r">
+        <div>
+          <label class="mb-1.5 block text-xs font-medium text-zinc-600">岗位预设 ID</label>
+          <input v-model.trim="form.starter_id" :disabled="editorMode === 'edit'" placeholder="留空自动生成" class="h-10 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm outline-none transition focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 disabled:bg-zinc-100 disabled:text-zinc-400" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="mb-1.5 block text-xs font-medium text-zinc-600">岗位名称</label>
+            <input v-model.trim="form.role_title" class="h-10 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm outline-none transition focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" />
+          </div>
+          <div>
+            <label class="mb-1.5 block text-xs font-medium text-zinc-600">排序</label>
+            <input v-model.number="form.sort_order" type="number" min="0" class="h-10 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm outline-none transition focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" />
           </div>
         </div>
-      </Transition>
-    </Teleport>
+        <div>
+          <label class="mb-1.5 block text-xs font-medium text-zinc-600">岗位副标题</label>
+          <input v-model.trim="form.role_subtitle" placeholder="例如：Web / 小程序 / 中后台" class="h-10 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm outline-none transition focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" />
+        </div>
+        <div>
+          <label class="mb-1.5 block text-xs font-medium text-zinc-600">行业分组</label>
+          <Select v-model="form.industry_id" :options="industryOptions" class="h-10 w-full rounded-lg bg-white" @change="applyIndustry" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="mb-1.5 block text-xs font-medium text-zinc-600">行业 ID</label>
+            <input v-model.trim="form.industry_id" class="h-10 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm outline-none transition focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" />
+          </div>
+          <div>
+            <label class="mb-1.5 block text-xs font-medium text-zinc-600">行业名称</label>
+            <input v-model.trim="form.industry_name" class="h-10 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm outline-none transition focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" />
+          </div>
+        </div>
+        <div>
+          <label class="mb-1.5 block text-xs font-medium text-zinc-600">默认简历模板</label>
+          <Select v-model="form.default_template_id" :options="templateOptionsForSelect" class="h-10 w-full rounded-lg bg-white" />
+        </div>
+        <label class="flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-700">
+          <input v-model="form.is_visible" type="checkbox" class="h-4 w-4 rounded border-zinc-300" />
+          前台可见
+        </label>
+      </aside>
+
+      <div class="space-y-5 p-5">
+        <div>
+          <label class="mb-1.5 block text-xs font-medium text-zinc-600">行业描述</label>
+          <Textarea v-model="form.industry_description" :rows="2" />
+        </div>
+        <div class="grid gap-4 lg:grid-cols-2">
+          <div>
+            <label class="mb-1.5 block text-xs font-medium text-zinc-600">岗位关键词</label>
+            <Textarea v-model="form.keywords_text" :rows="4" placeholder="一行一个，或用逗号分隔" />
+          </div>
+          <div>
+            <label class="mb-1.5 block text-xs font-medium text-zinc-600">起稿关注点</label>
+            <Textarea v-model="form.focus_text" :rows="4" placeholder="突出什么、避免什么、如何表达" />
+          </div>
+        </div>
+        <div>
+          <label class="mb-1.5 block text-xs font-medium text-zinc-600">生成模块</label>
+          <textarea v-model="form.modules_text" rows="3" placeholder="summary|个人简介" class="w-full resize-none rounded-lg border border-zinc-200 bg-white px-3.5 py-3 font-mono text-xs leading-relaxed outline-none transition focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900"></textarea>
+        </div>
+        <div>
+          <label class="mb-1.5 block text-xs font-medium text-zinc-600">个人简介初稿</label>
+          <Textarea v-model="form.summary" :rows="3" />
+        </div>
+        <div>
+          <label class="mb-1.5 block text-xs font-medium text-zinc-600">经验阶段配置 JSON</label>
+          <textarea
+            v-model="form.level_variants_text"
+            rows="8"
+            placeholder='{"fresh":{"summary":"...","work_title":"实习/实践经历"},"senior":{"summary_suffix":"...","work_title":"核心工作经历"}}'
+            class="w-full resize-y rounded-lg border border-zinc-200 bg-white px-3.5 py-3 font-mono text-xs leading-relaxed outline-none transition focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900"
+          ></textarea>
+        </div>
+        <div>
+          <label class="mb-1.5 block text-xs font-medium text-zinc-600">专业技能</label>
+          <Textarea v-model="form.skills_text" :rows="5" placeholder="能力名称 | 关键词1, 关键词2 | 能力描述" />
+        </div>
+        <div class="grid gap-4 lg:grid-cols-2">
+          <div class="space-y-3">
+            <label class="block text-xs font-medium text-zinc-600">工作经历样例</label>
+            <input v-model.trim="form.work_position" placeholder="职位名称" class="h-10 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm outline-none transition focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" />
+            <Textarea v-model="form.work_description" :rows="3" placeholder="工作描述" />
+            <Textarea v-model="form.work_highlights_text" :rows="4" placeholder="工作亮点，一行一个" />
+          </div>
+          <div class="space-y-3">
+            <label class="block text-xs font-medium text-zinc-600">项目经历样例</label>
+            <input v-model.trim="form.project_name" placeholder="项目名称" class="h-10 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm outline-none transition focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" />
+            <div class="grid grid-cols-2 gap-3">
+              <input v-model.trim="form.project_role" placeholder="项目角色" class="h-10 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm outline-none transition focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" />
+              <input v-model.trim="form.project_tech_stack" placeholder="技术/工具/方法" class="h-10 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm outline-none transition focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" />
+            </div>
+            <Textarea v-model="form.project_description" :rows="3" placeholder="项目描述" />
+            <Textarea v-model="form.project_highlights_text" :rows="4" placeholder="项目亮点，一行一个" />
+          </div>
+        </div>
+      </div>
+
+      <template #footer>
+        <button type="button" class="h-10 rounded-lg border border-zinc-200 bg-white px-5 text-sm font-medium text-zinc-700 transition hover:bg-wb-hover" @click="closeEditor">取消</button>
+        <button type="button" class="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-wb-primary px-6 text-sm font-medium text-white transition hover:bg-wb-primary-hover disabled:cursor-not-allowed disabled:opacity-60" :disabled="saving" @click="save">
+          <RefreshCw v-if="saving" class="h-4 w-4 animate-spin" />
+          保存
+        </button>
+      </template>
+    </AppDialog>
 
     <ConfirmDialog
       v-model:open="showDeleteConfirm"

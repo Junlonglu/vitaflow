@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed } from "vue"
-import { Plus, Trash2, ChevronDown, ChevronRight, GripVertical, FileEdit, ArrowUp, ArrowDown } from "lucide-vue-next"
+import { Plus, Trash2, ChevronRight, FileEdit, ArrowUp, ArrowDown, BookmarkPlus } from "lucide-vue-next"
 import Button from "@/components/ui/button/Button.vue"
 import ConfirmDialog from "@/components/ui/dialog/ConfirmDialog.vue"
 import SectionFields from "./SectionFields.vue"
@@ -21,6 +21,7 @@ const emit = defineEmits<{
   change: []
   updateFieldLabel: [fieldKey: string, value: string]
   resetFieldLabel: [fieldKey: string]
+  saveToLibrary: [item: Record<string, any>]
 }>()
 
 const activeItemId = ref<string | null>(null)
@@ -114,14 +115,17 @@ const activeItem = computed(() => props.items.find(i => i.id === activeItemId.va
             <div class="text-[12px] text-zinc-500 truncate mt-0.5">{{ getItemSubtitle(item) }}</div>
           </div>
           
-          <div class="flex items-center gap-1 transition-opacity shrink-0" :class="activeItemId === item.id ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none sm:group-hover:opacity-100 sm:group-hover:pointer-events-auto'" @click.stop>
-            <Button size="icon" variant="ghost" class="h-7 w-7 text-zinc-400 hover:text-zinc-700" :disabled="index === 0" @click="moveItem(index, -1)">
+          <div class="touch-always-visible flex items-center gap-1 transition-opacity shrink-0" :class="activeItemId === item.id ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none sm:group-hover:opacity-100 sm:group-hover:pointer-events-auto'" @click.stop>
+            <Button size="icon" variant="ghost" class="h-7 w-7 text-zinc-400 hover:text-blue-600 hover:bg-blue-50" title="存入信息库" aria-label="存入信息库" @click="emit('saveToLibrary', item)">
+              <BookmarkPlus class="h-3.5 w-3.5" />
+            </Button>
+            <Button size="icon" variant="ghost" class="h-7 w-7 text-zinc-400 hover:text-zinc-700" :disabled="index === 0" aria-label="上移" @click="moveItem(index, -1)">
               <ArrowUp class="h-3.5 w-3.5" />
             </Button>
-            <Button size="icon" variant="ghost" class="h-7 w-7 text-zinc-400 hover:text-zinc-700" :disabled="index === items.length - 1" @click="moveItem(index, 1)">
+            <Button size="icon" variant="ghost" class="h-7 w-7 text-zinc-400 hover:text-zinc-700" :disabled="index === items.length - 1" aria-label="下移" @click="moveItem(index, 1)">
               <ArrowDown class="h-3.5 w-3.5" />
             </Button>
-            <Button size="icon" variant="ghost" class="h-7 w-7 text-zinc-400 hover:text-red-600 hover:bg-red-50" @click="deleteItem(index)">
+            <Button size="icon" variant="ghost" class="h-7 w-7 text-zinc-400 hover:text-red-600 hover:bg-red-50" aria-label="删除" @click="deleteItem(index)">
               <Trash2 class="h-3.5 w-3.5" />
             </Button>
           </div>
@@ -159,10 +163,15 @@ const activeItem = computed(() => props.items.find(i => i.id === activeItemId.va
     <!-- Wide Mode Detail Column -->
     <div v-if="isWide" class="w-2/3 flex-1">
       <div v-if="activeItem" class="rounded-2xl border border-zinc-200/80 bg-white overflow-hidden wb-anim-rise">
-        <div class="px-6 py-4 border-b border-zinc-100 bg-zinc-50/50">
-          <h3 class="text-sm font-semibold text-zinc-800 tracking-tight">编辑: {{ getItemTitle(activeItem) }}</h3>
+        <div class="flex items-center justify-between gap-2 px-6 py-4 border-b border-zinc-100 bg-zinc-50/50">
+          <h3 class="truncate text-sm font-semibold text-zinc-800 tracking-tight">编辑: {{ getItemTitle(activeItem) }}</h3>
+          <Button size="sm" variant="outline" class="h-7 shrink-0 px-2.5 text-xs text-zinc-600 hover:text-zinc-900" @click="emit('saveToLibrary', activeItem)">
+            <BookmarkPlus class="h-3.5 w-3.5" />
+            存入信息库
+          </Button>
         </div>
         <SectionFields
+          :key="activeItem.id"
           :item="activeItem"
           :section-key="sectionKey"
           :display-field-labels="displayFieldLabels"

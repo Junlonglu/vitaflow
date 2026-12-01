@@ -320,11 +320,38 @@ describe("WorkspaceSettings · 密钥与隐私", () => {
     expect(toast.showGlobalToast).toHaveBeenCalledWith("已清除 1 条模型配置及密钥")
   })
 
-  it("开发回退模式会明确提示部署方配置独立口令", async () => {
+  it("兼容加密模式会以用户可读文案提示，不暴露运维环境变量名", async () => {
     const wrapper = await mountPage([credential], [skill], {
       security: { ...securityInfo, mode: "legacy", active_kid: "legacy" },
     })
-    expect(wrapper.text()).toContain("开发回退密钥")
-    expect(wrapper.text()).toContain("尚未配置独立的 BYOK_ENCRYPTION_KEYS")
+    expect(wrapper.text()).toContain("兼容加密模式")
+    expect(wrapper.text()).not.toContain("BYOK_ENCRYPTION_KEYS")
+  })
+
+  it("停用中的模型不能被设为默认", async () => {
+    const disabled = { ...credential, id: 8, is_default: false, enabled: false, provider_label: "已停用模型" }
+    const wrapper = await mountPage([credential, disabled])
+    const btn = wrapper.find('button[aria-label="设为默认模型 已停用模型"]')
+    expect(btn.attributes("disabled")).toBeDefined()
+    await btn.trigger("click")
+    await flushPromises()
+    expect(api.setDefaultUserAiModelApi).not.toHaveBeenCalled()
+  })
+
+  it("模型探活返回告警提示时以琥珀色而非绿勾呈现", async () => {
+    api.testUserAiModelApi.mockResolvedValue({
+      ok: true,
+      detail: "接入可用，但模型列表里没有 deepseek-chat，请确认名称是否正确",
+      models: ["deepseek-reasoner"],
+    })
+    const wrapper = await mountPage()
+    await wrapper.find('button[aria-label="编辑模型 DeepSeek"]').trigger("click")
+    await buttonByText(wrapper, "测试连接")?.trigger("click")
+    await flushPromises()
+    expect(wrapper.html()).toContain("border-amber-200")
+    expect(toast.showGlobalToast).toHaveBeenCalledWith(
+      expect.stringContaining("模型列表里没有"),
+      undefined,
+    )
   })
 })

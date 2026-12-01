@@ -44,7 +44,7 @@ const emit = defineEmits<{ "update:modelValue": [value: string] }>()
       :class="[
         props.size === 'sm' ? 'px-2.5 py-1 text-[12.5px]' : 'px-3 py-1.5 text-[13px]',
         props.fill ? 'flex-1' : '',
-        item.value === props.modelValue ? 'bg-white font-semibold text-zinc-900' : 'text-zinc-500 hover:text-zinc-700',
+        item.value === props.modelValue ? 'bg-white font-semibold text-zinc-900 dark:bg-zinc-200' : 'text-zinc-500 hover:text-zinc-700',
       ]"
       @click="emit('update:modelValue', item.value)"
     >

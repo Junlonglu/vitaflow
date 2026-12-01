@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { errorMessage } from "@/utils/errorText"
 import { computed, ref, watch } from "vue"
-import { Check, Clock3, Copy, ExternalLink, Link2, RefreshCw, ShieldCheck } from "lucide-vue-next"
+import { Check, Clock3, Copy, ExternalLink, Link2, MessageSquareText, RefreshCw, ShieldCheck } from "lucide-vue-next"
 import Button from "@/components/ui/button/Button.vue"
 import AppDialog from "@/components/ui/dialog/AppDialog.vue"
+import ConfirmDialog from "@/components/ui/dialog/ConfirmDialog.vue"
 import DateTimePicker from "@/components/ui/DateTimePicker.vue"
 import Select from "@/components/ui/select/Select.vue"
 import { getResumeShareApi, updateResumeShareApi, type ResumeShareSettings } from "@/api/resume"
 import { showGlobalToast } from "@/utils/toast"
+
+defineOptions({ inheritAttrs: false })
 
 const props = defineProps<{
   open: boolean
@@ -24,7 +27,9 @@ const enabled = ref(false)
 const expiryMode = ref("7")
 const customExpireTime = ref("")
 const maskSensitive = ref(false)
-const copied = ref(false)
+const copiedLink = ref(false)
+const copiedText = ref(false)
+const resetConfirmOpen = ref(false)
 const customToken = ref("")
 const savedToken = ref("")
 const shareBase = `${window.location.origin}/share/`
@@ -50,9 +55,18 @@ const statusText = computed(() => {
   if (!config.value.expire_time) return "公开链接永久有效"
   return `有效至 ${new Date(config.value.expire_time).toLocaleString("zh-CN", { hour12: false })}`
 })
+const submitLabel = computed(() => {
+  if (saving.value) return "保存中..."
+  if (enabled.value) return config.value?.enabled ? "保存设置" : "保存并开启"
+  return config.value?.enabled ? "关闭分享" : "保存设置"
+})
 
 function toDatetimeLocal(value?: string | null) {
-  return value ? value.slice(0, 16) : ""
+  if (!value) return ""
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value.slice(0, 16)
+  const pad = (num: number) => String(num).padStart(2, "0")
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
 async function loadSettings() {
@@ -83,14 +97,19 @@ function resolvedExpireTime() {
   if (!enabled.value || expiryMode.value === "permanent") return null
   if (expiryMode.value === "custom") {
     if (!customExpireTime.value) throw new Error("请选择分享过期时间")
-    return new Date(customExpireTime.value).toISOString()
+    const date = new Date(customExpireTime.value)
+    if (Number.isNaN(date.getTime())) throw new Error("分享过期时间格式无效，请重新选择")
+    return date.toISOString()
   }
+  const days = Number(expiryMode.value)
   const date = new Date()
-  date.setDate(date.getDate() + Number(expiryMode.value))
+  date.setDate(date.getDate() + (Number.isFinite(days) ? days : 7))
+  if (Number.isNaN(date.getTime())) throw new Error("分享过期时间无效")
   return date.toISOString()
 }
 
 async function saveSettings(regenerateToken = false) {
+  const wasEnabled = Boolean(config.value?.enabled)
   saving.value = true
   try {
     const nextToken = customToken.value.trim()
@@ -104,7 +123,17 @@ async function saveSettings(regenerateToken = false) {
     })
     customToken.value = config.value.token || ""
     savedToken.value = config.value.token || ""
-    showGlobalToast(regenerateToken ? "分享链接已重新生成" : enabled.value ? "分享已开启" : "分享已关闭")
+    if (config.value.expire_time) {
+      customExpireTime.value = toDatetimeLocal(config.value.expire_time)
+    }
+    resetConfirmOpen.value = false
+    if (regenerateToken) {
+      showGlobalToast("分享链接已重新生成")
+    } else if (enabled.value) {
+      showGlobalToast(wasEnabled ? "分享设置已保存" : "分享已开启")
+    } else {
+      showGlobalToast(wasEnabled ? "分享已关闭" : "分享设置已保存")
+    }
   } catch (error: unknown) {
     showGlobalToast(errorMessage(error, "分享设置保存失败"), "error")
   } finally {
@@ -112,14 +141,32 @@ async function saveSettings(regenerateToken = false) {
   }
 }
 
-async function copyShare() {
+async function copyLink() {
+  if (!shareLink.value) return
+  try {
+    await navigator.clipboard.writeText(shareLink.value)
+    copiedLink.value = true
+    showGlobalToast("分享链接已复制")
+    window.setTimeout(() => {
+      copiedLink.value = false
+    }, 1800)
+  } catch {
+    showGlobalToast("复制失败，请手动复制链接", "error")
+  }
+}
+
+async function copyShareText() {
   if (!shareText.value) return
-  await navigator.clipboard.writeText(shareText.value)
-  copied.value = true
-  showGlobalToast("分享内容已复制")
-  window.setTimeout(() => {
-    copied.value = false
-  }, 1800)
+  try {
+    await navigator.clipboard.writeText(shareText.value)
+    copiedText.value = true
+    showGlobalToast("推荐话术已复制")
+    window.setTimeout(() => {
+      copiedText.value = false
+    }, 1800)
+  } catch {
+    showGlobalToast("复制失败，请稍后重试", "error")
+  }
 }
 
 function openSharePage() {
@@ -137,6 +184,7 @@ watch(
 
 <template>
   <AppDialog
+    v-bind="$attrs"
     :open="open"
     title="分享简历"
     description="只有持有有效链接的人可以查看，无法编辑。"
@@ -163,6 +211,7 @@ watch(
                 type="button"
                 role="switch"
                 :aria-checked="enabled"
+                aria-label="开启公开分享"
                 class="relative h-7 w-12 shrink-0 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900 focus-visible:ring-offset-2"
                 :class="enabled ? 'bg-zinc-900' : 'bg-zinc-300'"
                 @click="enabled = !enabled"
@@ -177,6 +226,7 @@ watch(
             <div
               class="flex items-center justify-between gap-4 rounded-2xl border border-zinc-200 px-4 py-3.5 transition-opacity"
               :class="{ 'pointer-events-none opacity-45': !enabled }"
+              :inert="!enabled"
             >
               <span class="min-w-0">
                 <span class="block text-sm font-semibold text-zinc-900">敏感信息脱敏</span>
@@ -186,9 +236,11 @@ watch(
                 type="button"
                 role="switch"
                 :aria-checked="maskSensitive"
+                aria-label="敏感信息脱敏"
+                :disabled="!enabled"
                 class="relative h-7 w-12 shrink-0 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900 focus-visible:ring-offset-2"
                 :class="maskSensitive ? 'bg-zinc-900' : 'bg-zinc-300'"
-                @click="maskSensitive = !maskSensitive"
+                @click="enabled && (maskSensitive = !maskSensitive)"
               >
                 <span
                   class="absolute left-0 top-1 h-5 w-5 rounded-full bg-white transition-transform"
@@ -197,26 +249,28 @@ watch(
               </button>
             </div>
 
-            <div :class="{ 'pointer-events-none opacity-45': !enabled }">
+            <div :class="{ 'pointer-events-none opacity-45': !enabled }" :inert="!enabled">
               <label class="text-sm font-medium text-zinc-700">分享有效期</label>
               <div class="mt-2 grid gap-3 sm:grid-cols-2">
                 <Select
                   v-model="expiryMode"
                   :options="expiryOptions"
+                  :disabled="!enabled"
                   placeholder="选择分享有效期"
-                  class="!h-11 !rounded-xl border-zinc-200 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 text-sm"
+                  class="!h-11 !rounded-lg border-zinc-200 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 text-sm"
                 />
                 <DateTimePicker v-if="expiryMode === 'custom'" v-model="customExpireTime" placeholder="选择截至时间" />
-                <div v-else class="flex h-11 items-center gap-2 rounded-xl border border-zinc-100 bg-zinc-50 px-3 text-xs text-zinc-500"><Clock3 class="h-4 w-4 shrink-0" /><span class="truncate">{{ expiryMode === "permanent" ? "链接不会自动过期" : `保存后 ${expiryMode} 天失效` }}</span></div>
+                <div v-else class="flex h-11 items-center gap-2 rounded-lg border border-zinc-100 bg-zinc-50 px-3 text-xs text-zinc-500"><Clock3 class="h-4 w-4 shrink-0" /><span class="truncate">{{ expiryMode === "permanent" ? "链接不会自动过期" : `保存后 ${expiryMode} 天失效` }}</span></div>
               </div>
             </div>
 
-            <div :class="{ 'pointer-events-none opacity-45': !enabled }">
+            <div :class="{ 'pointer-events-none opacity-45': !enabled }" :inert="!enabled">
               <label class="text-sm font-medium text-zinc-700">自定义分享链接</label>
-              <div class="mt-2 flex min-w-0 items-center rounded-xl border border-zinc-200 bg-white px-3 py-2.5 focus-within:border-zinc-900 focus-within:ring-1 focus-within:ring-zinc-900">
+              <div class="mt-2 flex min-w-0 items-center rounded-lg border border-zinc-200 bg-white px-3 py-2.5 focus-within:border-zinc-900 focus-within:ring-1 focus-within:ring-zinc-900">
                 <span class="max-w-[55%] shrink-0 truncate text-xs text-zinc-400">{{ shareBase }}</span>
                 <input
                   v-model.trim="customToken"
+                  :disabled="!enabled"
                   maxlength="64"
                   placeholder="your-resume"
                   class="min-w-0 flex-1 bg-transparent text-xs text-zinc-700 outline-none"
@@ -228,13 +282,21 @@ watch(
             <div v-if="config?.token && config.enabled" class="space-y-3 rounded-2xl border border-blue-100 bg-blue-50/40 p-4">
               <div class="flex items-center justify-between gap-3">
                 <span class="text-xs font-medium" :class="config.active ? 'text-emerald-700' : 'text-amber-700'">{{ statusText }}</span>
-                <button class="inline-flex items-center gap-1 text-xs font-medium text-zinc-500 hover:text-zinc-900" :disabled="saving" @click="saveSettings(true)"><RefreshCw class="h-3.5 w-3.5" />重置链接</button>
+                <button type="button" class="inline-flex items-center gap-1 text-xs font-medium text-zinc-500 hover:text-zinc-900" :disabled="saving" @click="resetConfirmOpen = true"><RefreshCw class="h-3.5 w-3.5" />重置链接</button>
               </div>
-              <div class="flex items-center gap-2 rounded-xl border border-blue-100 bg-white px-3 py-2.5">
+              <div class="flex items-center gap-2 rounded-lg border border-blue-100 bg-white px-3 py-2.5">
                 <input :value="shareLink" readonly class="min-w-0 flex-1 bg-transparent text-xs text-zinc-600 outline-none" />
-                <button class="shrink-0 text-zinc-500 hover:text-zinc-900" aria-label="复制分享内容" @click="copyShare"><Check v-if="copied" class="h-4 w-4 text-emerald-600" /><Copy v-else class="h-4 w-4" /></button>
+                <button type="button" class="shrink-0 text-zinc-500 hover:text-zinc-900" title="仅复制链接" aria-label="复制分享链接" @click="copyLink">
+                  <Check v-if="copiedLink" class="h-4 w-4 text-emerald-600" />
+                  <Copy v-else class="h-4 w-4" />
+                </button>
               </div>
-              <div class="flex justify-end">
+              <div class="flex flex-wrap items-center justify-end gap-2">
+                <Button variant="outline" size="sm" class="h-9 bg-white" @click="copyShareText">
+                  <Check v-if="copiedText" class="h-4 w-4 shrink-0 text-emerald-600" />
+                  <MessageSquareText v-else class="h-4 w-4 shrink-0" />
+                  {{ copiedText ? "已复制话术" : "复制推荐话术" }}
+                </Button>
                 <Button variant="outline" size="sm" class="h-9 bg-white" @click="openSharePage"><ExternalLink class="h-4 w-4 shrink-0" />查看分享页</Button>
               </div>
             </div>
@@ -242,7 +304,17 @@ watch(
 
     <template v-if="!loading" #footer>
       <Button variant="outline" class="h-10 px-5 text-xs sm:text-sm" @click="$emit('update:open', false)">取消</Button>
-      <Button class="h-10 px-5 text-xs sm:text-sm" :disabled="saving" @click="saveSettings(false)">{{ saving ? "保存中..." : enabled ? "保存并开启" : "关闭分享" }}</Button>
+      <Button class="h-10 px-5 text-xs sm:text-sm" :disabled="saving" @click="saveSettings(false)">{{ submitLabel }}</Button>
     </template>
   </AppDialog>
+
+  <ConfirmDialog
+    :open="resetConfirmOpen"
+    title="重置公开分享链接？"
+    description="重置后将生成新链接，原链接会立即失效，之前发给面试官或 HR 的链接将无法继续访问。"
+    confirm-text="确认重置"
+    :destructive="true"
+    @update:open="(value) => (resetConfirmOpen = value)"
+    @confirm="saveSettings(true)"
+  />
 </template>

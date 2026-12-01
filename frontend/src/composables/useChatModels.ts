@@ -15,12 +15,35 @@ import { listUserAiModelsApi, type UserAiCredential } from "@/api/userAi"
  */
 const STORAGE_KEY = "vitaflow_chat_model_id"
 
+/** 用户在「模型与技能」里显式把某个自带模型设为默认时，同步更新本地记忆，回到编辑器即刻生效。 */
+export function syncPreferredUserModel(modelId: number | null) {
+  try {
+    if (modelId && modelId > 0) localStorage.setItem(STORAGE_KEY, `u:${modelId}`)
+    else localStorage.removeItem(STORAGE_KEY)
+  } catch {
+    // 忽略存储受限环境
+  }
+}
+
 export interface ChatModelChoice {
   value: string
   label: string
   icon?: "image" | "text" | ""
   price?: string
   meta?: string
+}
+
+/** 将平台模型的单次/百万 token 费率拼成下拉辅助行，便于发送前知情选择。 */
+export function formatPlatformModelPrice(model: AiChatModelOption): string {
+  const call = model.points_per_call
+  const inputRate = model.points_per_million_input_tokens
+  const outputRate = model.points_per_million_output_tokens
+  if (call == null && inputRate == null && outputRate == null) return ""
+  const parts: string[] = []
+  if (call != null) parts.push(`${call}点/次`)
+  if (inputRate != null) parts.push(`输入${inputRate}/百万`)
+  if (outputRate != null) parts.push(`输出${outputRate}/百万`)
+  return `${model.uses_default_pricing ? "默认 " : ""}${parts.join(" · ")}`
 }
 
 function readStoredModelKey(): string | null {
@@ -48,13 +71,13 @@ export function useChatModels() {
       value: `p:${model.id}`,
       label: model.name,
       icon: (model.supports_multimodal ? "image" : "text") as "image" | "text",
-      price: "",
+      price: formatPlatformModelPrice(model),
     })),
     ...enabledUserModels.value.map((model) => ({
       value: `u:${model.id}`,
       label: `${model.provider_label} · ${model.model}`,
       icon: (model.supports_image ? "image" : "text") as "image" | "text",
-      price: "",
+      price: "0 点（使用自带密钥）",
       meta: "自带",
     })),
   ])
@@ -94,10 +117,41 @@ export function useChatModels() {
     }
   })
 
+  /** 按当前可用选项收敛选中项；刷新自带模型时重新读取本地记忆，防止偏好变更或模型停用后停留在失效项。 */
+  function reconcileSelection(preferStored = false) {
+    const choices = modelChoices.value
+    const storedKey = preferStored ? readStoredModelKey() : null
+    if (storedKey && choices.some((item) => item.value === storedKey)) {
+      selectedKey.value = storedKey
+      return
+    }
+    const currentKey = selectedKey.value
+    if (!loaded.value && currentKey?.startsWith("p:")) return
+    if (!choices.length) {
+      selectedKey.value = null
+      return
+    }
+    if (currentKey && choices.some((item) => item.value === currentKey)) {
+      return
+    }
+    // 有启用的自带模型时优先用它的默认项，否则回落到平台默认模型。
+    const models = chatModels.value
+    const byokDefault = enabledUserModels.value.find((item) => item.is_default) || enabledUserModels.value[0]
+    const defaultId = capability.value?.default_chat_model_id
+    selectedKey.value = byokDefault
+      ? `u:${byokDefault.id}`
+      : defaultId && models.some((item) => item.id === defaultId)
+        ? `p:${defaultId}`
+        : models.length
+          ? `p:${models[0].id}`
+          : null
+  }
+
   /** 只刷新自带模型列表（平台能力没变），用于回到编辑器时同步设置页的改动。 */
   async function refreshUserModels() {
     try {
       userModels.value = (await listUserAiModelsApi()).items || []
+      reconcileSelection(true)
     } catch {
       // 设置接口不可用不影响平台模型对话
     }
@@ -115,23 +169,8 @@ export function useChatModels() {
       ])
       capability.value = result
       userModels.value = modelList?.items || []
-      const models = result?.chat_models || []
-      const choices = modelChoices.value
-      const currentKey = selectedKey.value
-      if (!choices.length) {
-        selectedKey.value = null
-      } else if (!currentKey || !choices.some((item) => item.value === currentKey)) {
-        // 有启用的自带模型时优先用它的默认项，否则回落到平台默认模型。
-        const byokDefault = enabledUserModels.value.find((item) => item.is_default) || enabledUserModels.value[0]
-        const defaultId = result?.default_chat_model_id
-        selectedKey.value = byokDefault
-          ? `u:${byokDefault.id}`
-          : defaultId && models.some((item) => item.id === defaultId)
-            ? `p:${defaultId}`
-            : models.length
-              ? `p:${models[0].id}`
-              : null
-      }
+      loaded.value = true
+      reconcileSelection()
     } catch {
       capability.value = null
     } finally {

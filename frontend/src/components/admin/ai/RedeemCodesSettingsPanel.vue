@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { Copy, Download, Eye, EyeOff, Pencil, Plus, Settings2, Ticket, Trash2, Upload, X } from "lucide-vue-next"
+import { Copy, Download, Eye, EyeOff, Pencil, Plus, Settings2, Ticket, Trash2, Upload } from "lucide-vue-next"
+import AppDialog from "@/components/ui/dialog/AppDialog.vue"
+import ConfirmDialog from "@/components/ui/dialog/ConfirmDialog.vue"
 import Button from "@/components/ui/button/Button.vue"
 import Select from "@/components/ui/select/Select.vue"
 import Textarea from "@/components/ui/textarea/Textarea.vue"
@@ -95,15 +97,15 @@ defineEmits<{
       <div class="grid shrink-0 gap-2 sm:grid-cols-[140px_150px_220px_auto] sm:items-end">
         <div class="flex flex-col gap-1.5">
           <label class="text-xs font-medium text-zinc-500">状态</label>
-          <Select v-model="codeFilters.status" :options="codeStatusOptions" class="h-10 w-full rounded-xl" @change="$emit('load', 1)" />
+          <Select v-model="codeFilters.status" :options="codeStatusOptions" class="h-10 w-full rounded-lg" @change="$emit('load', 1)" />
         </div>
         <div class="flex flex-col gap-1.5">
           <label class="text-xs font-medium text-zinc-500">点数</label>
-          <input v-model="codeFilters.points" type="number" min="1" inputmode="numeric" class="block h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm text-zinc-800 outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" placeholder="全部点数" @keyup.enter="$emit('load', 1)" />
+          <input v-model="codeFilters.points" type="number" min="1" inputmode="numeric" class="block h-10 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm text-zinc-800 outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" placeholder="全部点数" @keyup.enter="$emit('load', 1)" />
         </div>
         <div class="flex flex-col gap-1.5">
           <label class="text-xs font-medium text-zinc-500">兑换码</label>
-          <input v-model="codeFilters.keyword" class="block h-10 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm text-zinc-800 outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" placeholder="输入兑换码搜索" @keyup.enter="$emit('load', 1)" />
+          <input v-model="codeFilters.keyword" class="block h-10 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm text-zinc-800 outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" placeholder="输入兑换码搜索" @keyup.enter="$emit('load', 1)" />
         </div>
         <div class="flex shrink-0 gap-2">
           <Button variant="outline" size="sm" class="h-10 shrink-0 whitespace-nowrap" @click="$emit('load', 1)">筛选</Button>
@@ -163,124 +165,99 @@ defineEmits<{
       />
     </article>
 
-    <div v-if="showGenerateModal" class="fixed inset-0 z-modal flex items-center justify-center bg-wb-scrim/50 p-4 backdrop-blur-sm transition duration-150">
-      <div class="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-6 shadow-wb-popup">
-        <div class="mb-5 flex items-center justify-between">
-          <h3 class="font-semibold text-zinc-900">生成兑换码</h3>
-          <button class="rounded-full p-1 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-600" @click="showGenerateModal = false"><X class="h-5 w-5" /></button>
-        </div>
-        <div class="grid gap-4">
-          <label class="space-y-1.5 text-sm font-medium text-zinc-700">自定义兑换码<Textarea v-model="redeemForm.custom_codes" :rows="3" placeholder="可选，每行一个。填写后将按这里的兑换码创建，忽略生成数量。" /></label>
-          <div class="grid gap-4 sm:grid-cols-4">
-            <label class="space-y-1.5 text-sm font-medium text-zinc-700">生成数量<input v-model.number="redeemForm.count" type="number" min="1" max="500" :disabled="Boolean(redeemForm.custom_codes.trim())" class="block h-10 w-full rounded-xl border border-zinc-200 bg-white px-3.5 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 disabled:bg-zinc-50 disabled:text-zinc-400" /></label>
-            <label class="space-y-1.5 text-sm font-medium text-zinc-700">每个码点数<input v-model.number="redeemForm.points" type="number" min="0.01" step="0.01" class="block h-10 w-full rounded-xl border border-zinc-200 bg-white px-3.5 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" /></label>
-            <label class="space-y-1.5 text-sm font-medium text-zinc-700">每次兑换价格<input v-model.number="redeemForm.price" type="number" min="0" step="0.01" class="block h-10 w-full rounded-xl border border-zinc-200 bg-white px-3.5 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" /></label>
-            <label class="space-y-1.5 text-sm font-medium text-zinc-700">可兑换人数<input v-model.number="redeemForm.total_count" type="number" min="1" class="block h-10 w-full rounded-xl border border-zinc-200 bg-white px-3.5 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" /></label>
-          </div>
-          <div class="grid gap-4 sm:grid-cols-2">
-            <label class="space-y-1.5 text-sm font-medium text-zinc-700">过期时间<input v-model="redeemForm.expire_time" type="datetime-local" class="block h-10 w-full rounded-xl border border-zinc-200 bg-white px-3.5 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" /></label>
-            <label class="space-y-1.5 text-sm font-medium text-zinc-700">备注<input v-model="redeemForm.note" class="block h-10 w-full rounded-xl border border-zinc-200 bg-white px-3.5 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" placeholder="例如：内测用户赠送" /></label>
-          </div>
-          <label class="flex cursor-pointer items-center justify-between rounded-xl border border-zinc-200/80 bg-zinc-50/50 px-4 py-3 text-sm text-zinc-700 transition-colors hover:bg-wb-hover">
-            <div><span class="font-medium text-zinc-900">同一 IP 只能兑换一次</span></div>
-            <input v-model="redeemForm.ip_once" type="checkbox" class="h-4 w-4 cursor-pointer rounded border-zinc-300 text-zinc-900 focus:ring-zinc-900" />
-          </label>
-          <Button class="mt-2 h-11 w-full rounded-xl" :disabled="generatingCodes" @click="$emit('generateCodes')"><Ticket class="h-4 w-4 shrink-0" />{{ generatingCodes ? "生成中..." : "立即生成兑换码" }}</Button>
-        </div>
+    <AppDialog v-model:open="showGenerateModal" title="生成兑换码" max-width-class="max-w-xl" body-class="grid gap-4 overflow-y-auto p-6">
+      <label class="space-y-1.5 text-sm font-medium text-zinc-700">自定义兑换码<Textarea v-model="redeemForm.custom_codes" :rows="3" placeholder="可选，每行一个。填写后将按这里的兑换码创建，忽略生成数量。" /></label>
+      <div class="grid gap-4 sm:grid-cols-4">
+        <label class="space-y-1.5 text-sm font-medium text-zinc-700">生成数量<input v-model.number="redeemForm.count" type="number" min="1" max="500" :disabled="Boolean(redeemForm.custom_codes.trim())" class="block h-10 w-full rounded-lg border border-zinc-200 bg-white px-3.5 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 disabled:bg-zinc-50 disabled:text-zinc-400" /></label>
+        <label class="space-y-1.5 text-sm font-medium text-zinc-700">每个码点数<input v-model.number="redeemForm.points" type="number" min="0.01" step="0.01" class="block h-10 w-full rounded-lg border border-zinc-200 bg-white px-3.5 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" /></label>
+        <label class="space-y-1.5 text-sm font-medium text-zinc-700">每次兑换价格<input v-model.number="redeemForm.price" type="number" min="0" step="0.01" class="block h-10 w-full rounded-lg border border-zinc-200 bg-white px-3.5 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" /></label>
+        <label class="space-y-1.5 text-sm font-medium text-zinc-700">可兑换人数<input v-model.number="redeemForm.total_count" type="number" min="1" class="block h-10 w-full rounded-lg border border-zinc-200 bg-white px-3.5 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" /></label>
       </div>
-    </div>
+      <div class="grid gap-4 sm:grid-cols-2">
+        <label class="space-y-1.5 text-sm font-medium text-zinc-700">过期时间<input v-model="redeemForm.expire_time" type="datetime-local" class="block h-10 w-full rounded-lg border border-zinc-200 bg-white px-3.5 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" /></label>
+        <label class="space-y-1.5 text-sm font-medium text-zinc-700">备注<input v-model="redeemForm.note" class="block h-10 w-full rounded-lg border border-zinc-200 bg-white px-3.5 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" placeholder="例如：内测用户赠送" /></label>
+      </div>
+      <label class="flex cursor-pointer items-center justify-between rounded-lg border border-zinc-200/80 bg-zinc-50/50 px-4 py-3 text-sm text-zinc-700 transition-colors hover:bg-wb-hover">
+        <div><span class="font-medium text-zinc-900">同一 IP 只能兑换一次</span></div>
+        <input v-model="redeemForm.ip_once" type="checkbox" class="h-4 w-4 cursor-pointer rounded border-zinc-300 text-zinc-900 focus:ring-zinc-900" />
+      </label>
+      <template #footer>
+        <div class="flex w-full justify-end gap-3">
+          <Button variant="outline" class="h-10 px-5" @click="showGenerateModal = false">取消</Button>
+          <Button class="h-10 px-5" :disabled="generatingCodes" @click="$emit('generateCodes')"><Ticket class="h-4 w-4 shrink-0" />{{ generatingCodes ? "生成中..." : "立即生成兑换码" }}</Button>
+        </div>
+      </template>
+    </AppDialog>
 
-    <div v-if="showImportModal" class="fixed inset-0 z-modal flex items-center justify-center bg-wb-scrim/50 p-4 backdrop-blur-sm transition duration-150">
-      <div class="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-6 shadow-wb-popup">
-        <div class="mb-5 flex items-center justify-between">
-          <div>
-            <h3 class="font-semibold text-zinc-900">导入兑换码</h3>
-            <p class="mt-1 text-xs text-zinc-400">每行一个，重复的码自动跳过</p>
-          </div>
-          <button class="rounded-full p-1 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-600" @click="showImportModal = false"><X class="h-5 w-5" /></button>
-        </div>
-        <div class="grid gap-4">
-          <Textarea v-model="importText" :rows="8" :max-height="260" placeholder="FLOW-XXXX-XXXX&#10;FLOW-YYYY-YYYY" />
-          <div class="grid gap-4 sm:grid-cols-4">
-            <label class="space-y-1.5 text-sm font-medium text-zinc-700">每个码点数<input v-model.number="importForm.points" type="number" min="0.01" step="0.01" class="block h-11 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" /></label>
-            <label class="space-y-1.5 text-sm font-medium text-zinc-700">每次兑换价格<input v-model.number="importForm.price" type="number" min="0" step="0.01" class="block h-11 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" /></label>
-            <label class="space-y-1.5 text-sm font-medium text-zinc-700">可兑换人数<input v-model.number="importForm.total_count" type="number" min="1" class="block h-11 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" /></label>
-            <label class="space-y-1.5 text-sm font-medium text-zinc-700">过期时间<input v-model="importForm.expire_time" type="datetime-local" class="block h-11 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" /></label>
-          </div>
-          <label class="flex items-center gap-3 rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-3 text-sm text-zinc-700"><input v-model="importForm.ip_once" type="checkbox" class="h-4 w-4 rounded border-zinc-300 text-zinc-900 focus:ring-zinc-900" /><span class="font-medium text-zinc-900">同一 IP 只能兑换一次</span></label>
-          <label class="space-y-1.5 text-sm font-medium text-zinc-700">备注<input v-model="importForm.note" class="block h-11 w-full rounded-xl border border-zinc-200 bg-white px-3 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" placeholder="例如：线下活动导入" /></label>
-          <Button class="mt-2 h-11 rounded-xl" :disabled="importingCodes" @click="$emit('importCodes')"><Upload class="h-4 w-4 shrink-0" />{{ importingCodes ? "导入中" : "确认导入" }}</Button>
-        </div>
+    <AppDialog v-model:open="showImportModal" title="导入兑换码" description="每行一个，重复的码自动跳过" max-width-class="max-w-xl" body-class="grid gap-4 overflow-y-auto p-6">
+      <Textarea v-model="importText" :rows="8" :max-height="260" placeholder="FLOW-XXXX-XXXX&#10;FLOW-YYYY-YYYY" />
+      <div class="grid gap-4 sm:grid-cols-4">
+        <label class="space-y-1.5 text-sm font-medium text-zinc-700">每个码点数<input v-model.number="importForm.points" type="number" min="0.01" step="0.01" class="block h-10 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" /></label>
+        <label class="space-y-1.5 text-sm font-medium text-zinc-700">每次兑换价格<input v-model.number="importForm.price" type="number" min="0" step="0.01" class="block h-10 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" /></label>
+        <label class="space-y-1.5 text-sm font-medium text-zinc-700">可兑换人数<input v-model.number="importForm.total_count" type="number" min="1" class="block h-10 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" /></label>
+        <label class="space-y-1.5 text-sm font-medium text-zinc-700">过期时间<input v-model="importForm.expire_time" type="datetime-local" class="block h-10 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" /></label>
       </div>
-    </div>
+      <label class="flex items-center gap-3 rounded-lg border border-zinc-200 bg-zinc-50 px-3.5 py-3 text-sm text-zinc-700"><input v-model="importForm.ip_once" type="checkbox" class="h-4 w-4 rounded border-zinc-300 text-zinc-900 focus:ring-zinc-900" /><span class="font-medium text-zinc-900">同一 IP 只能兑换一次</span></label>
+      <label class="space-y-1.5 text-sm font-medium text-zinc-700">备注<input v-model="importForm.note" class="block h-10 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" placeholder="例如：线下活动导入" /></label>
+      <template #footer>
+        <div class="flex w-full justify-end gap-3">
+          <Button variant="outline" class="h-10 px-5" @click="showImportModal = false">取消</Button>
+          <Button class="h-10 px-5" :disabled="importingCodes" @click="$emit('importCodes')"><Upload class="h-4 w-4 shrink-0" />{{ importingCodes ? "导入中" : "确认导入" }}</Button>
+        </div>
+      </template>
+    </AppDialog>
 
-    <div v-if="showBatchPriceModal" class="fixed inset-0 z-modal flex items-center justify-center bg-wb-scrim/50 p-4 backdrop-blur-sm transition duration-150">
-      <div class="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-wb-popup">
-        <div class="mb-5 flex items-start justify-between gap-4">
-          <div>
-            <h3 class="font-semibold text-zinc-900">批量设置价格</h3>
-            <p class="mt-1 text-xs text-zinc-500">改价会同步到首页收入统计</p>
-          </div>
-          <button class="rounded-full p-1 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-600" @click="showBatchPriceModal = false"><X class="h-5 w-5" /></button>
+    <AppDialog v-model:open="showBatchPriceModal" title="批量设置价格" description="改价会同步到首页收入统计" max-width-class="max-w-md" body-class="grid gap-4 overflow-y-auto p-6">
+      <label class="space-y-1.5 text-sm font-medium text-zinc-700">匹配方式<Select v-model="batchPriceForm.match_type" :options="batchPriceMatchOptions" class="h-10 w-full rounded-lg" /></label>
+      <label class="space-y-1.5 text-sm font-medium text-zinc-700">{{ batchPriceForm.match_type === "batch_no" ? "批次 ID" : "备注" }}<input v-model="batchPriceForm.keyword" maxlength="2000" class="block h-10 w-full rounded-lg border border-zinc-200 bg-white px-3.5 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" :placeholder="batchPriceForm.match_type === 'batch_no' ? '例如：FP20260629120000' : '例如：线下活动导入'" /></label>
+      <label class="space-y-1.5 text-sm font-medium text-zinc-700">统一价格<input v-model.number="batchPriceForm.price" type="number" min="0" step="0.01" class="block h-10 w-full rounded-lg border border-zinc-200 bg-white px-3.5 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" /></label>
+      <template #footer>
+        <div class="flex w-full justify-end gap-3">
+          <Button variant="outline" class="h-10 px-5" @click="showBatchPriceModal = false">取消</Button>
+          <Button class="h-10 px-5" :disabled="savingBatchPrice" @click="$emit('saveBatchPrice')">{{ savingBatchPrice ? "保存中..." : "保存价格" }}</Button>
         </div>
-        <div class="grid gap-4">
-          <label class="space-y-1.5 text-sm font-medium text-zinc-700">匹配方式<Select v-model="batchPriceForm.match_type" :options="batchPriceMatchOptions" class="h-11 w-full rounded-xl" /></label>
-          <label class="space-y-1.5 text-sm font-medium text-zinc-700">{{ batchPriceForm.match_type === "batch_no" ? "批次 ID" : "备注" }}<input v-model="batchPriceForm.keyword" maxlength="2000" class="block h-11 w-full rounded-xl border border-zinc-200 bg-white px-3.5 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" :placeholder="batchPriceForm.match_type === 'batch_no' ? '例如：FP20260629120000' : '例如：线下活动导入'" /></label>
-          <label class="space-y-1.5 text-sm font-medium text-zinc-700">统一价格<input v-model.number="batchPriceForm.price" type="number" min="0" step="0.01" class="block h-11 w-full rounded-xl border border-zinc-200 bg-white px-3.5 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" /></label>
-          <div class="flex justify-end gap-3 pt-1">
-            <Button variant="outline" class="h-10 px-5" @click="showBatchPriceModal = false">取消</Button>
-            <Button class="h-10 px-5" :disabled="savingBatchPrice" @click="$emit('saveBatchPrice')">{{ savingBatchPrice ? "保存中..." : "保存价格" }}</Button>
-          </div>
-        </div>
-      </div>
-    </div>
+      </template>
+    </AppDialog>
 
-    <div v-if="editingCode" class="fixed inset-0 z-modal flex items-center justify-center bg-wb-scrim/50 p-4 backdrop-blur-sm">
-      <div class="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-6 shadow-wb-popup">
-        <div class="mb-5 flex items-start justify-between gap-4">
-          <div>
-            <h3 class="font-semibold text-zinc-900">编辑兑换码</h3>
-            <p class="mt-1 text-xs text-zinc-500">{{ editingCode.used_count > 0 ? "已有兑换记录，码值不可修改；新点数仅对后续兑换生效，价格会同步收入统计。" : "修改后立即生效。" }}</p>
-          </div>
-          <button class="rounded-full p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700" @click="editingCode = null"><X class="h-5 w-5" /></button>
+    <AppDialog
+      :open="Boolean(editingCode)"
+      title="编辑兑换码"
+      :description="editingCode && editingCode.used_count > 0 ? '已有兑换记录，码值不可修改；新点数仅对后续兑换生效，价格会同步收入统计。' : '修改后立即生效。'"
+      max-width-class="max-w-xl"
+      body-class="grid gap-4 overflow-y-auto p-6"
+      @update:open="(val) => { if (!val) editingCode = null }"
+    >
+      <template v-if="editingCode">
+        <label class="space-y-1.5 text-sm font-medium text-zinc-700">兑换码<input v-model="editCodeForm.code" :disabled="editingCode.used_count > 0" maxlength="64" class="block h-10 w-full rounded-lg border border-zinc-200 px-3.5 text-sm outline-none focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 disabled:bg-zinc-50 disabled:text-zinc-400" /></label>
+        <div class="grid gap-4 sm:grid-cols-4">
+          <label class="space-y-1.5 text-sm font-medium text-zinc-700">兑换点数<input v-model.number="editCodeForm.points" type="number" min="0.01" step="0.01" class="block h-10 w-full rounded-lg border border-zinc-200 px-3.5 text-sm outline-none focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" /></label>
+          <label class="space-y-1.5 text-sm font-medium text-zinc-700">兑换价格<input v-model.number="editCodeForm.price" type="number" min="0" step="0.01" class="block h-10 w-full rounded-lg border border-zinc-200 px-3.5 text-sm outline-none focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" /></label>
+          <label class="space-y-1.5 text-sm font-medium text-zinc-700">可兑换人数<input v-model.number="editCodeForm.total_count" type="number" :min="Math.max(1, editingCode.used_count)" class="block h-10 w-full rounded-lg border border-zinc-200 px-3.5 text-sm outline-none focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" /></label>
+          <label class="space-y-1.5 text-sm font-medium text-zinc-700">状态<Select v-model="editCodeForm.status" :options="[{ label: '可用', value: 'active' }, { label: '已下架', value: 'disabled' }]" class="h-10 w-full rounded-lg" /></label>
         </div>
-        <div class="grid gap-4">
-          <label class="space-y-1.5 text-sm font-medium text-zinc-700">兑换码<input v-model="editCodeForm.code" :disabled="editingCode.used_count > 0" maxlength="64" class="block h-11 w-full rounded-xl border border-zinc-200 px-3.5 text-sm outline-none focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 disabled:bg-zinc-50 disabled:text-zinc-400" /></label>
-          <div class="grid gap-4 sm:grid-cols-4">
-            <label class="space-y-1.5 text-sm font-medium text-zinc-700">兑换点数<input v-model.number="editCodeForm.points" type="number" min="0.01" step="0.01" class="block h-11 w-full rounded-xl border border-zinc-200 px-3.5 text-sm outline-none focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" /></label>
-            <label class="space-y-1.5 text-sm font-medium text-zinc-700">兑换价格<input v-model.number="editCodeForm.price" type="number" min="0" step="0.01" class="block h-11 w-full rounded-xl border border-zinc-200 px-3.5 text-sm outline-none focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" /></label>
-            <label class="space-y-1.5 text-sm font-medium text-zinc-700">可兑换人数<input v-model.number="editCodeForm.total_count" type="number" :min="Math.max(1, editingCode.used_count)" class="block h-11 w-full rounded-xl border border-zinc-200 px-3.5 text-sm outline-none focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" /></label>
-            <label class="space-y-1.5 text-sm font-medium text-zinc-700">状态<Select v-model="editCodeForm.status" :options="[{ label: '可用', value: 'active' }, { label: '已下架', value: 'disabled' }]" class="h-11 w-full rounded-xl" /></label>
-          </div>
-          <label class="space-y-1.5 text-sm font-medium text-zinc-700">过期时间<input v-model="editCodeForm.expire_time" type="datetime-local" class="block h-11 w-full rounded-xl border border-zinc-200 px-3.5 text-sm outline-none focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" /></label>
-          <label class="space-y-1.5 text-sm font-medium text-zinc-700">备注<input v-model="editCodeForm.note" maxlength="2000" class="block h-11 w-full rounded-xl border border-zinc-200 px-3.5 text-sm outline-none focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" placeholder="可选" /></label>
-          <label class="flex cursor-pointer items-center justify-between rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm">
-            <span class="font-medium text-zinc-900">同一 IP 只能兑换一次</span>
-            <input v-model="editCodeForm.ip_once" type="checkbox" class="h-4 w-4 rounded border-zinc-300 text-zinc-900 focus:ring-zinc-900" />
-          </label>
-          <div class="flex justify-end gap-3 pt-1">
-            <Button variant="outline" class="h-10 px-5" @click="editingCode = null">取消</Button>
-            <Button class="h-10 px-5" :disabled="savingCode" @click="$emit('saveCode')">{{ savingCode ? "保存中..." : "保存修改" }}</Button>
-          </div>
+        <label class="space-y-1.5 text-sm font-medium text-zinc-700">过期时间<input v-model="editCodeForm.expire_time" type="datetime-local" class="block h-10 w-full rounded-lg border border-zinc-200 px-3.5 text-sm outline-none focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" /></label>
+        <label class="space-y-1.5 text-sm font-medium text-zinc-700">备注<input v-model="editCodeForm.note" maxlength="2000" class="block h-10 w-full rounded-lg border border-zinc-200 px-3.5 text-sm outline-none focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" placeholder="可选" /></label>
+        <label class="flex cursor-pointer items-center justify-between rounded-lg border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm">
+          <span class="font-medium text-zinc-900">同一 IP 只能兑换一次</span>
+          <input v-model="editCodeForm.ip_once" type="checkbox" class="h-4 w-4 rounded border-zinc-300 text-zinc-900 focus:ring-zinc-900" />
+        </label>
+      </template>
+      <template #footer>
+        <div class="flex w-full justify-end gap-3">
+          <Button variant="outline" class="h-10 px-5" @click="editingCode = null">取消</Button>
+          <Button class="h-10 px-5" :disabled="savingCode" @click="$emit('saveCode')">{{ savingCode ? "保存中..." : "保存修改" }}</Button>
         </div>
-      </div>
-    </div>
+      </template>
+    </AppDialog>
 
-    <div v-if="codeToDelete" class="fixed inset-0 z-modal flex items-center justify-center bg-wb-scrim/50 p-4 backdrop-blur-sm">
-      <div class="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-wb-popup">
-        <div class="flex items-start gap-4">
-          <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-red-50 text-red-600"><Trash2 class="h-5 w-5" /></div>
-          <div class="min-w-0 flex-1">
-            <h3 class="font-semibold text-zinc-900">删除兑换码</h3>
-            <p class="mt-2 text-sm leading-6 text-zinc-600">确定删除 <code class="rounded bg-zinc-100 px-1.5 py-0.5 text-xs text-zinc-900">{{ codeToDelete.code }}</code> 吗？删除后无法恢复。</p>
-          </div>
-          <button class="rounded-full p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700" @click="codeToDelete = null"><X class="h-5 w-5" /></button>
-        </div>
-        <div class="mt-6 flex justify-end gap-3">
-          <Button variant="outline" class="h-10 px-5" @click="codeToDelete = null">取消</Button>
-          <Button class="h-10 border-red-600 bg-red-600 px-5 text-wb-on-solid hover:bg-red-700" :disabled="deletingCode" @click="$emit('confirmDeleteCode')">{{ deletingCode ? "删除中..." : "确认删除" }}</Button>
-        </div>
-      </div>
-    </div>
+    <ConfirmDialog
+      :open="Boolean(codeToDelete)"
+      title="删除兑换码"
+      :description="codeToDelete ? `确定删除兑换码 ${codeToDelete.code} 吗？删除后无法恢复。` : ''"
+      :confirm-text="'确认删除'"
+      destructive
+      @update:open="(val) => { if (!val) codeToDelete = null }"
+      @confirm="$emit('confirmDeleteCode')"
+    />
   </div>
 </template>

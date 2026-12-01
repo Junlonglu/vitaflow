@@ -10,6 +10,8 @@ from app.core.exceptions import AppException
 from app.core.response import success
 from app.core.security import get_current_admin
 from app.models.resume import Resume
+from app.models.user import User
+from app.services.admin_audit_service import record_admin_audit
 from app.services.resume_starter_service import admin_resume_starter_industries, create_admin_resume_starter, delete_admin_resume_starter, delete_industry_template_config, list_admin_resume_starters, list_industry_template_configs, save_industry_template_config, update_admin_resume_starter
 from app.services.template_service import _with_preview, ordered_template_records, update_template_display
 from app.api.admin.common import page_data
@@ -72,7 +74,12 @@ def templates(
 
 
 @router.patch("/templates/{template_id}")
-def update_template(template_id: str, payload: TemplateDisplayUpdate, db: Session = Depends(get_db)):
+def update_template(
+    template_id: str,
+    payload: TemplateDisplayUpdate,
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
     try:
         item = update_template_display(
             db,
@@ -82,6 +89,16 @@ def update_template(template_id: str, payload: TemplateDisplayUpdate, db: Sessio
         )
     except ValueError:
         raise AppException("模板不存在", 404)
+    record_admin_audit(
+        db,
+        admin,
+        "template.update",
+        "template",
+        target_id=template_id,
+        summary=f"更新模板「{template_id}」展示设置",
+        after={"sort_order": item.get("sort_order"), "is_visible": item.get("is_visible")},
+        commit=True,
+    )
     return success(item)
 
 
@@ -105,22 +122,77 @@ def admin_resume_starters(
 
 
 @router.post("/resume-starters")
-def create_resume_starter(payload: ResumeStarterWrite, db: Session = Depends(get_db)):
+def create_resume_starter(
+    payload: ResumeStarterWrite,
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
     template_records = ordered_template_records(db, include_hidden=True)
     item = create_admin_resume_starter(db, payload.model_dump(), template_records)
+    record_admin_audit(
+        db,
+        admin,
+        "resume_starter.create",
+        "resume_starter",
+        target_id=item.get("starter_id"),
+        summary=f"创建岗位预设「{item.get('role_title') or item.get('starter_id')}」",
+        after={
+            "starter_id": item.get("starter_id"),
+            "industry_id": item.get("industry_id"),
+            "role_title": item.get("role_title"),
+            "default_template_id": item.get("default_template_id"),
+            "is_visible": item.get("is_visible"),
+        },
+        commit=True,
+    )
     return success(item, "岗位预设已创建")
 
 
 @router.put("/resume-starters/{starter_id}")
-def update_resume_starter(starter_id: str, payload: ResumeStarterWrite, db: Session = Depends(get_db)):
+def update_resume_starter(
+    starter_id: str,
+    payload: ResumeStarterWrite,
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
     template_records = ordered_template_records(db, include_hidden=True)
     item = update_admin_resume_starter(db, starter_id, payload.model_dump(), template_records)
+    record_admin_audit(
+        db,
+        admin,
+        "resume_starter.update",
+        "resume_starter",
+        target_id=starter_id,
+        summary=f"更新岗位预设「{item.get('role_title') or starter_id}」",
+        after={
+            "starter_id": starter_id,
+            "industry_id": item.get("industry_id"),
+            "role_title": item.get("role_title"),
+            "default_template_id": item.get("default_template_id"),
+            "is_visible": item.get("is_visible"),
+        },
+        commit=True,
+    )
     return success(item, "岗位预设已保存")
 
 
 @router.delete("/resume-starters/{starter_id}")
-def delete_resume_starter(starter_id: str, db: Session = Depends(get_db)):
+def delete_resume_starter(
+    starter_id: str,
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
     delete_admin_resume_starter(db, starter_id)
+    record_admin_audit(
+        db,
+        admin,
+        "resume_starter.delete",
+        "resume_starter",
+        target_id=starter_id,
+        summary=f"删除岗位预设「{starter_id}」",
+        before={"starter_id": starter_id},
+        commit=True,
+    )
     return success(True, "岗位预设已删除")
 
 
@@ -137,7 +209,12 @@ def resume_starter_industry_templates(
 
 
 @router.put("/resume-starter-industry-templates/{industry_id}")
-def update_resume_starter_industry_template(industry_id: str, payload: IndustryTemplateWrite, db: Session = Depends(get_db)):
+def update_resume_starter_industry_template(
+    industry_id: str,
+    payload: IndustryTemplateWrite,
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
     template_ids = {item["template_id"] for item in ordered_template_records(db, include_hidden=True)}
     if payload.default_template_id not in template_ids:
         raise AppException("模板不存在", 404)
@@ -146,10 +223,38 @@ def update_resume_starter_industry_template(industry_id: str, payload: IndustryT
     if template:
         item["template_name"] = template["name"]
         item["template_category"] = template["category"]
+    record_admin_audit(
+        db,
+        admin,
+        "resume_starter_industry_template.update",
+        "resume_starter",
+        target_id=industry_id,
+        summary=f"设置行业「{industry_id}」默认模板为 {payload.default_template_id}",
+        after={
+            "industry_id": industry_id,
+            "default_template_id": payload.default_template_id,
+            "note": payload.note,
+        },
+        commit=True,
+    )
     return success(item, "行业默认模板已保存")
 
 
 @router.delete("/resume-starter-industry-templates/{industry_id}")
-def delete_resume_starter_industry_template(industry_id: str, db: Session = Depends(get_db)):
+def delete_resume_starter_industry_template(
+    industry_id: str,
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
     delete_industry_template_config(db, industry_id)
+    record_admin_audit(
+        db,
+        admin,
+        "resume_starter_industry_template.delete",
+        "resume_starter",
+        target_id=industry_id,
+        summary=f"清除行业「{industry_id}」默认模板配置",
+        before={"industry_id": industry_id},
+        commit=True,
+    )
     return success(True, "行业默认模板配置已删除")

@@ -12,7 +12,12 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.api.announcements import _insert_read_record, mark_announcement_read
+from app.api.announcements import (
+    _insert_read_record,
+    _is_dismissed_in_db,
+    mark_announcement_dismissed,
+    mark_announcement_read,
+)
 from app.core.database import Base
 from app.models.announcement import Announcement, AnnouncementRead
 
@@ -85,3 +90,17 @@ def test_unpublished_announcement_is_404(db):
 
     assert ctx.value.code == 404
     assert db.query(AnnouncementRead).count() == 0
+
+
+def test_dismiss_persists_in_db_even_without_redis(db):
+    _publish(db)
+    assert _is_dismissed_in_db(db, 1, 7) is False
+
+    mark_announcement_dismissed(db, 7, 1)
+
+    assert _is_dismissed_in_db(db, 1, 7) is True
+    assert db.query(AnnouncementRead).count() == 1
+    assert db.get(Announcement, 1).read_count == 1
+    # 重复关闭幂等，不重复累加 read_count
+    mark_announcement_dismissed(db, 7, 1)
+    assert db.get(Announcement, 1).read_count == 1

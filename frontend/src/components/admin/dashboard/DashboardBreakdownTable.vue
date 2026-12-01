@@ -18,10 +18,23 @@ const props = defineProps<{
 type SortKey = "total" | "success_rate" | "points_used" | "tokens"
 
 const sortKey = ref<SortKey>("total")
+const sortOrder = ref<"desc" | "asc">("desc")
 
-const sorted = computed(() =>
-  [...props.rows].sort((left, right) => Number(right[sortKey.value] || 0) - Number(left[sortKey.value] || 0)),
-)
+function toggleSort(key: SortKey) {
+  if (sortKey.value === key) {
+    sortOrder.value = sortOrder.value === "desc" ? "asc" : "desc"
+  } else {
+    sortKey.value = key
+    sortOrder.value = "desc"
+  }
+}
+
+const sorted = computed(() => {
+  const factor = sortOrder.value === "asc" ? 1 : -1
+  return [...props.rows].sort(
+    (left, right) => (Number(left[sortKey.value] || 0) - Number(right[sortKey.value] || 0)) * factor,
+  )
+})
 const visible = computed(() => (props.limit ? sorted.value.slice(0, props.limit) : sorted.value))
 
 function successClass(rate: number): string {
@@ -53,10 +66,10 @@ const COLUMNS = computed<Array<{ key: SortKey | null; label: string; align: "lef
               column.key ? 'cursor-pointer select-none' : '',
               column.key && column.key === sortKey ? 'text-zinc-700' : '',
             ]"
-            @click="column.key && (sortKey = column.key)"
+            @click="column.key && toggleSort(column.key)"
           >
             {{ column.label }}
-            <span v-if="column.key && column.key === sortKey" class="text-zinc-400">↓</span>
+            <span v-if="column.key && column.key === sortKey" class="text-zinc-400">{{ sortOrder === "asc" ? "↑" : "↓" }}</span>
           </th>
         </tr>
       </thead>

@@ -172,6 +172,7 @@ def import_resume_from_json(
             resume_data=payload["resume_data"],
             template_config=config,
         ),
+        prefill_basics=False,
     )
     warnings = [AVATAR_DROPPED_MESSAGE] if payload["dropped_avatar"] else []
     return resume, warnings

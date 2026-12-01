@@ -138,6 +138,8 @@ export interface TaskAgentInput {
   config: ServiceConfig;
   runtime: ChatRuntime;
   modelRef?: string;
+  /** Optional base64 image blocks (scanned PDF / image resume import). */
+  images?: ImageContent[];
   /** Faux only: queue this text (or one per agent turn) instead of the canned task JSON (test seam). */
   fauxReplyOverride?: string | string[];
 }
@@ -621,7 +623,7 @@ export async function runChat(input: AgentInput, emit: Emit, signal?: AbortSigna
  * so unlike runChat there is no billing callback here.
  */
 export async function runTask(input: TaskAgentInput, emit: Emit, signal?: AbortSignal): Promise<ModelUsage[]> {
-  const { task, message, systemPrompt, config, runtime, modelRef } = input;
+  const { task, message, systemPrompt, config, runtime, modelRef, images } = input;
   const cwd = process.cwd();
   const agentDir = join(cwd, ".pi-agent");
 
@@ -770,7 +772,11 @@ export async function runTask(input: TaskAgentInput, emit: Emit, signal?: AbortS
   }, config.turnTimeoutMs);
 
   try {
-    await session.prompt(message, { expandPromptTemplates: false });
+    const promptOptions = {
+      expandPromptTemplates: false,
+      ...(images?.length ? { images } : {}),
+    };
+    await session.prompt(message, promptOptions);
     // 解析失败时把具体错误喂回模型做一次有界重生成（结构化校验反馈 → 重生成），
     // 上游报错或超时则跳过修复直接失败，避免对着死节点再打一次请求。
     if (parseFailed && !resultSent && !sawError && !turnTimedOut && !signal?.aborted) {

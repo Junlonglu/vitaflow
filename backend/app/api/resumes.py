@@ -1,6 +1,7 @@
-from pathlib import Path
 from copy import deepcopy
 from datetime import datetime
+import json
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
@@ -32,7 +33,7 @@ from app.schemas.resume import (
 )
 from app.schemas.resume_starter import ResumeStarterCreateRequest
 from app.services.ai.token_usage import build_token_usage, estimate_tokens
-from app.services.ai_config_service import get_active_ai_config
+from app.services.ai_config_service import AiRuntimeConfig, get_active_ai_config, resolve_multimodal_import_config
 from app.services.ai_service_client import ai_service_task_result_sync
 from app.services.resume_normalization import normalize_resume_data
 from app.services.flow_points_service import precheck_flow_points, settle_task_flow_points
@@ -52,7 +53,7 @@ from app.services.pdf_export_service import ResumeRenderSource, get_pdf_path
 from app.services.resume_import_service import (
     MAX_JSON_IMPORT_BYTES,
     derive_imported_resume_title,
-    extract_resume_text_from_uploads,
+    prepare_resume_import_input,
     read_limited_upload,
 )
 from app.services.resume_json_export import import_resume_from_json
@@ -73,6 +74,7 @@ from app.services.resume_service import (
 )
 from app.services.resume_starter_render import create_resume_from_starter
 from app.services.resume_share_service import (
+    format_share_time,
     generate_share_token,
     normalize_custom_share_token,
     normalize_expire_time,
@@ -121,9 +123,18 @@ def list_my_resumes(
 
 @router.post("")
 def create(payload: ResumeCreate, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    # 仅在新建空白/默认简历（调用方未显式传入 resume_data）时预填默认个人信息，
+    # 避免 AI 生成或显式提交的数据在撞名（如 Elliot）时被误覆盖。
+    prefill_basics = "resume_data" not in payload.model_fields_set
     return success(
         ResumeOut.model_validate(
-            create_resume(db, current_user.id, payload, request_id=payload.request_id)
+            create_resume(
+                db,
+                current_user.id,
+                payload,
+                request_id=payload.request_id,
+                prefill_basics=prefill_basics,
+            )
         ).model_dump()
     )
 
@@ -160,21 +171,40 @@ def import_resume_file(
                 template_id,
             )
             message = "；".join(["导入成功", *warnings])
-            return success(ResumeOut.model_validate(resume).model_dump(), message)
-        text = extract_resume_text_from_uploads(upload_files)
-        filenames = [item.filename or "resume" for item in upload_files]
-        display_filename = filenames[0] if len(filenames) == 1 else f"{filenames[0]} 等 {len(filenames)} 张图片"
-        detected_language = detect_resume_language(text)
-        payload = {
+            out = ResumeOut.model_validate(resume).model_dump()
+            if warnings:
+                out["import_warnings"] = warnings
+            return success(out, message)
+
+        vision_config_cache: list[AiRuntimeConfig | None] = []
+
+        def _check_multimodal() -> bool:
+            if not vision_config_cache:
+                try:
+                    active = get_active_ai_config(db)
+                    vision_config_cache.append(resolve_multimodal_import_config(db, active))
+                except AppException:
+                    vision_config_cache.append(None)
+            return vision_config_cache[0] is not None
+
+        import_input = prepare_resume_import_input(upload_files, supports_multimodal=_check_multimodal)
+        text = import_input.text
+        images = import_input.images
+        filenames = import_input.filenames
+        display_filename = import_input.display_filename
+        detected_language = detect_resume_language(text) if text else "zh-CN"
+        payload: dict[str, Any] = {
             "filename": display_filename,
             "resume_text": text,
             "template_id": template_id,
             "language": detected_language,
         }
-        request_tokens = estimate_tokens(payload)
+        if images:
+            payload["has_images"] = True
+        request_tokens = estimate_tokens(payload) + len(images) * 1200
         precheck_flow_points(db, current_user, "import_resume", input_tokens=request_tokens)
 
-        ai_config = get_active_ai_config(db)
+        ai_config = (vision_config_cache[0] if images and vision_config_cache and vision_config_cache[0] else None) or get_active_ai_config(db)
         task = AiTask(
             user_id=current_user.id,
             task_type="import_resume",
@@ -184,10 +214,12 @@ def import_resume_file(
             model_name=ai_config.model_ref or ai_config.name,
             input_data={
                 "source": "import_file",
+                "source_mode": import_input.source_mode,
                 "filename": display_filename,
                 "filenames": filenames,
                 "template_id": template_id,
                 "text_length": len(text),
+                "image_count": len(images),
                 "model": ai_config.model_ref or ai_config.name,
                 "model_config_id": ai_config.id,
                 "model_name": ai_config.name,
@@ -208,18 +240,28 @@ def import_resume_file(
             "import_resume",
             payload,
             model_ref=model_ref,
+            images=images or None,
         )
         task = db.get(AiTask, task_id) or task
         if not isinstance(result.get("resume_data"), dict):
             raise AppException("AI 返回的导入结果缺少 resume_data", 502)
-        result["resume_data"] = normalize_resume_data(result["resume_data"], payload)
+        raw_language = result.get("language")
+        if not raw_language:
+            raw_language = (
+                detected_language
+                if text
+                else detect_resume_language(json.dumps(result["resume_data"], ensure_ascii=False))
+            )
+        result_language = normalize_resume_language(raw_language)
+        result["resume_data"] = normalize_resume_data(
+            result["resume_data"], {**payload, "language": result_language}
+        )
         token_usage = build_token_usage(
             sum(int(item.get("input_tokens") or 0) for item in usage_entries),
             sum(int(item.get("output_tokens") or 0) for item in usage_entries),
             usage_entries,
             estimated=False,
         )
-        result_language = normalize_resume_language(result.get("language") or detected_language)
         template_id = str(template_id or result.get("template_id") or "tech")
         template_config = default_template_config(template_id)
 
@@ -233,6 +275,7 @@ def import_resume_file(
                 resume_data=result["resume_data"],
                 template_config=template_config,
             ),
+            prefill_basics=False,
         )
         task.resume_id = resume.id
         task.status = TASK_SUCCESS
@@ -362,7 +405,8 @@ def version_preview_html(
     config = normalize_template_config(version.template_config or {})
     template_id = str(config.get("template_id") or resume.template_id)
     config["template_id"] = template_id
-    html = render_resume_html(version.resume_data, template_id, config, resume.language)
+    version_language = getattr(version, "language", None) or resume.language
+    html = render_resume_html(version.resume_data, template_id, config, version_language)
     return HTMLResponse(content=html, headers={"Cache-Control": "no-store"})
 
 
@@ -392,8 +436,8 @@ def _share_data(resume) -> dict[str, Any]:
         "active": active,
         "token": resume.share_token if resume.share_enabled else None,
         "path": f"/share/{resume.share_token}" if resume.share_enabled and resume.share_token else None,
-        "expire_time": resume.share_expire_time,
-        "created_time": resume.share_created_time,
+        "expire_time": format_share_time(resume.share_expire_time),
+        "created_time": format_share_time(resume.share_created_time),
         "mask_sensitive": bool(resume.share_mask_sensitive),
     }
 

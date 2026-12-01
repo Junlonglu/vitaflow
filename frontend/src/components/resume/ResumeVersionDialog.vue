@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue"
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue"
 import { Eye, History, LoaderCircle, RotateCcw } from "lucide-vue-next"
 import Button from "@/components/ui/button/Button.vue"
 import AppDialog from "@/components/ui/dialog/AppDialog.vue"
@@ -41,7 +41,9 @@ const emit = defineEmits<{
 
 const versions = ref<ResumeVersionSummary[]>([])
 const total = ref(0)
+const currentPage = ref(1)
 const loading = ref(false)
+const loadingMore = ref(false)
 const creating = ref(false)
 const reason = ref("")
 const selectedId = ref<number | null>(null)
@@ -49,8 +51,31 @@ const detail = ref<ResumeVersionDetail | null>(null)
 const detailLoading = ref(false)
 const previewHtml = ref("")
 const previewLoading = ref(false)
+const previewContainer = ref<HTMLElement | null>(null)
+const previewScale = ref(0.65)
 const restoreConfirmOpen = ref(false)
 const restoring = ref(false)
+let previewResizeObserver: ResizeObserver | null = null
+
+const hasMore = computed(() => versions.value.length < total.value)
+
+function updatePreviewScale() {
+  const width = previewContainer.value?.clientWidth
+  if (!width) return
+  previewScale.value = Math.min(1, Math.max(0.3, (width - 16) / 794))
+}
+
+watch(previewContainer, (el) => {
+  previewResizeObserver?.disconnect()
+  if (!el) return
+  updatePreviewScale()
+  previewResizeObserver = new ResizeObserver(updatePreviewScale)
+  previewResizeObserver.observe(el)
+})
+
+onBeforeUnmount(() => {
+  previewResizeObserver?.disconnect()
+})
 
 const SOURCE_LABEL: Record<string, string> = {
   manual: "手动存档",
@@ -111,9 +136,12 @@ function sectionPreview(section: SectionDiff) {
 
 /** 快速点两个版本时，只认最后一次请求的结果，避免慢响应把新选中项覆盖掉。 */
 let detailSeq = 0
+let previewSeq = 0
 
 async function loadDetail(versionId: number) {
   const seq = ++detailSeq
+  previewSeq += 1
+  previewLoading.value = false
   detailLoading.value = true
   previewHtml.value = ""
   try {
@@ -132,6 +160,7 @@ async function loadDetail(versionId: number) {
 async function load() {
   if (!props.resumeId) return
   loading.value = true
+  currentPage.value = 1
   try {
     const page = await listResumeVersionsApi(props.resumeId, { page: 1, page_size: 50 })
     versions.value = page.items
@@ -148,6 +177,23 @@ async function load() {
   }
 }
 
+async function loadMore() {
+  if (!props.resumeId || loadingMore.value || !hasMore.value) return
+  loadingMore.value = true
+  try {
+    const nextPage = currentPage.value + 1
+    const page = await listResumeVersionsApi(props.resumeId, { page: nextPage, page_size: 50 })
+    const existing = new Set(versions.value.map((item) => item.id))
+    versions.value = [...versions.value, ...page.items.filter((item) => !existing.has(item.id))]
+    total.value = page.total
+    currentPage.value = nextPage
+  } catch (error: unknown) {
+    showGlobalToast(errorMessage(error, "加载更多版本失败"), "error")
+  } finally {
+    loadingMore.value = false
+  }
+}
+
 function selectVersion(versionId: number) {
   if (selectedId.value === versionId && detail.value) return
   selectedId.value = versionId
@@ -155,6 +201,7 @@ function selectVersion(versionId: number) {
 }
 
 async function createVersion() {
+  if (creating.value) return
   creating.value = true
   try {
     const result = await createResumeVersionApi(props.resumeId, reason.value.trim() || "手动保存版本")
@@ -172,17 +219,25 @@ async function createVersion() {
 
 async function togglePreview() {
   if (previewHtml.value) {
+    previewSeq += 1
     previewHtml.value = ""
     return
   }
-  if (!selectedId.value) return
+  const targetId = selectedId.value
+  if (!targetId) return
+  const seq = ++previewSeq
   previewLoading.value = true
   try {
-    previewHtml.value = await previewResumeVersionHtmlApi(props.resumeId, selectedId.value)
+    const html = await previewResumeVersionHtmlApi(props.resumeId, targetId)
+    if (seq !== previewSeq || selectedId.value !== targetId) return
+    previewHtml.value = html
+    await nextTick()
+    if (seq === previewSeq && selectedId.value === targetId) updatePreviewScale()
   } catch (error: unknown) {
+    if (seq !== previewSeq) return
     showGlobalToast(errorMessage(error, "版本预览加载失败"), "error")
   } finally {
-    previewLoading.value = false
+    if (seq === previewSeq) previewLoading.value = false
   }
 }
 
@@ -213,6 +268,9 @@ async function confirmRestore() {
 watch(
   () => props.open,
   (open) => {
+    detailSeq += 1
+    previewSeq += 1
+    previewLoading.value = false
     if (open) {
       selectedId.value = null
       detail.value = null
@@ -246,14 +304,14 @@ watch(
         maxlength="60"
         placeholder="版本说明（可选），例如「投递前存档」"
         class="h-10 min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-3 text-[13px] text-zinc-700 outline-none transition-colors placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900"
-        @keyup.enter="createVersion"
+        @keydown.enter="!$event.isComposing && createVersion()"
       />
       <Button class="h-10 shrink-0 px-4 text-[13px]" :disabled="creating" @click="createVersion">
         <LoaderCircle v-if="creating" class="h-4 w-4 shrink-0 animate-spin" />
         {{ creating ? "保存中" : "保存当前版本" }}
       </Button>
     </div>
-    <p class="text-xs leading-5 text-zinc-500">每份简历最多保留 50 个自动版本，手动存档不会被自动清理。</p>
+    <p class="text-xs leading-5 text-zinc-500">系统会在 AI 应用修改及恢复版本前自动备份（自动备份最多保留 50 份，手动存档不会被自动清理）。</p>
 
     <div v-if="loading" class="flex h-40 items-center justify-center">
       <LoaderCircle class="h-5 w-5 animate-spin text-zinc-400" />
@@ -290,6 +348,17 @@ watch(
             <span class="mt-0.5 block text-xs text-zinc-500">{{ formatTime(item.create_time) }}<span v-if="formatSize(item.size_bytes)"> · {{ formatSize(item.size_bytes) }}</span></span>
           </span>
         </button>
+        <div v-if="hasMore" class="pt-1 text-center">
+          <button
+            type="button"
+            class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-600 transition-colors hover:bg-wb-hover hover:text-zinc-900 disabled:opacity-50"
+            :disabled="loadingMore"
+            @click="loadMore"
+          >
+            <LoaderCircle v-if="loadingMore" class="h-3.5 w-3.5 animate-spin" />
+            <span>{{ loadingMore ? "加载中..." : `加载更多（剩余 ${total - versions.length} 个）` }}</span>
+          </button>
+        </div>
       </div>
 
       <div v-if="detailLoading" class="flex h-28 items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50/60">
@@ -330,13 +399,24 @@ watch(
           </Button>
         </div>
 
-        <iframe
+        <div
           v-if="previewHtml"
-          :srcdoc="previewHtml"
-          sandbox=""
-          aria-label="版本预览"
-          class="mt-3 h-72 w-full rounded-lg border border-zinc-200 bg-white"
-        ></iframe>
+          ref="previewContainer"
+          class="mt-3 h-80 w-full overflow-y-auto overflow-x-hidden rounded-lg border border-zinc-200 bg-zinc-100/70 p-2"
+        >
+          <div
+            class="mx-auto overflow-hidden rounded bg-white shadow-sm"
+            :style="{ width: `${Math.round(794 * previewScale)}px`, height: `${Math.round(1123 * previewScale)}px` }"
+          >
+            <iframe
+              :srcdoc="previewHtml"
+              sandbox=""
+              aria-label="版本预览"
+              class="block origin-top-left border-0 bg-white"
+              :style="{ width: '794px', height: '1123px', transform: `scale(${previewScale})` }"
+            ></iframe>
+          </div>
+        </div>
       </div>
     </template>
 

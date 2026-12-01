@@ -19,7 +19,7 @@
 | Backend | `backend/app/**/*.py` 共 99 个 | 19,929 | `api/` 26（含 admin 12）、`core/` 15、`models/` 12、`schemas/` 9、`services/` 36、`main.py` |
 | AI Service | `ai-service/src/**/*.ts` 49 个（非测试 27 个） | 6,331 | 测试与实现同目录 |
 | Frontend | `frontend/src/**/*.{ts,vue}` 205 个（含测试） | 29,598（不含测试） | 115 个 `.vue`、90 个 `.ts` |
-| 模板 | `backend/app/templates/resume/*.html` | 12 套 + `style-base.css` + `partials/` | 另有 `app/static/resume-common.css`、`resume-print.css` |
+| 模板 | `backend/app/templates/resume/*.html` | 12 套 + `style-base.css` + `partials/` | 全部打印与基础样式收口在模板内联 `style-base.css` |
 | 迁移 | `backend/alembic/versions/*.py` | 43 个（0001–0043） | 有效表 25 张（`email_verification_codes`、`announcement_dismissals` 已删） |
 | 测试 | backend 54 个文件 / ai-service 22 个 / frontend 26 个 | backend 9,315 行 | 本阶段未运行 |
 
@@ -250,7 +250,7 @@ flowchart LR
 | `models/` | 11 个模块、25 张表；统一 `BigInteger` 主键，`JSON` 存 `resume_data` / `template_config` | `models/__init__.py` 聚合导出 |
 | `schemas/` | `auth`、`resume`、`ai`、`ai_chat`、`user_ai`、`info_fragment`、`announcement`、`resume_starter` | 请求/响应契约；`schemas/__init__.py` |
 | `templates/resume/` | 12 套模板 + `style-base.css` + `partials/` | `preview_service.env`（Jinja `FileSystemLoader`） |
-| `static/` | 4 套中文字体 woff2、`resume-common.css`、`resume-print.css` | `preview_service` 注入 `@font-face` |
+| `static/` | 4 套中文字体 woff2 | `preview_service` 注入 `@font-face` |
 | `alembic/versions/` | 43 个迁移，最新 `0043_version_source_backfill` | `alembic upgrade head` |
 | `backend/tests/` | 54 个文件，覆盖 AI/计费/版本/上传/分享/PDF/权限 | `pytest -q` |
 
@@ -836,7 +836,7 @@ sequenceDiagram
 | 空白模板 | `createResumeApi({ template_id })` | `POST /api/resumes` | `resume_service.create_resume`：`normalize_template_config` → `normalize_resume_document` → 入库 |
 | 岗位起稿 | `createResumeFromStarterApi` | `POST /api/resumes/from-starter` | `resume_starter_render.create_resume_from_starter`：读 `resume_starters` → 按 level 组装 `resume_data` |
 | AI 生成 | `generateResumeStreamApi` → `store.createResumeFromAi` | `POST /api/ai/generate-resume/stream` → `POST /api/resumes` | 后端 `new_task`（预扣）→ `/v1/task` → 归一化 → `finish_ai_task` 结算并回传 `resume_data`；前端再调 `createResumeApi` 落库（`ResumeCreateFlow.generateResume`） |
-| 导入文件 | `importResumeFileApi` | `POST /api/resumes/import-file` | `.json` 走 `import_resume_from_json`；其它走 `extract_resume_text_from_uploads` + `/v1/task(import_resume)` |
+| 导入文件 | `importResumeFileApi` | `POST /api/resumes/import-file` | `.json` 走 `import_resume_from_json`；其它走 `prepare_resume_import_input` + `/v1/task(import_resume)` |
 
 编辑侧：
 

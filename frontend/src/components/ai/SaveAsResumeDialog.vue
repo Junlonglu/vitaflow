@@ -1,13 +1,10 @@
 <script setup lang="ts">
 import { ref, watch } from "vue"
-import { X } from "lucide-vue-next"
 import Button from "@/components/ui/button/Button.vue"
+import AppDialog from "@/components/ui/dialog/AppDialog.vue"
 import { RESUME_TITLE_MAX } from "@/types/resume"
 
-// 模板根是 Teleport，attrs 会停在传送门上、到不了可见面板；关掉自动继承并绑到面板 div。
-defineOptions({ inheritAttrs: false })
-
-/** JD优化确认写入后的「另存为新简历」对话框：标题预填可改。 */
+/** JD 匹配优化的「另存为新简历」对话框：先复制原简历再把方案写入副本，当前简历不受影响。 */
 const props = defineProps<{
   open: boolean
   defaultTitle: string
@@ -29,38 +26,37 @@ watch(
 )
 
 function confirm() {
+  if (props.loading || !title.value.trim()) return
   emit("confirm", title.value.trim())
 }
 </script>
 
 <template>
-  <Teleport to="body">
-    <div v-if="open" class="fixed inset-0 z-modal flex items-center justify-center bg-black/50 p-4" @click.self="emit('close')">
-      <div v-bind="$attrs" class="w-full max-w-md rounded-2xl bg-white p-5 shadow-wb-popup">
-        <div class="flex items-center gap-2">
-          <h3 class="flex-1 text-sm font-semibold text-zinc-900">另存为新简历</h3>
-          <button type="button" class="rounded-md p-1.5 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700" aria-label="关闭" @click="emit('close')">
-            <X class="h-4 w-4" />
-          </button>
-        </div>
-        <p class="mt-2 text-xs leading-relaxed text-zinc-500">另存一份，当前简历不受影响。</p>
-        <label class="mt-4 block text-xs font-medium text-zinc-600" for="save-as-title">新简历标题</label>
-        <input
-          id="save-as-title"
-          v-model="title"
-          type="text"
-          :maxlength="RESUME_TITLE_MAX"
-          class="mt-1.5 w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm text-zinc-800 outline-none transition focus:border-zinc-900"
-          placeholder="输入新简历标题"
-          @keydown.enter="confirm"
-        />
-        <div class="mt-5 flex items-center justify-end gap-2">
-          <Button type="button" size="sm" variant="outline" class="h-8 rounded-full px-3 text-xs" :disabled="loading" @click="emit('close')">不另存</Button>
-          <Button type="button" size="sm" class="h-8 rounded-full px-4 text-xs" :disabled="loading || !title.trim()" @click="confirm">
-            另存并打开
-          </Button>
-        </div>
-      </div>
-    </div>
-  </Teleport>
+  <AppDialog
+    :open="open"
+    title="另存为新简历"
+    description="将本次 JD 匹配修改写入一份全新简历副本，原简历保持不变。"
+    max-width-class="max-w-md"
+    body-class="px-6 py-5"
+    footer-class="flex items-center justify-end gap-2 border-t border-zinc-100 bg-zinc-50/70 px-6 py-3.5"
+    @update:open="(value) => !value && !loading && emit('close')"
+  >
+    <label class="block text-xs font-medium text-zinc-600" for="save-as-title">新简历标题</label>
+    <input
+      id="save-as-title"
+      v-model="title"
+      type="text"
+      :maxlength="RESUME_TITLE_MAX"
+      :disabled="loading"
+      class="mt-1.5 h-10 w-full rounded-lg border border-zinc-200 bg-white px-3 text-sm text-zinc-800 outline-none transition focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900"
+      placeholder="输入新简历标题"
+      @keydown.enter="confirm"
+    />
+    <template #footer>
+      <Button type="button" size="sm" variant="outline" class="h-9 px-4 text-xs" :disabled="loading" @click="emit('close')">取消</Button>
+      <Button type="button" size="sm" class="h-9 px-4 text-xs" :disabled="loading || !title.trim()" @click="confirm">
+        {{ loading ? "保存中..." : "另存并打开" }}
+      </Button>
+    </template>
+  </AppDialog>
 </template>

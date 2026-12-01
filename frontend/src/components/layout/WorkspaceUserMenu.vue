@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue"
+import { computed, onMounted, onUnmounted, ref } from "vue"
 import { RouterLink, useRouter } from "vue-router"
 import { Bell, ChevronUp, CircleHelp, Files, LogOut, Monitor, Moon, Sun, UserRound } from "lucide-vue-next"
 import FlowPointIcon from "@/components/ui/FlowPointIcon.vue"
@@ -10,7 +10,7 @@ import { useTheme, type ThemeMode } from "@/composables/useTheme"
 const user = useUserStore()
 const router = useRouter()
 const open = ref(false)
-const balance = ref<number | null>(null)
+const fetchedBalance = ref<number | null>(null)
 const { mode: themeMode, setMode: setThemeMode } = useTheme()
 
 /** 外观三档：手动选过就以手动为准，选「跟随」则交还给系统 */
@@ -22,6 +22,7 @@ const themeOptions: { value: ThemeMode; label: string; hint?: string; icon: type
 
 const displayName = computed(() => user.userInfo?.username || "未登录")
 const initial = computed(() => displayName.value.trim().slice(0, 1).toUpperCase() || "V")
+const balance = computed<number | null>(() => user.userInfo?.flow_points ?? fetchedBalance.value)
 
 /** 账号相关入口。模板中心 / 信息库 / 模型与技能 / 管理后台都在主导航里，这里不再重复。 */
 const menuItems = [
@@ -32,16 +33,24 @@ const menuItems = [
   { label: "个人资料", to: "/workspace/profile", icon: UserRound },
 ]
 
+function handleEscape(event: KeyboardEvent) {
+  if (event.key === "Escape" && open.value) open.value = false
+}
+
 onMounted(async () => {
+  window.addEventListener("keydown", handleEscape)
   if (user.token && !user.userInfo) await user.getUserInfo().catch(() => null)
-  balance.value = user.userInfo?.flow_points ?? null
-  if (balance.value === null) {
+  if (user.userInfo?.flow_points == null) {
     try {
-      balance.value = (await getFlowPointSummaryApi()).balance
+      fetchedBalance.value = (await getFlowPointSummaryApi()).balance
     } catch {
-      balance.value = null
+      fetchedBalance.value = null
     }
   }
+})
+
+onUnmounted(() => {
+  window.removeEventListener("keydown", handleEscape)
 })
 
 function logout() {
@@ -59,7 +68,7 @@ function logout() {
       :aria-expanded="open"
       @click="open = !open"
     >
-      <span class="grid h-7 w-7 shrink-0 place-items-center overflow-hidden rounded-full bg-zinc-900 text-[11px] font-semibold text-white">
+      <span class="grid h-7 w-7 shrink-0 place-items-center overflow-hidden rounded-full bg-zinc-900 text-xs font-semibold text-white">
         <img v-if="user.userInfo?.avatar_url" :src="user.userInfo.avatar_url" alt="" class="h-full w-full object-cover" />
         <template v-else>{{ initial }}</template>
       </span>

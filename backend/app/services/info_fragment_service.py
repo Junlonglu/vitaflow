@@ -34,7 +34,12 @@ from app.core.resume_schema import (
 )
 from app.models.info_fragment import InfoFragment
 from app.models.resume import Resume
-from app.services.resume_placeholder import is_blank, is_placeholder_value
+from app.services.resume_placeholder import (
+    basics_look_like_template,
+    is_blank,
+    is_placeholder_value,
+    is_template_default_value,
+)
 
 MAX_FRAGMENTS_PER_USER = 500
 MAX_BULK_CREATE = 30
@@ -678,12 +683,18 @@ def merge_fragments_into_resume(
             continue
         if spec.section == "basics":
             basics = data.setdefault("basics", {})
+            is_template_basics = basics_look_like_template(basics)
             changed = False
             for key, value in payload.items():
                 if key not in SECTIONS["basics"].field_keys:
                     continue
                 current = basics.get(key)
-                if not is_blank(current) and not (overwrite_placeholders and is_placeholder_value(key, current)):
+                replaceable = (
+                    is_template_default_value(key, current)
+                    if is_template_basics
+                    else is_placeholder_value(key, current)
+                )
+                if not is_blank(current) and not (overwrite_placeholders and replaceable):
                     continue
                 if str(current or "").strip() == str(value or "").strip():
                     continue

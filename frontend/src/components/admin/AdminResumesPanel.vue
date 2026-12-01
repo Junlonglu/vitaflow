@@ -5,7 +5,7 @@
  * 模板名要查模板表，原来靠父级的 `templateOptions` 缓存；抽出来后自己按需拉
  * 一次（同一个页面里只拉一次，切换分区不会重复请求）。
  */
-import { onMounted, ref } from "vue"
+import { onMounted, ref, watch } from "vue"
 import { RefreshCw, Search } from "lucide-vue-next"
 import Button from "@/components/ui/button/Button.vue"
 import PaginationFooter from "@/components/ui/pagination/PaginationFooter.vue"
@@ -18,6 +18,9 @@ import {
 } from "@/api/admin"
 import { ADMIN_PAGE_SIZE_DEFAULT,
   ADMIN_PAGE_SIZE_OPTIONS, formatDate } from "@/utils/adminFormat"
+import { errorMessage } from "@/utils/errorText"
+
+const props = defineProps<{ refreshToken?: number }>()
 
 const data = ref<PageData<AdminResume>>({ items: [], total: 0, page: 1, page_size: ADMIN_PAGE_SIZE_DEFAULT })
 const loading = ref(false)
@@ -50,7 +53,7 @@ async function load(page = 1) {
     await ensureTemplates()
     data.value = await getAdminResumesApi({ page, page_size: pageSize.value, keyword: keyword.value })
   } catch (err: unknown) {
-    error.value = err instanceof Error ? err.message : "简历列表加载失败"
+    error.value = errorMessage(err, "简历列表加载失败")
   } finally {
     loading.value = false
   }
@@ -62,6 +65,13 @@ function changePageSize(value: number) {
 }
 
 onMounted(() => load())
+
+watch(
+  () => props.refreshToken,
+  (value, prev) => {
+    if (value !== undefined && value !== prev) load(data.value.page || 1)
+  },
+)
 </script>
 
 <template>

@@ -3,6 +3,7 @@ import { errorMessage } from "@/utils/errorText"
 import { computed, onMounted, ref, watch } from "vue"
 import { RefreshCw, Settings2, Ticket, Zap } from "lucide-vue-next"
 import Button from "@/components/ui/button/Button.vue"
+import ConfirmDialog from "@/components/ui/dialog/ConfirmDialog.vue"
 import AiCatalogPanel from "@/components/admin/ai/AiCatalogPanel.vue"
 import AiModelSettingsPanel from "@/components/admin/ai/AiModelSettingsPanel.vue"
 import PointRulesSettingsPanel from "@/components/admin/ai/PointRulesSettingsPanel.vue"
@@ -14,7 +15,6 @@ import {
   createAdminCatalogGroupApi,
   createAdminCatalogProviderApi,
   deleteAdminCatalogGroupApi,
-  deleteAdminCatalogModelApi,
   deleteAdminCatalogProviderApi,
   deleteAdminRedeemCodeApi,
   generateAdminRedeemCodesApi,
@@ -45,6 +45,7 @@ type SettingsMode = "model" | "rules" | "codes"
 
 const props = defineProps<{
   mode?: SettingsMode
+  refreshToken?: number
 }>()
 
 const loading = ref(false)
@@ -230,7 +231,21 @@ async function refreshCatalog() {
   }
 }
 
+async function refreshPricing() {
+  try {
+    pricing.value = await getAdminModelPricingApi()
+  } catch {
+    // 目录已落盘，定价刷新失败不阻断操作，用户手动刷新即可
+  }
+}
+
 const savingCatalog = ref(false)
+const confirmDialogOpen = ref(false)
+const pendingConfirm = ref<
+  | { kind: "provider"; key: string; title: string; description: string }
+  | { kind: "group"; id: string; title: string; description: string }
+  | null
+>(null)
 
 /**
  * 一次保存 = 一次写请求：服务商的身份/端点/密钥，连同模型的勾选、资料与取消
@@ -263,6 +278,7 @@ async function submitCatalogProvider(payload: ProviderSavePayload) {
             models: delta,
           })
     catalog.value = data
+    await refreshPricing()
     showGlobalToast(payload.mode === "create" ? `服务商 ${payload.key} 已接入` : "服务商已保存")
   } catch (err: unknown) {
     error.value = errorMessage(err, "服务商保存失败")
@@ -278,24 +294,48 @@ async function removeCatalogProvider(key: string) {
   const provider = catalog.value?.providers.find((item) => item.key === key)
   if (!provider) return
   const count = provider.models.length
-  const message = count
-    ? `确定移除服务商 ${provider.name}（${key}）吗？它下面的 ${count} 个模型会一起移除；被模型定价引用的模型会导致失败。`
-    : `确定移除服务商 ${provider.name}（${key}）吗？`
-  if (!window.confirm(message)) return
-  savingCatalog.value = true
+  pendingConfirm.value = {
+    kind: "provider",
+    key,
+    title: `移除服务商 ${provider.name}？`,
+    description: count
+      ? `确定移除服务商 ${provider.name}（${key}）及其下 ${count} 个模型吗？仍在「模型定价」中上架或设为默认的模型会拦截删除。`
+      : `确定移除服务商 ${provider.name}（${key}）吗？`,
+  }
+  confirmDialogOpen.value = true
+}
+
+async function executePendingConfirm() {
+  const task = pendingConfirm.value
+  confirmDialogOpen.value = false
+  pendingConfirm.value = null
+  if (!task) return
+
+  if (task.kind === "provider") {
+    savingCatalog.value = true
+    error.value = ""
+    try {
+      catalog.value = await deleteAdminCatalogProviderApi(task.key)
+      await refreshPricing()
+      showGlobalToast("服务商已移除")
+    } catch (err: unknown) {
+      error.value = errorMessage(err, "移除服务商失败")
+      showGlobalToast(error.value, "error")
+      await refreshCatalog()
+    } finally {
+      savingCatalog.value = false
+    }
+    return
+  }
+
   error.value = ""
   try {
-    for (const model of provider.models) {
-      await deleteAdminCatalogModelApi(key, model.id)
-    }
-    catalog.value = await deleteAdminCatalogProviderApi(key)
-    showGlobalToast("服务商已移除")
+    catalog.value = await deleteAdminCatalogGroupApi(task.id)
+    await refreshPricing()
+    showGlobalToast("路由组已删除")
   } catch (err: unknown) {
-    error.value = errorMessage(err, "移除服务商失败")
+    error.value = errorMessage(err, "路由组删除失败")
     showGlobalToast(error.value, "error")
-    await refreshCatalog()
-  } finally {
-    savingCatalog.value = false
   }
 }
 
@@ -304,6 +344,7 @@ async function syncCatalogProviderDev(key: string) {
   try {
     const data = await syncAdminCatalogProviderDevApi(key)
     catalog.value = data
+    await refreshPricing()
     const sync = data.extra
     if (!sync || !sync.dev_provider) {
       showGlobalToast("未在 models.dev 匹配到该服务商的资料，请检查服务商标识是否为官方 id（如 deepseek）")
@@ -320,6 +361,7 @@ async function createCatalogGroup(data: AdminRoutingGroupWrite) {
   error.value = ""
   try {
     catalog.value = await createAdminCatalogGroupApi(data)
+    await refreshPricing()
     showGlobalToast("路由组已创建")
   } catch (err: unknown) {
     error.value = errorMessage(err, "路由组创建失败")
@@ -331,6 +373,7 @@ async function updateCatalogGroup(id: string, data: Omit<AdminRoutingGroupWrite,
   error.value = ""
   try {
     catalog.value = await updateAdminCatalogGroupApi(id, data)
+    await refreshPricing()
     showGlobalToast("路由组已更新")
   } catch (err: unknown) {
     error.value = errorMessage(err, "路由组更新失败")
@@ -339,15 +382,13 @@ async function updateCatalogGroup(id: string, data: Omit<AdminRoutingGroupWrite,
 }
 
 async function deleteCatalogGroup(id: string) {
-  if (!window.confirm(`确定删除路由组 group/${id} 吗？若被模型定价引用将无法删除。`)) return
-  error.value = ""
-  try {
-    catalog.value = await deleteAdminCatalogGroupApi(id)
-    showGlobalToast("路由组已删除")
-  } catch (err: unknown) {
-    error.value = errorMessage(err, "路由组删除失败")
-    showGlobalToast(error.value, "error")
+  pendingConfirm.value = {
+    kind: "group",
+    id,
+    title: `删除路由组 group/${id}？`,
+    description: `确定删除路由组 group/${id} 吗？若仍在「模型定价」中上架或设为默认将无法删除。`,
   }
+  confirmDialogOpen.value = true
 }
 
 async function saveRules() {
@@ -541,11 +582,12 @@ async function saveBatchPrice() {
 }
 
 async function confirmDeleteCode() {
-  if (!codeToDelete.value) return
+  const target = codeToDelete.value
+  if (!target || deletingCode.value) return
   deletingCode.value = true
   error.value = ""
   try {
-    await deleteAdminRedeemCodeApi(codeToDelete.value.id)
+    await deleteAdminRedeemCodeApi(target.id)
     const currentPage = codes.value.items.length === 1 && codes.value.page > 1
       ? codes.value.page - 1
       : codes.value.page
@@ -572,6 +614,13 @@ watch(
     if (mode) activeTab.value = mode
   },
 )
+
+watch(
+  () => props.refreshToken,
+  (value, prev) => {
+    if (value !== undefined && value !== prev) load(codes.value.page)
+  },
+)
 </script>
 
 <template>
@@ -587,7 +636,6 @@ watch(
           <Button variant="outline" size="sm" :disabled="loading" @click="load(codes.page)"><RefreshCw class="h-4 w-4" :class="{ 'animate-spin': loading }" />刷新</Button>
         </div>
       </div>
-      <div v-if="error" class="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{{ error }}</div>
       <div v-if="!props.mode" class="mt-5 grid gap-3 sm:grid-cols-3">
         <button v-for="item in [
           { id: 'model', label: '模型配置', desc: '模型目录 + 按模型定价', icon: Settings2 },
@@ -600,6 +648,8 @@ watch(
         </button>
       </div>
     </div>
+
+    <div v-if="error" class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{{ error }}</div>
 
     <template v-if="currentTab === 'model'">
       <AiCatalogPanel
@@ -665,5 +715,13 @@ watch(
       @copy-code="copyCode"
     />
 
+    <ConfirmDialog
+      v-model:open="confirmDialogOpen"
+      :title="pendingConfirm?.title || '确认操作？'"
+      :description="pendingConfirm?.description || ''"
+      confirm-text="确认移除"
+      destructive
+      @confirm="executePendingConfirm"
+    />
   </section>
 </template>

@@ -5,16 +5,14 @@ defineOptions({
   inheritAttrs: false
 })
 import { useScroll } from "@vueuse/core"
-import { ArrowDown, ArrowUp, Eye, EyeOff, GripVertical, Plus, Trash2, LayoutList, ChevronDown, ChevronLeft, ChevronRight, PanelLeftClose, PanelLeftOpen, Settings, X } from "lucide-vue-next"
-import Button from "@/components/ui/button/Button.vue"
-import Input from "@/components/ui/input/Input.vue"
+import { ArrowDown, ArrowUp, Eye, EyeOff, GripVertical, Plus, Trash2, ChevronLeft, ChevronRight, Settings } from "lucide-vue-next"
+import AppDialog from "@/components/ui/dialog/AppDialog.vue"
 import ConfirmDialog from "@/components/ui/dialog/ConfirmDialog.vue"
 import type { ResumeData } from "@/types/resume"
 import { modulePresetGroups } from "@/utils/resumePresets"
 
 const isMobile = ref(false)
 const isTouchDevice = ref(false)
-const mobileExpanded = ref(false)
 const showSortModal = ref(false)
 const showAddModuleModal = ref(false)
 const showDeleteConfirm = ref(false)
@@ -35,7 +33,7 @@ function confirmDelete() {
 }
 
 const scrollContainer = ref<HTMLElement | null>(null)
-const { x, arrivedState } = useScroll(scrollContainer, { behavior: 'smooth' })
+const { arrivedState } = useScroll(scrollContainer, { behavior: 'smooth' })
 
 function scrollNav(direction: 'left' | 'right') {
   if (!scrollContainer.value) return
@@ -45,8 +43,12 @@ function scrollNav(direction: 'left' | 'right') {
 
 onMounted(() => {
   isMobile.value = window.innerWidth < 768
-  isTouchDevice.value = 'ontouchstart' in window || navigator.maxTouchPoints > 0
-  resizeHandler = () => { isMobile.value = window.innerWidth < 768 }
+  // 只把粗指针（纯触屏）当作触屏，不误伤带触摸屏的笔记本电脑鼠标拖拽排序
+  isTouchDevice.value = typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches
+  resizeHandler = () => {
+    isMobile.value = window.innerWidth < 768
+    isTouchDevice.value = typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches
+  }
   window.addEventListener('resize', resizeHandler)
 })
 
@@ -54,8 +56,8 @@ onUnmounted(() => {
   if (resizeHandler) window.removeEventListener('resize', resizeHandler)
 })
 
-const props = defineProps<{ data: ResumeData; current: string; formExpanded?: boolean }>()
-const emit = defineEmits<{ select: [key: string]; change: []; addCustom: [presetType?: string]; removeCustom: [key: string]; togglePanel: [] }>()
+const props = defineProps<{ data: ResumeData; current: string }>()
+const emit = defineEmits<{ select: [key: string]; change: []; addCustom: [presetType?: string]; removeCustom: [key: string] }>()
 const builtIn = ["basics", "summary", "education", "skills", "work", "projects", "awards"]
 let draggingKey = ""
 const orderedSections = computed(() => ["basics", ...(props.data.layout?.section_order || []).filter((item) => item !== "basics")])
@@ -163,6 +165,7 @@ function addModule(presetType?: string) {
           @dragover.prevent
           @drop.prevent="onDrop(element)"
           @dragstart.stop="onDragStart($event as DragEvent, element)"
+          @dragend="draggingKey = ''"
           @click="$emit('select', element)"
         >
           <!-- Title Text -->
@@ -210,9 +213,11 @@ function addModule(presetType?: string) {
       <!-- Settings / Sort Button (Sticky) -->
       <div class="relative z-raised flex items-center justify-center pl-0 pr-2 md:pr-3 shrink-0 bg-white">
         <button
+          type="button"
           class="group flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-zinc-400 transition-colors duration-100 hover:bg-zinc-100 hover:text-zinc-700 md:h-9 md:w-9"
           @click="showSortModal = true"
           title="排序与管理"
+          aria-label="排序与管理"
         >
           <Settings class="h-4 w-4 transition-transform duration-100 group-hover:rotate-90" stroke-width="1.75" />
         </button>
@@ -220,114 +225,86 @@ function addModule(presetType?: string) {
     </div>
   </div>
 
-  <!-- Mobile Sort Modal -->
-  <Teleport to="body">
-    <Transition
-      enter-active-class="transition duration-150 ease-out"
-      enter-from-class="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95"
-      enter-to-class="opacity-100 translate-y-0 sm:scale-100"
-      leave-active-class="transition duration-150 ease-in"
-      leave-from-class="opacity-100 translate-y-0 sm:scale-100"
-      leave-to-class="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95"
-    >
-      <div v-if="showSortModal" class="fixed inset-0 z-modal flex items-end sm:items-center justify-center p-0 sm:p-4 bg-wb-scrim/40 backdrop-blur-sm" @click.self="showSortModal = false">
-        <div class="bg-white rounded-t-2xl sm:rounded-2xl shadow-wb-popup w-full max-w-sm overflow-hidden flex flex-col max-h-[85vh]">
-          <div class="px-5 py-4 border-b border-zinc-100 flex items-center justify-between shrink-0">
-            <h3 class="font-semibold text-zinc-900">模块排序与管理</h3>
-            <button @click="showSortModal = false" class="p-2 -mr-2 text-zinc-400 hover:text-zinc-900 rounded-full hover:bg-zinc-100 transition-colors">
-              <X class="w-4 h-4" />
-            </button>
-          </div>
-          
-          <div class="overflow-y-auto p-3 space-y-1.5 flex-1">
-            <div v-for="(element, idx) in orderedSections" :key="element" class="flex items-center gap-3 px-3 py-3 rounded-xl bg-white border border-zinc-100">
-              <button class="flex-1 min-w-0 flex items-center text-left" @click="$emit('select', element); showSortModal = false">
-                <div class="text-[14px] font-medium transition-colors" :class="visible(element) ? (current === element ? 'text-blue-600' : 'text-zinc-900 hover:text-blue-600') : 'text-zinc-400 line-through'">
-                  {{ data.layout?.section_titles?.[element] || element }}
-                </div>
-              </button>
-              
-              <div class="flex items-center gap-1.5">
-                <button v-if="!builtIn.includes(element)" @click="triggerDelete(element)" class="flex h-8 w-8 items-center justify-center rounded-lg transition-colors text-red-300 hover:text-red-600 hover:bg-red-50" aria-label="删除模块">
-                  <Trash2 class="w-4 h-4" />
-                </button>
-                
-                <button @click="setVisible(element, !visible(element))" class="flex h-8 w-8 items-center justify-center rounded-lg transition-colors" :class="visible(element) ? 'text-zinc-500 hover:bg-zinc-100' : 'text-zinc-300 hover:text-zinc-500 hover:bg-zinc-100'" v-if="element !== 'basics'" :aria-label="visible(element) ? '隐藏模块' : '显示模块'">
-                  <Eye v-if="visible(element)" class="w-4 h-4" />
-                  <EyeOff v-else class="w-4 h-4" />
-                </button>
-                
-                <div class="flex items-center border border-zinc-200 rounded-lg bg-zinc-50/50" v-if="element !== 'basics'">
-                  <button @click="move(element, -1)" class="flex h-8 w-8 items-center justify-center text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 rounded-l-lg disabled:opacity-30 disabled:hover:bg-transparent transition-colors" :disabled="idx === 1" aria-label="上移">
-                    <ArrowUp class="w-3.5 h-3.5" />
-                  </button>
-                  <div class="w-[1px] h-4 bg-zinc-200"></div>
-                  <button @click="move(element, 1)" class="flex h-8 w-8 items-center justify-center text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 rounded-r-lg disabled:opacity-30 disabled:hover:bg-transparent transition-colors" :disabled="idx === orderedSections.length - 1" aria-label="下移">
-                    <ArrowDown class="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-          
-          <div class="p-4 border-t border-zinc-100 bg-white shrink-0 pb-safe grid grid-cols-2 gap-3">
-            <button @click="showAddModuleModal = true" class="w-full h-11 bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border border-zinc-200/80 rounded-xl font-medium text-[15px] flex items-center justify-center gap-1.5 transition active:scale-[0.98]">
-              <Plus class="w-4 h-4" />
-              添加模块
-            </button>
-            <button @click="showSortModal = false" class="w-full h-11 bg-wb-primary hover:bg-wb-primary-hover text-white rounded-xl font-medium text-[15px] transition-transform active:scale-[0.98]">
-              完成
-            </button>
-          </div>
+  <!-- 模块排序与管理弹窗 -->
+  <AppDialog
+    :open="showSortModal"
+    title="模块排序与管理"
+    max-width-class="max-w-sm"
+    body-class="max-h-[60vh] overflow-y-auto p-3 space-y-1.5"
+    footer-class="border-t border-zinc-100 bg-white p-4 grid grid-cols-2 gap-3"
+    @update:open="showSortModal = $event"
+  >
+    <div v-for="(element, idx) in orderedSections" :key="element" class="flex items-center gap-3 px-3 py-3 rounded-xl bg-white border border-zinc-100">
+      <button class="flex-1 min-w-0 flex items-center text-left" @click="$emit('select', element); showSortModal = false">
+        <div class="text-[14px] font-medium transition-colors" :class="visible(element) ? (current === element ? 'text-blue-600' : 'text-zinc-900 hover:text-blue-600') : 'text-zinc-400 line-through'">
+          {{ data.layout?.section_titles?.[element] || element }}
+        </div>
+      </button>
+      
+      <div class="flex items-center gap-1.5">
+        <button v-if="!builtIn.includes(element)" @click="triggerDelete(element)" class="flex h-8 w-8 items-center justify-center rounded-lg transition-colors text-red-300 hover:text-red-600 hover:bg-red-50" aria-label="删除模块">
+          <Trash2 class="w-4 h-4" />
+        </button>
+        
+        <button @click="setVisible(element, !visible(element))" class="flex h-8 w-8 items-center justify-center rounded-lg transition-colors" :class="visible(element) ? 'text-zinc-500 hover:bg-zinc-100' : 'text-zinc-300 hover:text-zinc-500 hover:bg-zinc-100'" v-if="element !== 'basics'" :aria-label="visible(element) ? '隐藏模块' : '显示模块'">
+          <Eye v-if="visible(element)" class="w-4 h-4" />
+          <EyeOff v-else class="w-4 h-4" />
+        </button>
+        
+        <div class="flex items-center border border-zinc-200 rounded-lg bg-zinc-50/50" v-if="element !== 'basics'">
+          <button @click="move(element, -1)" class="flex h-8 w-8 items-center justify-center text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 rounded-l-lg disabled:opacity-30 disabled:hover:bg-transparent transition-colors" :disabled="idx === 1" aria-label="上移">
+            <ArrowUp class="w-3.5 h-3.5" />
+          </button>
+          <div class="w-[1px] h-4 bg-zinc-200"></div>
+          <button @click="move(element, 1)" class="flex h-8 w-8 items-center justify-center text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 rounded-r-lg disabled:opacity-30 disabled:hover:bg-transparent transition-colors" :disabled="idx === orderedSections.length - 1" aria-label="下移">
+            <ArrowDown class="w-3.5 h-3.5" />
+          </button>
         </div>
       </div>
-    </Transition>
-  </Teleport>
+    </div>
 
-  <Teleport to="body">
-    <Transition
-      enter-active-class="transition duration-150 ease-out"
-      enter-from-class="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95"
-      enter-to-class="opacity-100 translate-y-0 sm:scale-100"
-      leave-active-class="transition duration-150 ease-in"
-      leave-from-class="opacity-100 translate-y-0 sm:scale-100"
-      leave-to-class="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95"
-    >
-      <div v-if="showAddModuleModal" class="fixed inset-0 z-overlay flex items-end sm:items-center justify-center p-0 sm:p-4 bg-wb-scrim/40 backdrop-blur-sm" @click.self="showAddModuleModal = false">
-        <div class="bg-white rounded-t-2xl sm:rounded-2xl shadow-wb-popup w-full max-w-2xl overflow-hidden flex flex-col max-h-[88vh]">
-          <div class="px-5 py-4 border-b border-zinc-100 flex items-center justify-between shrink-0">
-            <h3 class="font-semibold text-zinc-900">添加模块</h3>
-            <button @click="showAddModuleModal = false" class="p-2 -mr-2 text-zinc-400 hover:text-zinc-900 rounded-full hover:bg-zinc-100 transition-colors">
-              <X class="w-4 h-4" />
-            </button>
-          </div>
-          <div class="overflow-y-auto p-4 space-y-5 flex-1">
-            <section v-for="(presets, group) in presetGroups" :key="group" class="space-y-2">
-              <h4 class="px-1 text-xs font-semibold text-zinc-500">{{ group }}</h4>
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <button
-                  v-for="preset in presets"
-                  :key="preset.type"
-                  type="button"
-                  class="rounded-xl border border-zinc-200 bg-white px-3 py-3 text-left transition hover:border-zinc-900 hover:bg-wb-hover "
-                  @click="addModule(preset.type)"
-                >
-                  <div class="text-sm font-semibold text-zinc-900">{{ preset.title }}</div>
-                  <div class="mt-1 text-xs leading-relaxed text-zinc-500">{{ preset.description }}</div>
-                </button>
-              </div>
-            </section>
-          </div>
-          <div class="p-4 border-t border-zinc-100 bg-white shrink-0 pb-safe">
-            <button @click="addModule()" class="w-full h-11 bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border border-dashed border-zinc-300 rounded-xl font-medium text-[15px] flex items-center justify-center gap-1.5 transition active:scale-[0.98]">
-              <Plus class="w-4 h-4" />
-              空白自定义模块
-            </button>
-          </div>
-        </div>
+    <template #footer>
+      <button @click="showAddModuleModal = true" class="w-full h-10 bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border border-zinc-200/80 rounded-lg font-medium text-sm flex items-center justify-center gap-1.5 transition active:scale-[0.98]">
+        <Plus class="w-4 h-4" />
+        添加模块
+      </button>
+      <button @click="showSortModal = false" class="w-full h-10 bg-wb-primary hover:bg-wb-primary-hover text-white rounded-lg font-medium text-sm transition-transform active:scale-[0.98]">
+        完成
+      </button>
+    </template>
+  </AppDialog>
+
+  <AppDialog
+    :open="showAddModuleModal"
+    title="添加模块"
+    max-width-class="max-w-2xl"
+    body-class="max-h-[65vh] overflow-y-auto p-4 space-y-5"
+    footer-class="border-t border-zinc-100 bg-white p-4"
+    @update:open="showAddModuleModal = $event"
+  >
+    <section v-for="(presets, group) in presetGroups" :key="group" class="space-y-2">
+      <h4 class="px-1 text-xs font-semibold text-zinc-500">{{ group }}</h4>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <button
+          v-for="preset in presets"
+          :key="preset.type"
+          type="button"
+          class="rounded-xl border border-zinc-200 bg-white px-3 py-3 text-left transition hover:border-zinc-900 hover:bg-wb-hover"
+          @click="addModule(preset.type)"
+        >
+          <div class="text-sm font-semibold text-zinc-900">{{ preset.title }}</div>
+          <div class="mt-1 text-xs leading-relaxed text-zinc-500">{{ preset.description }}</div>
+        </button>
       </div>
-    </Transition>
-  </Teleport>
+    </section>
+
+    <template #footer>
+      <button @click="addModule()" class="w-full h-10 bg-zinc-50 hover:bg-zinc-100 text-zinc-700 border border-dashed border-zinc-300 rounded-lg font-medium text-sm flex items-center justify-center gap-1.5 transition active:scale-[0.98]">
+        <Plus class="w-4 h-4" />
+        空白自定义模块
+      </button>
+    </template>
+  </AppDialog>
 
   <ConfirmDialog 
     v-model:open="showDeleteConfirm" 

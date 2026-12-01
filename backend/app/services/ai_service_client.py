@@ -207,6 +207,7 @@ async def ai_service_task_events(
     input_payload: dict[str, Any],
     *,
     model_ref: str | None = None,
+    images: list[dict[str, str]] | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """Stream NDJSON events for a one-shot task (generate / import, ticket 09).
@@ -223,6 +224,8 @@ async def ai_service_task_events(
     payload: dict[str, Any] = {"task": task_type, "input": input_payload}
     if model_ref:
         payload["model"] = model_ref
+    if images:
+        payload["images"] = images
 
     url = f"{settings.ai_service_url.rstrip('/')}/v1/task"
     headers = {"Authorization": f"Bearer {settings.ai_service_token}"}
@@ -261,6 +264,7 @@ async def ai_service_task_result(
     input_payload: dict[str, Any],
     *,
     model_ref: str | None = None,
+    images: list[dict[str, str]] | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Run a one-shot task to completion and return ``(result_data, usage)``.
@@ -272,7 +276,13 @@ async def ai_service_task_result(
 
     data: dict[str, Any] | None = None
     usage: list[dict[str, Any]] = []
-    async for event in ai_service_task_events(task_type, input_payload, model_ref=model_ref, transport=transport):
+    async for event in ai_service_task_events(
+        task_type,
+        input_payload,
+        model_ref=model_ref,
+        images=images,
+        transport=transport,
+    ):
         event_type = event.get("type")
         if event_type == "result":
             data = event.get("data") or {}
@@ -289,9 +299,10 @@ def ai_service_task_result_sync(
     input_payload: dict[str, Any],
     *,
     model_ref: str | None = None,
+    images: list[dict[str, str]] | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Sync bridge for threadpool (``def``) routes: run the async one-shot task on a fresh loop."""
-    return asyncio.run(ai_service_task_result(task_type, input_payload, model_ref=model_ref))
+    return asyncio.run(ai_service_task_result(task_type, input_payload, model_ref=model_ref, images=images))
 
 
 def _catalog_headers() -> dict[str, str]:

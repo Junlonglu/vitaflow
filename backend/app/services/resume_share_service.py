@@ -59,6 +59,18 @@ def normalize_expire_time(value: datetime | None) -> datetime | None:
     return value
 
 
+def format_share_time(value: datetime | None) -> str | None:
+    """将数据库中的本地 naive 时间附带本地时区偏移序列化，避免浏览器按 UTC 解析偏移 8 小时。"""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        try:
+            return value.astimezone().isoformat()
+        except (OSError, OverflowError, ValueError):
+            return value.isoformat()
+    return value.isoformat()
+
+
 def share_is_expired(expire_time: datetime | None) -> bool:
     return bool(expire_time and expire_time <= datetime.now())
 

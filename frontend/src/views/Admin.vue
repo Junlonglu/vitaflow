@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { errorMessage } from "@/utils/errorText"
-import { computed, onMounted, ref } from "vue"
+import { computed, onMounted, ref, watch } from "vue"
+import { useRoute, useRouter } from "vue-router"
 import {
-  Activity, Bot, Download, FileText, LayoutDashboard, LayoutTemplate, Megaphone,
+  Activity, Bot, ClipboardList, Download, FileText, LayoutDashboard, LayoutTemplate, Megaphone,
   Briefcase, Eye, EyeOff, Gift, MessageSquare, RefreshCw, Settings, ShieldCheck, SlidersHorizontal, Ticket, Users, Zap,
 } from "lucide-vue-next"
 import Button from "@/components/ui/button/Button.vue"
@@ -15,6 +16,7 @@ import AdminResumesPanel from "@/components/admin/AdminResumesPanel.vue"
 import AdminExportsPanel from "@/components/admin/AdminExportsPanel.vue"
 import AdminFeedbacksPanel from "@/components/admin/AdminFeedbacksPanel.vue"
 import AdminAiTasksPanel from "@/components/admin/AdminAiTasksPanel.vue"
+import AdminAuditLogsPanel from "@/components/admin/AdminAuditLogsPanel.vue"
 import AdminPointTransactionsPanel from "@/components/admin/AdminPointTransactionsPanel.vue"
 import AdminResumeStartersPanel from "@/components/admin/AdminResumeStartersPanel.vue"
 import AdminObservabilityPanel from "@/components/admin/AdminObservabilityPanel.vue"
@@ -34,9 +36,34 @@ import {
 } from "@/utils/adminFormat"
 import { showGlobalToast } from "@/utils/toast"
 
-type Section = "dashboard" | "announcements" | "users" | "resumes" | "ai" | "point-transactions" | "ai-models" | "point-rules" | "redeem-codes" | "system-settings" | "feedbacks" | "exports" | "templates" | "industry-templates" | "health"
+type Section = "dashboard" | "announcements" | "users" | "resumes" | "ai" | "point-transactions" | "ai-models" | "point-rules" | "redeem-codes" | "system-settings" | "feedbacks" | "exports" | "templates" | "industry-templates" | "health" | "audit-logs"
 
-const section = ref<Section>("dashboard")
+const VALID_SECTIONS = new Set<Section>([
+  "dashboard",
+  "announcements",
+  "users",
+  "resumes",
+  "ai",
+  "point-transactions",
+  "ai-models",
+  "point-rules",
+  "redeem-codes",
+  "system-settings",
+  "feedbacks",
+  "exports",
+  "templates",
+  "industry-templates",
+  "health",
+  "audit-logs",
+])
+
+function resolveSection(value: unknown): Section {
+  return typeof value === "string" && VALID_SECTIONS.has(value as Section) ? (value as Section) : "dashboard"
+}
+
+const route = useRoute()
+const router = useRouter()
+const section = ref<Section>(resolveSection(route.query.section))
 const loading = ref(false)
 const error = ref("")
 const pageSize = ref(ADMIN_PAGE_SIZE_DEFAULT)
@@ -44,7 +71,8 @@ const dashboard = ref<DashboardData | null>(null)
 // 看板时间窗口由面板上的分段控件改，页面只负责按新窗口重新取数
 const dashboardRange = ref("7d")
 const templates = ref<PageData<AdminTemplate>>({ items: [], total: 0, page: 1, page_size: ADMIN_PAGE_SIZE_DEFAULT })
-// 健康与对账页自己拉两个接口，外壳只负责通知它「该刷新了」并同步其加载态
+// 子面板自己拉数据，外壳点击刷新时递增 token 通知当前挂载的面板重拉
+const panelRefresh = ref(0)
 const healthRefresh = ref(0)
 const healthLoading = ref(false)
 
@@ -91,37 +119,62 @@ const navGroups = [
       { id: "templates", label: "模板设置", icon: LayoutTemplate },
       { id: "industry-templates", label: "岗位预设", icon: Briefcase },
       { id: "health", label: "健康与对账", icon: ShieldCheck },
+      { id: "audit-logs", label: "操作审计", icon: ClipboardList },
     ],
   },
 ]
 const navItems = navGroups.flatMap((group) => group.items)
+
+function extractQuery(query: Record<string, unknown>): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(query)) {
+    if (typeof v === "string" && v !== "") out[k] = v
+  }
+  return out
+}
+
+const activeQuery = ref<Record<string, string>>(extractQuery(route.query))
 
 const currentTitle = computed(() => navItems.find((item) => item.id === section.value)?.label || "管理后台")
 const currentPage = computed(() => {
   if (section.value === "templates") return templates.value
   return null
 })
-const totalPages = computed(() => currentPage.value ? Math.max(1, Math.ceil(currentPage.value.total / currentPage.value.page_size)) : 1)
-const pageNumbers = computed(() => {
-  const current = currentPage.value?.page || 1
-  const start = Math.max(1, Math.min(current - 2, totalPages.value - 4))
-  const end = Math.min(totalPages.value, start + 4)
-  return Array.from({ length: end - start + 1 }, (_, index) => start + index)
-})
 function changeDashboardRange(value: string) {
   dashboardRange.value = value
   load()
 }
 
+function handleRefresh() {
+  if (section.value === "health") {
+    healthRefresh.value += 1
+    return
+  }
+  if (section.value === "dashboard" || section.value === "system-settings" || section.value === "templates") {
+    load(currentPage.value?.page || 1)
+    return
+  }
+  panelRefresh.value += 1
+}
+
+
+let loadSeq = 0
 
 async function load(page = 1) {
+  const seq = ++loadSeq
+  const targetSection = section.value
   loading.value = true
   error.value = ""
   try {
-    if (section.value === "dashboard") dashboard.value = await getAdminDashboardApi(dashboardRange.value)
+    if (targetSection === "dashboard") {
+      const res = await getAdminDashboardApi(dashboardRange.value)
+      if (seq !== loadSeq) return
+      dashboard.value = res
+    }
 
-    if (section.value === "system-settings") {
+    if (targetSection === "system-settings") {
       const data = await getAdminSettingsApi()
+      if (seq !== loadSeq) return
       settingsForm.value = {
         signup_gift_points: Number(data.signup_gift_points || 0),
         redeem_daily_attempt_limit: Number(data.redeem_daily_attempt_limit || 10),
@@ -130,20 +183,53 @@ async function load(page = 1) {
         user_agreement: data.user_agreement || "",
       }
     }
-    if (section.value === "templates") templates.value = await getAdminTemplatesApi({ page, page_size: pageSize.value })
-    if (section.value === "health") healthRefresh.value += 1
+    if (targetSection === "templates") {
+      const res = await getAdminTemplatesApi({ page, page_size: pageSize.value })
+      if (seq !== loadSeq) return
+      templates.value = res
+    }
+    if (targetSection === "health") healthRefresh.value += 1
   } catch (err: unknown) {
+    if (seq !== loadSeq) return
     error.value = errorMessage(err, "数据加载失败")
   } finally {
-    loading.value = false
+    if (seq === loadSeq) loading.value = false
   }
 }
 
-function switchSection(value: Section) {
+function switchSection(value: Section, extraQuery?: Record<string, string | undefined>) {
+  const nextQuery: Record<string, string> = { section: value }
+  if (extraQuery) {
+    for (const [k, v] of Object.entries(extraQuery)) {
+      if (v !== undefined && v !== "") nextQuery[k] = v
+    }
+  }
+  // 必须先同步更新 activeQuery 再切换 section，避免目标子面板在 router.replace 生效前挂载而读到旧 query
+  activeQuery.value = nextQuery
   section.value = value
   pageSize.value = ADMIN_PAGE_SIZE_DEFAULT
+  router.replace({ query: nextQuery }).catch(() => null)
   load()
 }
+
+function handleDrilldown(payload: { section: string; query?: Record<string, string | undefined> }) {
+  const target = resolveSection(payload.section)
+  switchSection(target, payload.query)
+}
+
+watch(
+  () => route.query,
+  (next) => {
+    const resolved = resolveSection(next.section)
+    const extracted = extractQuery(next)
+    activeQuery.value = extracted
+    if (resolved !== section.value) {
+      section.value = resolved
+      pageSize.value = ADMIN_PAGE_SIZE_DEFAULT
+      load()
+    }
+  },
+)
 
 function handleShellSection(value: string) {
   switchSection(value as Section)
@@ -210,19 +296,20 @@ onMounted(() => load())
     :loading="loading || (section === 'health' && healthLoading)"
     :error="error"
     @switch-section="handleShellSection"
-    @refresh="load(currentPage?.page || 1)"
+    @refresh="handleRefresh"
   >
         <AdminDashboardPanel
           v-if="section === 'dashboard' && dashboard"
           :dashboard="dashboard"
           :range="dashboardRange"
           @update:range="changeDashboardRange"
+          @navigate="handleDrilldown"
         />
 
-        <AnnouncementManager v-else-if="section === 'announcements'" />
-        <AiSettingsManager v-else-if="section === 'ai-models'" mode="model" />
-        <AiSettingsManager v-else-if="section === 'point-rules'" mode="rules" />
-        <AiSettingsManager v-else-if="section === 'redeem-codes'" mode="codes" />
+        <AnnouncementManager v-else-if="section === 'announcements'" :refresh-token="panelRefresh" />
+        <AiSettingsManager v-else-if="section === 'ai-models'" mode="model" :refresh-token="panelRefresh" />
+        <AiSettingsManager v-else-if="section === 'point-rules'" mode="rules" :refresh-token="panelRefresh" />
+        <AiSettingsManager v-else-if="section === 'redeem-codes'" mode="codes" :refresh-token="panelRefresh" />
 
         <template v-else-if="section === 'system-settings'">
           <div class="space-y-4 max-w-5xl">
@@ -239,7 +326,7 @@ onMounted(() => load())
                 </div>
                 <div class="mt-4">
                   <label class="mb-2.5 flex items-center gap-1 text-xs font-medium text-zinc-700">新用户赠送点数<FieldTip text="新用户完成注册后自动发放 Flow Points，设为 0 则不赠送。" /></label>
-                  <input v-model.number="settingsForm.signup_gift_points" type="number" min="0" class="block h-11 w-full rounded-xl border border-zinc-200 bg-white px-3.5 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" />
+                  <input v-model.number="settingsForm.signup_gift_points" type="number" min="0" class="block h-11 w-full rounded-lg border border-zinc-200 bg-white px-3.5 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" />
                 </div>
               </article>
               
@@ -254,7 +341,7 @@ onMounted(() => load())
                 </div>
                 <div class="mt-4">
                   <label class="mb-2.5 flex items-center gap-1 text-xs font-medium text-zinc-700">接收邮箱<FieldTip text="用户提交意见反馈后发送提醒邮件，留空则不发送。" /></label>
-                  <input v-model.trim="settingsForm.feedback_notify_email" type="email" placeholder="admin@example.com" class="block h-11 w-full rounded-xl border border-zinc-200 bg-white px-3.5 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" />
+                  <input v-model.trim="settingsForm.feedback_notify_email" type="email" placeholder="admin@example.com" class="block h-11 w-full rounded-lg border border-zinc-200 bg-white px-3.5 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" />
                 </div>
               </article>
 
@@ -269,7 +356,7 @@ onMounted(() => load())
                 </div>
                 <div class="mt-4">
                   <label class="mb-2.5 flex items-center gap-1 text-xs font-medium text-zinc-700">每日尝试次数<FieldTip text="限制每个用户每天尝试兑换码的次数，降低撞码和误操作风险。" /></label>
-                  <input v-model.number="settingsForm.redeem_daily_attempt_limit" type="number" min="0" max="1000" class="block h-11 w-full rounded-xl border border-zinc-200 bg-white px-3.5 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" />
+                  <input v-model.number="settingsForm.redeem_daily_attempt_limit" type="number" min="0" max="1000" class="block h-11 w-full rounded-lg border border-zinc-200 bg-white px-3.5 text-sm outline-none transition-colors focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900" />
                 </div>
               </article>
             </section>
@@ -296,25 +383,29 @@ onMounted(() => load())
           </div>
         </template>
 
-        <AdminUsersPanel v-else-if="section === 'users'" />
-        <AdminResumesPanel v-else-if="section === 'resumes'" />
-        <AdminExportsPanel v-else-if="section === 'exports'" />
-        <AdminFeedbacksPanel v-else-if="section === 'feedbacks'" />
-        <AdminAiTasksPanel v-else-if="section === 'ai'" />
-        <AdminPointTransactionsPanel v-else-if="section === 'point-transactions'" />
+        <AdminUsersPanel v-else-if="section === 'users'" :refresh-token="panelRefresh" :initial-query="activeQuery" />
+        <AdminResumesPanel v-else-if="section === 'resumes'" :refresh-token="panelRefresh" />
+        <AdminExportsPanel v-else-if="section === 'exports'" :refresh-token="panelRefresh" />
+        <AdminFeedbacksPanel v-else-if="section === 'feedbacks'" :refresh-token="panelRefresh" />
+        <AdminAiTasksPanel v-else-if="section === 'ai'" :refresh-token="panelRefresh" :initial-query="activeQuery" />
+        <AdminPointTransactionsPanel v-else-if="section === 'point-transactions'" :refresh-token="panelRefresh" :initial-query="activeQuery" />
 
-        <AdminResumeStartersPanel v-else-if="section === 'industry-templates'" />
-        <AdminObservabilityPanel v-else-if="section === 'health'" :refresh-token="healthRefresh" @loading-change="healthLoading = $event" />
+        <AdminResumeStartersPanel v-else-if="section === 'industry-templates'" :refresh-token="panelRefresh" />
+        <AdminObservabilityPanel v-else-if="section === 'health'" :refresh-token="healthRefresh" @loading-change="healthLoading = $event" @navigate="handleDrilldown" />
+        <AdminAuditLogsPanel v-else-if="section === 'audit-logs'" :refresh-token="panelRefresh" />
 
         <template v-else>
           <div class="overflow-hidden rounded-xl border border-zinc-200 bg-white">
             <div v-if="loading" class="flex h-64 items-center justify-center text-sm text-zinc-400"><RefreshCw class="mr-2 h-4 w-4 animate-spin" />正在加载</div>
             <div v-else class="overflow-x-auto">
               <div v-if="section === 'templates'" class="grid gap-5 p-6 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-                <article v-for="item in templates.items" :key="item.template_id" class="group relative flex flex-col rounded-xl bg-white p-4 border border-zinc-200/60 transition hover:border-zinc-300">
+                <article v-for="item in templates.items" :key="item.template_id" class="group relative flex flex-col rounded-xl bg-white p-4 border border-zinc-200/60 transition hover:border-zinc-300" :class="{ 'opacity-75': !item.is_visible }">
                   <div class="flex items-center justify-between gap-2">
                     <h2 class="text-sm font-medium text-zinc-800 truncate">{{ item.name }}</h2>
-                    <span class="rounded-md bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-600 shrink-0">{{ item.usage_count }} 人</span>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      <span v-if="!item.is_visible" class="rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-xs font-medium text-amber-700">已隐藏</span>
+                      <span class="rounded-md bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-600">{{ item.usage_count }} 人</span>
+                    </div>
                   </div>
 
                   <!-- Pure Preview Area -->
@@ -344,7 +435,7 @@ onMounted(() => load())
                     >
                       <EyeOff v-if="item.is_visible" class="h-3.5 w-3.5" />
                       <Eye v-else class="h-3.5 w-3.5" />
-                      <span>{{ item.is_visible ? '隐藏' : '已展示' }}</span>
+                      <span>{{ item.is_visible ? '隐藏' : '恢复展示' }}</span>
                     </button>
                   </div>
                 </article>

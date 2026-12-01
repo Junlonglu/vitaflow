@@ -2,7 +2,7 @@
 import { errorMessage } from "@/utils/errorText"
 import { computed, nextTick, ref, onMounted, onUnmounted, watch } from "vue"
 import Sortable from "sortablejs"
-import { Award, Banknote, BookOpen, Briefcase, Building2, Calendar, CalendarCheck, Car, ChevronDown, ChevronRight, Code2, Cpu, Github, Globe, GraduationCap, GripVertical, Heart, IdCard, Images, Info, Languages, Laptop, Link, Linkedin, Mail, Map, MapPin, MessageCircle, Phone, Plus, Rocket, School, Sparkles, Star, Tag, Trash2, UserRound, Wallet, Wrench, LoaderCircle, CheckCircle2, AlertCircle, Camera, X } from "lucide-vue-next"
+import { Award, Banknote, BookOpen, Briefcase, Building2, Calendar, CalendarCheck, Car, ChevronDown, ChevronRight, Code2, Cpu, Github, Globe, GraduationCap, GripVertical, Heart, IdCard, Images, Info, Languages, Laptop, Link, Linkedin, Mail, Map, MapPin, MessageCircle, Phone, Plus, Rocket, School, Sparkles, Star, Tag, Trash2, UserRound, Wallet, Wrench, LoaderCircle, Camera, X } from "lucide-vue-next"
 import Button from "@/components/ui/button/Button.vue"
 import Input from "@/components/ui/input/Input.vue"
 import ConfirmDialog from "@/components/ui/dialog/ConfirmDialog.vue"
@@ -12,6 +12,7 @@ import { uploadAvatarApi } from "@/api/file"
 import { listAvatarsApi, type AvatarItem } from "@/api/avatar"
 import { avatarObjectName, avatarSrc, AVATAR_MAX_BYTES, AVATAR_MAX_LABEL } from "@/utils/avatar"
 import { basicInfoPresets } from "@/utils/resumePresets"
+import { showGlobalToast } from "@/utils/toast"
 
 // 模板是多根（根 div + ConfirmDialog + AvatarCropperModal）：Vue 不会自动透传 attrs，
 // 关掉自动继承并绑到根 div，否则调用方传的 class/style 会被静默丢弃。
@@ -264,25 +265,11 @@ watch(
     }
   },
 )
-ensureConfig()
 const availableBasicPresets = computed(() => {
-  ensureConfig()
   const used = new Set((props.basics.custom_fields || []).map((field: any) => field.preset_key).filter(Boolean))
   return basicInfoPresets.filter((preset) => !used.has(preset.key))
 })
 const isUploading = ref(false)
-const toastMessage = ref("")
-const toastType = ref<"success" | "error">("success")
-
-function showToast(msg: string, type: "success" | "error" = "success") {
-  toastMessage.value = msg
-  toastType.value = type
-  setTimeout(() => {
-    if (toastMessage.value === msg) {
-      toastMessage.value = ""
-    }
-  }, 3000)
-}
 
 const showCropper = ref(false)
 const cropImageUrl = ref("")
@@ -295,23 +282,23 @@ const isLabelTruncated = (text: string) => {
 const cropImageName = ref("")
 
 function handleFileSelect(e: Event) {
-  const file = (e.target as HTMLInputElement).files?.[0]
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  // Reset input before early returns so the same file can be selected again if needed
+  input.value = ""
   if (!file) return
   if (file.size > AVATAR_MAX_BYTES) {
-    showToast(`图片不能超过 ${AVATAR_MAX_LABEL}`, "error")
+    showGlobalToast(`图片不能超过 ${AVATAR_MAX_LABEL}`, "error")
     return
   }
-  
+
   const reader = new FileReader()
-  reader.onload = (e) => {
-    cropImageUrl.value = e.target?.result as string
+  reader.onload = (ev) => {
+    cropImageUrl.value = ev.target?.result as string
     cropImageName.value = file.name || "avatar.jpg"
     showCropper.value = true
   }
   reader.readAsDataURL(file)
-  
-  // Reset input so the same file can be selected again if needed
-  ;(e.target as HTMLInputElement).value = ""
 }
 
 async function handleCropped(blob: Blob) {
@@ -322,10 +309,10 @@ async function handleCropped(blob: Blob) {
     // 存对象名而不是完整 URL：换域名/换部署不该让简历里的照片失效。
     props.basics.avatar = result.object_name
     emit("change")
-    showToast("头像上传成功", "success")
+    showGlobalToast("头像上传成功", "success")
     if (libraryOpen.value) void refreshLibrary()
   } catch (error: unknown) {
-    showToast(errorMessage(error, "上传失败"), "error")
+    showGlobalToast(errorMessage(error, "上传失败"), "error")
   } finally {
     isUploading.value = false
   }
@@ -464,20 +451,26 @@ function addPresetField(preset: (typeof basicInfoPresets)[number]) {
         </div>
       </div>
     </div>
-    <div class="rounded-xl border border-zinc-200/80 bg-white">
-      <div class="flex items-center justify-between p-2.5 md:p-4 border-b border-zinc-100/80">
-        <h3 class="text-xs md:text-sm font-semibold text-zinc-900">附加信息</h3>
-        <Button size="sm" variant="outline" class="h-7 md:h-8 text-xs md:text-sm border-zinc-200" aria-label="添加字段" @click="addCustom"><Plus class="h-3.5 w-3.5 md:h-4 md:w-4 shrink-0" /><span class="hidden md:inline">添加字段</span></Button>
+    <div class="border-t border-zinc-200/70 pt-4">
+      <div class="flex items-center justify-between pb-3">
+        <div>
+          <h3 class="text-sm font-semibold text-zinc-900">附加信息</h3>
+          <p class="mt-0.5 text-xs text-zinc-400">按行排列展示在简历抬头，可拖拽调整顺序</p>
+        </div>
+        <Button size="sm" variant="outline" class="h-8 text-xs md:text-[13px] border-zinc-200" aria-label="添加字段" @click="addCustom"><Plus class="h-3.5 w-3.5 shrink-0" /><span>添加字段</span></Button>
       </div>
-      <div ref="fieldsCardEl" :key="remountKey" class="p-1.5 md:p-3 space-y-1.5 md:space-y-2">
+      <div ref="fieldsCardEl" :key="remountKey" class="space-y-3">
         <template v-for="row in ROW_KEYS" :key="row">
-          <div class="px-1 text-xs font-medium text-zinc-400">第 {{ row }} 行</div>
-          <div data-row-container :data-row="row" class="space-y-1.5 md:space-y-2 min-h-[46px] rounded-lg">
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-medium text-zinc-400">第 {{ row }} 行</span>
+            <span class="h-px flex-1 bg-zinc-100"></span>
+          </div>
+          <div data-row-container :data-row="row" class="space-y-2 min-h-[36px]">
             <div
               v-for="item in rowItems[row]"
               :key="item.uid"
               :data-uid="item.uid"
-              class="field-row flex items-center gap-1.5 md:gap-3 p-1.5 md:p-2 rounded-xl border border-zinc-100 hover:border-zinc-300 bg-zinc-50/50 hover:bg-white transition-colors group hover:z-raised focus-within:z-raised"
+              class="field-row flex flex-wrap items-center gap-1.5 md:flex-nowrap md:gap-2.5 rounded-lg py-0.5 transition-colors group hover:z-raised focus-within:z-raised"
               :class="activeIconPicker === itemPickerKey(item) ? 'z-raised relative' : 'z-base relative'"
             >
               <!-- Drag Handle -->
@@ -486,37 +479,52 @@ function addPresetField(preset: (typeof basicInfoPresets)[number]) {
               </span>
               <!-- Icon Picker -->
               <div class="relative shrink-0 icon-picker-container">
-                <button class="flex h-8 w-8 md:h-9 md:w-9 items-center justify-center rounded-lg border border-zinc-200 bg-white hover:border-zinc-400 hover:bg-wb-hover transition-colors" :title="item.icon" @click="activeIconPicker = activeIconPicker === itemPickerKey(item) ? '' : itemPickerKey(item)">
-                  <component :is="iconMap[item.icon] || Info" class="h-3.5 w-3.5 md:h-4 md:w-4 text-zinc-600" />
+                <button type="button" class="flex h-9 w-9 items-center justify-center rounded-lg border border-zinc-200 bg-white hover:border-zinc-400 hover:bg-wb-hover transition-colors" :title="item.icon" aria-label="选择图标" @click="activeIconPicker = activeIconPicker === itemPickerKey(item) ? '' : itemPickerKey(item)">
+                  <component :is="iconMap[item.icon] || Info" class="h-4 w-4 text-zinc-600" />
                 </button>
-                <div v-if="activeIconPicker === itemPickerKey(item)" class="absolute left-0 bottom-11 z-raised grid w-56 grid-cols-6 gap-1 rounded-xl border border-zinc-200 bg-white/95 backdrop-blur-md p-2 shadow-wb-popup">
-                  <button v-for="icon in iconOptions" :key="icon.value" class="flex h-8 w-8 items-center justify-center rounded-md hover:bg-zinc-100 transition-colors" :title="icon.label" @click="setItemIcon(item, icon.value)">
+                <div v-if="activeIconPicker === itemPickerKey(item)" class="absolute left-0 bottom-11 z-popover grid w-56 grid-cols-6 gap-1 rounded-xl border border-zinc-200 bg-white/95 backdrop-blur-md p-2 shadow-wb-popup">
+                  <button v-for="icon in iconOptions" :key="icon.value" type="button" class="flex h-8 w-8 items-center justify-center rounded-md hover:bg-zinc-100 transition-colors" :title="icon.label" @click="setItemIcon(item, icon.value)">
                     <component :is="icon.component" class="h-4 w-4 text-zinc-700" />
                   </button>
                 </div>
               </div>
 
-              <!-- Label -->
-              <div class="relative group/label hidden md:block w-16 shrink-0 outline-none" tabindex="0">
-                <div class="text-[14px] font-medium px-1 truncate cursor-pointer" :class="item.kind === 'builtin' ? 'text-zinc-700' : 'text-zinc-500'">{{ item.label }}</div>
+              <!-- Label: 自定义字段支持就地改名，移动端同样可见不再丢失标签 -->
+              <input
+                v-if="item.kind === 'custom'"
+                v-model="basics.custom_fields[item.index!].label"
+                type="text"
+                placeholder="字段名"
+                aria-label="自定义字段名称"
+                class="h-9 w-24 shrink-0 rounded-lg border border-zinc-200 bg-white px-2.5 text-[13px] font-medium text-zinc-700 outline-none transition-colors placeholder:text-zinc-400 focus:border-zinc-900"
+                @input="$emit('change')"
+              />
+              <div v-else class="relative group/label w-16 shrink-0 outline-none" tabindex="0">
+                <div class="text-[13px] font-medium px-1 truncate text-zinc-600">{{ item.label }}</div>
                 <div v-if="isLabelTruncated(item.label)" class="absolute left-0 top-full mt-1.5 z-popover hidden group-hover/label:block group-focus/label:block w-max max-w-[200px] whitespace-normal rounded-md bg-zinc-900 px-2.5 py-1 text-xs text-white shadow-wb-popup pointer-events-none">
                   {{ item.label }}
                 </div>
               </div>
 
               <!-- Content Input -->
-              <div v-if="item.kind === 'custom'" class="relative flex-1 min-w-0">
-                <Input v-model="basics.custom_fields[item.index!].value" placeholder="附加内容" class="w-full pr-9" style="padding-right: 2.25rem;" @update:model-value="$emit('change')" />
+              <div v-if="item.kind === 'custom'" class="relative flex-1 min-w-[140px]">
+                <Input
+                  v-model="basics.custom_fields[item.index!].value"
+                  :placeholder="`填写${basics.custom_fields[item.index!].label || '附加内容'}`"
+                  class="w-full pr-9"
+                  style="padding-right: 2.25rem;"
+                  @update:model-value="$emit('change')"
+                />
                 <button
                   type="button"
-                  class="absolute right-1.5 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-lg text-zinc-300 hover:text-red-600 hover:bg-red-50 transition-colors"
+                  class="absolute right-1.5 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:text-red-600 hover:bg-red-50 transition-colors"
                   aria-label="删除该字段"
                   @click="triggerDeleteField(item.index!)"
                 >
                   <Trash2 class="h-3.5 w-3.5" />
                 </button>
               </div>
-              <Input v-else v-model="basics[item.key!]" :placeholder="item.label" class="flex-1 min-w-0" @update:model-value="$emit('change')" />
+              <Input v-else v-model="basics[item.key!]" :placeholder="`填写${item.label}`" class="flex-1 min-w-[140px]" @update:model-value="$emit('change')" />
             </div>
           </div>
         </template>
@@ -543,16 +551,6 @@ function addPresetField(preset: (typeof basicInfoPresets)[number]) {
         </div>
       </div>
     </div>
-    
-    <Teleport to="body">
-      <Transition name="toast-slide">
-        <div v-if="toastMessage" class="fixed bottom-10 left-1/2 -translate-x-1/2 z-toast flex w-max max-w-[90vw] items-center gap-2 rounded-xl bg-zinc-900 px-5 py-3 text-sm font-medium text-white shadow-wb-popup border border-zinc-800">
-          <CheckCircle2 v-if="toastType === 'success'" class="h-4 w-4 shrink-0 text-emerald-400" />
-          <AlertCircle v-else-if="toastType === 'error'" class="h-4 w-4 shrink-0 text-red-400" />
-          <span class="break-words">{{ toastMessage }}</span>
-        </div>
-      </Transition>
-    </Teleport>
   </div>
 
   <ConfirmDialog 
@@ -577,14 +575,5 @@ function addPresetField(preset: (typeof basicInfoPresets)[number]) {
 }
 .sortable-chosen {
   cursor: grabbing;
-}
-.toast-slide-enter-active,
-.toast-slide-leave-active {
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-}
-.toast-slide-enter-from,
-.toast-slide-leave-to {
-  opacity: 0;
-  transform: translate(-50%, 20px) scale(0.95);
 }
 </style>

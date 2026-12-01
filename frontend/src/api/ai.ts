@@ -1,4 +1,4 @@
-import request, { API_BASE_URL } from "./request"
+import request, { API_BASE_URL, ApiError, redirectToLoginOn401 } from "./request"
 import { showGlobalToast } from "@/utils/toast"
 
 export type AiChatAttachment = { url: string; name?: string; content_type?: string; object_name?: string }
@@ -107,7 +107,6 @@ export const decideResumeChatChangeApi = (
   })
 export const getAiCapabilityApi = () => request.get<AiCapability, AiCapability>("/ai/capability")
 export const getMyAiRecordsApi = (params: Record<string, unknown>) => request.get<any, any>("/ai/records", { params })
-export const getMyAiHistoriesApi = (params: Record<string, unknown>) => request.get<any, any>("/ai/histories", { params })
 export const getFlowPointSummaryApi = () => request.get<FlowPointSummary, FlowPointSummary>("/ai/flow-points")
 export const getFlowPointTransactionsApi = (params: Record<string, unknown>) => request.get<any, any>("/ai/flow-points/transactions", { params })
 export const redeemFlowPointsApi = (code: string) => request.post<any, any>("/ai/flow-points/redeem", { code })
@@ -199,11 +198,7 @@ async function postAiStream<T = any>(path: string, data: any, callbacks: StreamC
   })
 
   if (response.status === 401) {
-    localStorage.removeItem("vitaflow_token")
-    const pathname = window.location.pathname
-    if (pathname !== "/login" && pathname !== "/register") {
-      window.location.href = "/login"
-    }
+    redirectToLoginOn401()
     throw new Error("登录已过期，请重新登录")
   }
   if (!response.ok || !response.body) {
@@ -249,7 +244,11 @@ async function postAiStream<T = any>(path: string, data: any, callbacks: StreamC
       callbacks.onResult?.(finalResult)
       return true
     }
-    if (event.type === "error") throw new Error(event.message || "AI 生成失败")
+    if (event.type === "error") {
+      const code = Number(event.code || 0)
+      const msg = event.message || "AI 生成失败"
+      throw code ? new ApiError(msg, code, code) : new Error(msg)
+    }
     return false
   }
 

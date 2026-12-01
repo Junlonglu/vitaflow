@@ -49,11 +49,15 @@ class AppException(Exception):
     """
 
     def __init__(self, message: str, code: int = 500, data: dict | None = None):
+        super().__init__(message)
         self.message = message
         self.code = code
         # 少数冲突类错误需要把「服务端现在的样子」告诉调用方（如 409 的
         # latest_revision），否则前端只能再发一次请求去猜。
         self.data = data
+
+    def __str__(self) -> str:
+        return self.message
 
 
 def register_exception_handlers(app: FastAPI) -> None:

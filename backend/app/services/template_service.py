@@ -20,8 +20,8 @@ from app.services.preview_service import render_resume_html
 logger = logging.getLogger(__name__)
 
 TEMPLATE_CACHE_SECONDS = 3600
-TEMPLATE_LIST_CACHE_KEY = f"{settings.redis_key_prefix}:templates:list:v22"
-TEMPLATE_DETAIL_CACHE_PREFIX = f"{settings.redis_key_prefix}:templates:detail:v22"
+TEMPLATE_LIST_CACHE_KEY = f"{settings.redis_key_prefix}:templates:list:v23"
+TEMPLATE_DETAIL_CACHE_PREFIX = f"{settings.redis_key_prefix}:templates:detail:v23"
 
 TEMPLATES: list[dict[str, Any]] = [
     {
@@ -30,7 +30,7 @@ TEMPLATES: list[dict[str, Any]] = [
         "category": "通用",
         "preview_image": "",
         "is_pro": False,
-        "config_schema": {"theme_color": "#111827"},
+        "config_schema": {"theme_color": "#2563eb"},
     },
     {
         "template_id": "tech",
@@ -62,7 +62,7 @@ TEMPLATES: list[dict[str, Any]] = [
         "category": "极简",
         "preview_image": "",
         "is_pro": False,
-        "config_schema": {"theme_color": "#000000"},
+        "config_schema": {"theme_color": "#333333"},
     },
     {
         "template_id": "minimal_mono",

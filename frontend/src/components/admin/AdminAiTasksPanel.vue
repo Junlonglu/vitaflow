@@ -9,14 +9,21 @@
  * 列表只保留 6 列（异常视图多一列错误摘要），token 明细、环节耗时、错误全文
  * 收进详情抽屉；筛选一律下拉即重查，保持原交互。
  */
-import { computed, onMounted, ref } from "vue"
-import { Download, RefreshCw } from "lucide-vue-next"
+import { computed, onMounted, ref, watch } from "vue"
+import { Download, GitBranch, RefreshCw, Search } from "lucide-vue-next"
 import AppDialog from "@/components/ui/dialog/AppDialog.vue"
 import SegmentedTabs from "@/components/ui/tabs/SegmentedTabs.vue"
 import Select from "@/components/ui/select/Select.vue"
 import PaginationFooter from "@/components/ui/pagination/PaginationFooter.vue"
 import Button from "@/components/ui/button/Button.vue"
-import { exportAdminAiTasksApi, getAdminAiTasksApi, type AdminAiTask, type PageData } from "@/api/admin"
+import {
+  exportAdminAiTasksApi,
+  getAdminAiTaskTraceApi,
+  getAdminAiTasksApi,
+  type AdminAiTask,
+  type AdminAiTaskTraceDetail,
+  type PageData,
+} from "@/api/admin"
 import {
   ADMIN_PAGE_SIZE_DEFAULT,
   ADMIN_PAGE_SIZE_OPTIONS,
@@ -37,17 +44,25 @@ import { useAdminModelFilter } from "@/composables/useAdminModelFilter"
 import { errorMessage } from "@/utils/errorText"
 import { showGlobalToast } from "@/utils/toast"
 
+const props = defineProps<{ refreshToken?: number; initialQuery?: Record<string, string> }>()
+
 const data = ref<PageData<AdminAiTask>>({ items: [], total: 0, page: 1, page_size: ADMIN_PAGE_SIZE_DEFAULT })
 const loading = ref(false)
 const error = ref("")
 const exporting = ref(false)
-const view = ref<"failed" | "all">("failed")
-const statusFilter = ref("")
-const typeFilter = ref("")
+const initQ = props.initialQuery || {}
+const keyword = ref(initQ.keyword || "")
+const initialView = initQ.view === "all" || keyword.value.trim().length > 0 ? "all" : "failed"
+const view = ref<"failed" | "all">(initQ.status === "failed" ? "failed" : initialView)
+const statusFilter = ref(initQ.status && initQ.status !== "failed" ? initQ.status : "")
+const typeFilter = ref(initQ.task_type || "")
 const modelFilter = ref("")
-const rangeFilter = ref("7d")
+const rangeFilter = ref(initQ.range || (keyword.value ? "all" : "7d"))
 const pageSize = ref(ADMIN_PAGE_SIZE_DEFAULT)
 const detail = ref<AdminAiTask | null>(null)
+const traceLoading = ref(false)
+const traceError = ref("")
+const traceDetail = ref<AdminAiTaskTraceDetail | null>(null)
 
 // 「异常」视图固定只看失败；「全部」视图才允许再按状态细分
 const statusOptions = [
@@ -91,18 +106,77 @@ function queryParams(): Record<string, unknown> {
     task_type: typeFilter.value || undefined,
     model: modelFilter.value || undefined,
     range: rangeFilter.value,
+    keyword: keyword.value.trim() || undefined,
   }
 }
 
+let traceSeq = 0
+let loadSeq = 0
+
+function closeDetail() {
+  ++traceSeq
+  detail.value = null
+  traceLoading.value = false
+  traceError.value = ""
+  traceDetail.value = null
+}
+
+async function openDetail(item: AdminAiTask) {
+  ++traceSeq
+  detail.value = item
+  traceLoading.value = false
+  traceDetail.value = null
+  traceError.value = ""
+  if (item.task_type === "ai_chat" || item.turn_id) {
+    await loadTrace(item.id)
+  }
+}
+
+async function loadTrace(taskId: number) {
+  const seq = ++traceSeq
+  traceLoading.value = true
+  traceError.value = ""
+  try {
+    const res = await getAdminAiTaskTraceApi(taskId)
+    if (seq === traceSeq && detail.value?.id === taskId) {
+      traceDetail.value = res
+    }
+  } catch (err: unknown) {
+    if (seq === traceSeq && detail.value?.id === taskId) {
+      traceError.value = errorMessage(err, "决策轨迹加载失败")
+    }
+  } finally {
+    if (seq === traceSeq && detail.value?.id === taskId) {
+      traceLoading.value = false
+    }
+  }
+}
+
+function traceEventLabel(event: Record<string, unknown>): string {
+  const tool = typeof event.tool === "string" ? event.tool : ""
+  const name = typeof event.name === "string" ? event.name : ""
+  const type = typeof event.type === "string" ? event.type : ""
+  return tool || name || type || "事件"
+}
+
+function traceEventDuration(event: Record<string, unknown>): number | null {
+  const raw = event.duration_ms ?? event.ms
+  return typeof raw === "number" && Number.isFinite(raw) ? raw : null
+}
+
 async function load(page = 1) {
+  const seq = ++loadSeq
   loading.value = true
   error.value = ""
   try {
-    data.value = await getAdminAiTasksApi({ page, page_size: pageSize.value, ...queryParams() })
+    const res = await getAdminAiTasksApi({ page, page_size: pageSize.value, ...queryParams() })
+    if (seq !== loadSeq) return
+    data.value = res
   } catch (err: unknown) {
+    if (seq !== loadSeq) return
     error.value = errorMessage(err, "AI 任务加载失败")
   } finally {
-    loading.value = false
+    if (seq === loadSeq) loading.value = false
   }
 }
 
@@ -141,6 +215,13 @@ onMounted(async () => {
   await ensureModels()
   load()
 })
+
+watch(
+  () => props.refreshToken,
+  (value, prev) => {
+    if (value !== undefined && value !== prev) load(data.value.page || 1)
+  },
+)
 </script>
 
 <template>
@@ -150,18 +231,28 @@ onMounted(async () => {
     <div class="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
       <div class="flex flex-wrap items-center gap-2">
         <SegmentedTabs :model-value="view" :items="viewItems" label="视图" @update:model-value="switchView" />
-        <div class="w-full sm:w-32">
+        <div class="relative w-full sm:w-56">
+          <Search class="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+          <input
+            v-model="keyword"
+            class="h-10 w-full rounded-lg border border-zinc-200 bg-white pl-9 pr-3 text-sm outline-none focus:border-zinc-400"
+            placeholder="用户名 / 邮箱 / 任务或回合 ID"
+            @keyup.enter="load(1)"
+          />
+        </div>
+        <div class="w-full sm:w-28">
           <Select v-model="rangeFilter" :options="rangeOptions" placeholder="近 7 天" class="h-10 w-full rounded-lg" @change="load(1)" />
         </div>
-        <div v-if="view === 'all'" class="w-full sm:w-32">
+        <div v-if="view === 'all'" class="w-full sm:w-28">
           <Select v-model="statusFilter" :options="statusOptions" placeholder="全部状态" class="h-10 w-full rounded-lg" @change="load(1)" />
         </div>
-        <div class="w-full sm:w-40">
+        <div class="w-full sm:w-36">
           <Select v-model="typeFilter" :options="typeOptions" placeholder="全部功能" class="h-10 w-full rounded-lg" @change="load(1)" />
         </div>
-        <div class="w-full sm:w-44">
+        <div class="w-full sm:w-40">
           <Select v-model="modelFilter" :options="modelOptions" placeholder="全部模型" class="h-10 w-full rounded-lg" @change="load(1)" />
         </div>
+        <Button size="sm" class="h-10 px-4" @click="load(1)">查询</Button>
       </div>
       <Button variant="outline" size="sm" :disabled="exporting || !data.total" @click="exportCsv">
         <Download class="h-4 w-4" />{{ exporting ? "导出中..." : "导出 CSV" }}
@@ -189,8 +280,8 @@ onMounted(async () => {
               :key="item.id"
               class="cursor-pointer border-b border-zinc-50 transition-colors last:border-0 hover:bg-wb-hover"
               tabindex="0"
-              @click="detail = item"
-              @keydown.enter.prevent="detail = item"
+              @click="openDetail(item)"
+              @keydown.enter.prevent="openDetail(item)"
             >
               <td class="px-4 py-3 whitespace-nowrap text-zinc-500">{{ formatDate(item.create_time) }}</td>
               <td class="max-w-[180px] px-4 py-3">
@@ -248,7 +339,7 @@ onMounted(async () => {
       title="任务详情"
       max-width-class="max-w-2xl"
       body-class="px-5 py-4 overflow-y-auto"
-      @update:open="detail = null"
+      @update:open="(val) => { if (!val) closeDetail() }"
     >
       <template v-if="detail">
         <div class="flex items-center gap-2">
@@ -279,6 +370,71 @@ onMounted(async () => {
         <div v-if="detail.error_message" class="mt-4">
           <p class="text-xs text-zinc-500">错误信息</p>
           <pre class="mt-1.5 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-red-50 p-3 text-xs leading-relaxed text-red-700">{{ detail.error_message }}</pre>
+        </div>
+
+        <div class="mt-4 rounded-lg border border-zinc-200 bg-white p-3.5">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-1.5 text-xs font-semibold text-zinc-800">
+              <GitBranch class="h-3.5 w-3.5 text-zinc-500" />
+              <span>Agent 决策轨迹</span>
+              <span v-if="detail.turn_id" class="font-mono font-normal text-zinc-400">Turn #{{ detail.turn_id }}</span>
+            </div>
+            <button
+              v-if="!traceLoading && !traceDetail"
+              type="button"
+              class="text-xs font-medium text-zinc-600 underline-offset-2 hover:text-zinc-900 hover:underline"
+              @click="loadTrace(detail.id)"
+            >
+              加载轨迹
+            </button>
+          </div>
+
+          <div v-if="traceLoading" class="mt-3 flex items-center gap-2 text-xs text-zinc-400">
+            <RefreshCw class="h-3.5 w-3.5 animate-spin" />正在查询回合轨迹…
+          </div>
+          <p v-else-if="traceError" class="mt-2 text-xs text-red-600">{{ traceError }}</p>
+          <template v-else-if="traceDetail?.trace">
+            <div class="mt-2.5 flex flex-wrap items-center gap-2 text-xs text-zinc-500">
+              <span class="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-xs text-zinc-700">{{ traceDetail.trace.trace_id.slice(0, 12) }}</span>
+              <span v-if="traceDetail.trace.outcome" class="rounded bg-zinc-100 px-1.5 py-0.5 text-zinc-700">结果：{{ traceDetail.trace.outcome }}</span>
+              <span class="tabular-nums">共 {{ traceDetail.trace.event_count }} 个事件</span>
+              <template v-if="traceDetail.trace.prompt_versions">
+                <span
+                  v-for="(ver, key) in traceDetail.trace.prompt_versions"
+                  :key="key"
+                  class="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-xs text-zinc-600"
+                >{{ key }}={{ ver }}</span>
+              </template>
+            </div>
+            <ol v-if="traceDetail.trace.events.length" class="mt-3 max-h-60 space-y-1.5 overflow-auto pr-1">
+              <li
+                v-for="(evt, idx) in traceDetail.trace.events"
+                :key="idx"
+                class="flex items-start justify-between gap-2 rounded-md border border-zinc-100 bg-zinc-50/70 px-2.5 py-2 text-xs"
+              >
+                <div class="min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="font-mono text-xs text-zinc-400">{{ idx + 1 }}.</span>
+                    <span class="font-medium text-zinc-800">{{ traceEventLabel(evt) }}</span>
+                    <span
+                      v-if="evt.ok === false"
+                      class="rounded bg-red-50 px-1.5 py-0.5 text-xs font-medium text-red-700"
+                    >{{ evt.category || "失败" }}</span>
+                    <span
+                      v-else-if="evt.ok === true"
+                      class="rounded bg-emerald-50 px-1.5 py-0.5 text-xs font-medium text-emerald-700"
+                    >成功</span>
+                  </div>
+                  <p v-if="evt.error || evt.message" class="mt-1 break-words text-xs text-zinc-600">{{ evt.error || evt.message }}</p>
+                </div>
+                <span v-if="traceEventDuration(evt) !== null" class="shrink-0 font-mono text-xs tabular-nums text-zinc-500">
+                  {{ formatMs(traceEventDuration(evt)) }}
+                </span>
+              </li>
+            </ol>
+            <p v-else class="mt-2 text-xs text-zinc-400">该轨迹未记录细粒度事件。</p>
+          </template>
+          <p v-else-if="traceDetail" class="mt-2 text-xs text-zinc-400">未找到关联的 Agent 轨迹（非对话任务或尚未落库）。</p>
         </div>
       </template>
     </AppDialog>

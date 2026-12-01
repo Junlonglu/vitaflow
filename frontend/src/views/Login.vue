@@ -12,8 +12,9 @@ import {
 import Button from "@/components/ui/button/Button.vue"
 import Input from "@/components/ui/input/Input.vue"
 import Label from "@/components/ui/label/Label.vue"
+import AppDialog from "@/components/ui/dialog/AppDialog.vue"
 import BrandLogo from "@/components/common/BrandLogo.vue"
-import { Check, X } from "lucide-vue-next"
+import { Check } from "lucide-vue-next"
 import { errorMessage } from "@/utils/errorText"
 import { sanitizeRichHtml } from "@/lib/sanitize"
 
@@ -23,21 +24,32 @@ const user = useUserStore()
 
 const isRegister = ref(false)
 const isForgotPassword = ref(false)
-const agreed = ref(true)
+const agreed = ref(false)
 const showAgreementModal = ref(false)
 const userAgreementContent = ref("")
 const emailPattern = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
+
+const DEFAULT_AGREEMENT_HTML = `
+  <h4>一、服务说明</h4>
+  <p>ResumeFlow（简历流）为你提供在线简历编辑、AI 辅助优化、信息库管理与 PDF 导出服务。请勿上传违法违规内容或冒用他人身份信息。</p>
+  <h4>二、隐私与数据保护</h4>
+  <p>你填写的简历数据、上传头像与附件仅用于向你提供编辑、预览、导出与经你主动触发的 AI 优化服务；自带模型 API Key 均经加密存储，你可随时在个人设置与工作区中删除或导出你的数据。</p>
+  <h4>三、账号与使用规范</h4>
+  <p>请妥善保管账号密码及公开分享链接。AI 生成内容仅供参考，投递前请自行核对所有时间、数据与项目事实。</p>
+`
 
 // Login State
 const loginEmail = ref("")
 const loginPassword = ref("")
 const loginError = ref("")
 const loginSuccess = ref("")
+const loggingIn = ref(false)
 
 // Register State
 const regForm = ref({ username: "", email: "", password: "", verification_code: "" })
 const regError = ref("")
 const regSuccess = ref("")
+const registering = ref(false)
 const codeSeconds = ref(0)
 const sendingCode = ref(false)
 let countdownTimer: number | undefined
@@ -46,30 +58,42 @@ let countdownTimer: number | undefined
 const resetForm = ref({ email: "", verification_code: "", new_password: "" })
 const resetError = ref("")
 const resetSuccess = ref("")
+const resetting = ref(false)
 const resetCodeSeconds = ref(0)
 const sendingResetCode = ref(false)
 let resetCountdownTimer: number | undefined
 
+function redirectTarget(): string {
+  const raw = typeof route.query.redirect === "string" ? route.query.redirect.trim() : ""
+  if (raw.startsWith("/") && !raw.startsWith("//") && !raw.startsWith("/login") && !raw.startsWith("/register")) {
+    return raw
+  }
+  return "/workspace"
+}
+
 onMounted(async () => {
-  if (route.path === '/register') {
+  if (route.path === "/register") {
     isRegister.value = true
+  }
+  if (route.query.expired === "1") {
+    loginError.value = "登录已过期，请重新登录"
   }
   try {
     const res = await getUserAgreementApi()
-    userAgreementContent.value = res.user_agreement
+    userAgreementContent.value = res.user_agreement || ""
   } catch (e) {
     console.error("Failed to load user agreement", e)
   }
 })
 
 watch(() => route.path, (newPath) => {
-  isRegister.value = newPath === '/register'
+  isRegister.value = newPath === "/register"
   if (isRegister.value) isForgotPassword.value = false
 })
 
 function toggleMode(targetPath: string) {
   isForgotPassword.value = false
-  router.push(targetPath)
+  router.push({ path: targetPath, query: route.query.redirect ? { redirect: route.query.redirect } : undefined })
 }
 
 function showForgotPassword() {
@@ -88,6 +112,7 @@ function backToLogin() {
 }
 
 async function handleLogin() {
+  if (loggingIn.value) return
   try {
     loginError.value = ""
     loginSuccess.value = ""
@@ -96,10 +121,13 @@ async function handleLogin() {
       throw new Error("请输入正确的邮箱地址")
     }
     if (!loginPassword.value) throw new Error("请输入密码")
-    await user.login(loginEmail.value, loginPassword.value)
-    router.push("/workspace")
+    loggingIn.value = true
+    await user.login(loginEmail.value.trim(), loginPassword.value)
+    await router.push(redirectTarget())
   } catch (e: unknown) {
     loginError.value = errorMessage(e, "登录失败，请稍后重试")
+  } finally {
+    loggingIn.value = false
   }
 }
 
@@ -111,8 +139,8 @@ async function sendCode() {
       throw new Error("请输入正确的邮箱地址")
     }
     sendingCode.value = true
-    await sendVerificationCodeApi(regForm.value.email)
-    regSuccess.value = "验证码已发送...如果没有请检查垃圾邮件"
+    await sendVerificationCodeApi(regForm.value.email.trim())
+    regSuccess.value = "验证码已发送，如未收到请检查垃圾邮件"
     codeSeconds.value = 60
     countdownTimer = window.setInterval(() => {
       codeSeconds.value -= 1
@@ -134,26 +162,37 @@ onUnmounted(() => {
 })
 
 async function handleRegister() {
+  if (registering.value) return
   try {
     regError.value = ""
     regSuccess.value = ""
     if (!agreed.value) throw new Error("请先阅读并同意用户协议")
     if (regForm.value.username.trim().length < 2) throw new Error("用户名至少需要 2 个字符")
-    if (!emailPattern.test(regForm.value.email.trim())) {
+    const email = regForm.value.email.trim()
+    if (!emailPattern.test(email)) {
       throw new Error("请输入正确的邮箱地址")
     }
     if (regForm.value.password.length < 6) throw new Error("密码至少需要 6 个字符")
     if (!/^\d{6}$/.test(regForm.value.verification_code)) throw new Error("请输入 6 位邮箱验证码")
-    await registerApi(regForm.value)
-    // auto fill login form
-    loginEmail.value = regForm.value.email
-    loginPassword.value = regForm.value.password
-    // reset register form
-    regForm.value = { username: "", email: "", password: "", verification_code: "" }
-    // auto switch to login
-    router.push("/login")
+    registering.value = true
+    await registerApi({ ...regForm.value, email })
+    try {
+      await user.login(email, regForm.value.password)
+      regForm.value = { username: "", email: "", password: "", verification_code: "" }
+      await router.push(redirectTarget())
+      return
+    } catch {
+      // 自动登录兜底失败时回填登录表单并引导登录
+      loginEmail.value = email
+      loginPassword.value = regForm.value.password
+      loginSuccess.value = "注册成功，请直接登录"
+      regForm.value = { username: "", email: "", password: "", verification_code: "" }
+      await router.push({ path: "/login", query: route.query.redirect ? { redirect: route.query.redirect } : undefined })
+    }
   } catch (e: unknown) {
     regError.value = errorMessage(e, "注册失败，请稍后重试")
+  } finally {
+    registering.value = false
   }
 }
 
@@ -165,8 +204,8 @@ async function sendResetCode() {
       throw new Error("请输入正确的邮箱地址")
     }
     sendingResetCode.value = true
-    await sendPasswordResetCodeApi(resetForm.value.email)
-    resetSuccess.value = "验证码已发送...如果没有请检查垃圾邮件"
+    await sendPasswordResetCodeApi(resetForm.value.email.trim())
+    resetSuccess.value = "验证码已发送，如未收到请检查垃圾邮件"
     resetCodeSeconds.value = 60
     resetCountdownTimer = window.setInterval(() => {
       resetCodeSeconds.value -= 1
@@ -183,6 +222,7 @@ async function sendResetCode() {
 }
 
 async function handleResetPassword() {
+  if (resetting.value) return
   try {
     resetError.value = ""
     resetSuccess.value = ""
@@ -190,6 +230,7 @@ async function handleResetPassword() {
     if (!emailPattern.test(email)) throw new Error("请输入正确的邮箱地址")
     if (!/^\d{6}$/.test(resetForm.value.verification_code)) throw new Error("请输入 6 位邮箱验证码")
     if (resetForm.value.new_password.length < 6) throw new Error("新密码至少需要 6 个字符")
+    resetting.value = true
     await resetPasswordApi({
       email,
       verification_code: resetForm.value.verification_code,
@@ -202,6 +243,8 @@ async function handleResetPassword() {
     isForgotPassword.value = false
   } catch (e: unknown) {
     resetError.value = errorMessage(e, "重置密码失败，请稍后重试")
+  } finally {
+    resetting.value = false
   }
 }
 </script>
@@ -240,11 +283,11 @@ async function handleResetPassword() {
       </div>
 
       <!-- Main Container (No Card Styling) -->
-      <div class="relative w-full max-w-sm h-[590px] flip-container" :class="{ 'flipped': isRegister }">
+      <div class="relative w-full max-w-sm min-h-[600px] flip-container" :class="{ 'flipped': isRegister }">
         <!-- Flipper -->
-        <div class="flipper w-full h-full relative transition-transform duration-700 ease-[cubic-bezier(0.4,0,0.2,1)]">
+        <div class="flipper w-full relative transition-transform duration-700 ease-[cubic-bezier(0.4,0,0.2,1)]">
           <!-- Front: Login -->
-          <div class="front absolute w-full h-full bg-white flex flex-col justify-center">
+          <div class="front w-full bg-white flex flex-col justify-center py-4" :class="isRegister ? 'absolute inset-0 pointer-events-none' : 'relative'" :inert="isRegister" :aria-hidden="isRegister">
             <h1 class="text-2xl font-semibold text-zinc-900 tracking-tight">
               {{ isForgotPassword ? "找回密码" : "欢迎回来" }}
             </h1>
@@ -275,9 +318,9 @@ async function handleResetPassword() {
                   <button type="button" @click="showAgreementModal = true" class="text-zinc-900 font-medium hover:underline focus:outline-none">《用户协议》与《隐私政策》</button>
                 </span>
               </div>
-              <p v-if="loginError" class="text-sm text-red-500">{{ loginError }}</p>
-              <p v-if="loginSuccess" class="text-sm text-green-600 font-medium">{{ loginSuccess }}</p>
-              <Button class="w-full mt-4 h-11" @click="handleLogin">登录</Button>
+              <p v-if="loginError" class="text-sm text-red-600">{{ loginError }}</p>
+              <p v-if="loginSuccess" class="text-sm text-emerald-600 font-medium">{{ loginSuccess }}</p>
+              <Button class="w-full mt-4 h-11" :disabled="loggingIn" @click="handleLogin">{{ loggingIn ? "登录中..." : "登录" }}</Button>
             </div>
 
             <div v-else class="mt-8 flex-1 space-y-5">
@@ -298,23 +341,28 @@ async function handleResetPassword() {
                 <Label class="text-zinc-700 text-xs font-medium">新密码</Label>
                 <Input v-model="resetForm.new_password" type="password" placeholder="设置新密码" class="mt-1.5 focus:ring-zinc-900 focus:border-zinc-900 transition-colors" @keyup.enter="handleResetPassword" />
               </div>
-              <p v-if="resetError" class="text-sm text-red-500">{{ resetError }}</p>
-              <p v-if="resetSuccess" class="text-sm text-green-600 font-medium">{{ resetSuccess }}</p>
-              <Button class="w-full mt-4 h-11" @click="handleResetPassword">重置密码</Button>
-              <Button type="button" variant="outline" class="w-full h-11" @click="backToLogin">返回登录</Button>
+              <p v-if="resetError" class="text-sm text-red-600">{{ resetError }}</p>
+              <p v-if="resetSuccess" class="text-sm text-emerald-600 font-medium">{{ resetSuccess }}</p>
+              <Button class="w-full mt-4 h-11" :disabled="resetting" @click="handleResetPassword">{{ resetting ? "提交中..." : "重置密码" }}</Button>
+              <Button type="button" variant="outline" class="w-full h-11" :disabled="resetting" @click="backToLogin">返回登录</Button>
             </div>
             
-            <div v-if="!isForgotPassword" class="mt-8 text-center text-sm">
-              <span class="text-zinc-500">还没有账号？</span>
-              <button @click="toggleMode('/register')" class="text-zinc-900 font-medium hover:underline focus:outline-none transition-colors">立即注册</button>
+            <div v-if="!isForgotPassword" class="mt-8 space-y-2 text-center text-sm">
+              <div>
+                <span class="text-zinc-500">还没有账号？</span>
+                <button @click="toggleMode('/register')" class="text-zinc-900 font-medium hover:underline focus:outline-none transition-colors">立即注册</button>
+              </div>
+              <div>
+                <RouterLink to="/help" class="text-xs text-zinc-400 hover:text-zinc-700 hover:underline">遇到登录或验证码问题？查看帮助中心</RouterLink>
+              </div>
             </div>
           </div>
           
           <!-- Back: Register -->
-          <div class="back absolute w-full h-full bg-white flex flex-col justify-center">
+          <div class="back w-full bg-white flex flex-col justify-center py-4" :class="isRegister ? 'relative' : 'absolute inset-0 pointer-events-none'" :inert="!isRegister" :aria-hidden="!isRegister">
             <h1 class="text-2xl font-semibold text-zinc-900 tracking-tight">创建账号</h1>
             
-            <div class="mt-8 flex-1 space-y-4">
+            <div class="mt-6 flex-1 space-y-4">
               <div>
                 <Label class="text-zinc-700 text-xs font-medium">用户名</Label>
                 <Input v-model="regForm.username" placeholder="你的昵称" class="mt-1.5 focus:ring-zinc-900 focus:border-zinc-900 transition-colors" />
@@ -325,7 +373,7 @@ async function handleResetPassword() {
               </div>
               <div>
                 <Label class="text-zinc-700 text-xs font-medium">密码</Label>
-                <Input v-model="regForm.password" type="password" placeholder="设置密码" class="mt-1.5 focus:ring-zinc-900 focus:border-zinc-900 transition-colors" @keyup.enter="handleRegister" />
+                <Input v-model="regForm.password" type="password" placeholder="设置密码（至少 6 位）" class="mt-1.5 focus:ring-zinc-900 focus:border-zinc-900 transition-colors" @keyup.enter="handleRegister" />
               </div>
               <div>
                 <Label class="text-zinc-700 text-xs font-medium">邮箱验证码</Label>
@@ -345,14 +393,19 @@ async function handleResetPassword() {
                   <button type="button" @click="showAgreementModal = true" class="text-zinc-900 font-medium hover:underline focus:outline-none">《用户协议》与《隐私政策》</button>
                 </span>
               </div>
-              <p v-if="regError" class="text-sm text-red-500">{{ regError }}</p>
-              <p v-if="regSuccess" class="text-sm text-green-600 font-medium">{{ regSuccess }}</p>
-              <Button class="w-full mt-2 h-11" @click="handleRegister">注册</Button>
+              <p v-if="regError" class="text-sm text-red-600">{{ regError }}</p>
+              <p v-if="regSuccess" class="text-sm text-emerald-600 font-medium">{{ regSuccess }}</p>
+              <Button class="w-full mt-2 h-11" :disabled="registering" @click="handleRegister">{{ registering ? "注册中..." : "注册并进入工作台" }}</Button>
             </div>
             
-            <div class="mt-8 text-center text-sm">
-              <span class="text-zinc-500">已有账号？</span>
-              <button @click="toggleMode('/login')" class="text-zinc-900 font-medium hover:underline focus:outline-none transition-colors">直接登录</button>
+            <div class="mt-6 space-y-2 text-center text-sm">
+              <div>
+                <span class="text-zinc-500">已有账号？</span>
+                <button @click="toggleMode('/login')" class="text-zinc-900 font-medium hover:underline focus:outline-none transition-colors">直接登录</button>
+              </div>
+              <div>
+                <RouterLink to="/help" class="text-xs text-zinc-400 hover:text-zinc-700 hover:underline">收不到验证码？查看帮助中心</RouterLink>
+              </div>
             </div>
           </div>
         </div>
@@ -360,20 +413,19 @@ async function handleResetPassword() {
     </div>
 
     <!-- 用户协议弹窗 -->
-    <div v-if="showAgreementModal" class="wb-anim-scrim fixed inset-0 z-modal flex items-center justify-center bg-zinc-900/40 backdrop-blur-sm p-4">
-      <div class="wb-anim-panel relative w-full max-w-2xl rounded-2xl bg-white p-6 sm:p-8 shadow-wb-dialog flex flex-col max-h-[85vh]">
-        <div class="flex items-center justify-between border-b border-zinc-100 pb-4 mb-4 shrink-0">
-          <h3 class="text-lg font-semibold text-zinc-900">用户协议与隐私政策</h3>
-          <button @click="showAgreementModal = false" class="rounded-lg p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600 transition-colors focus:outline-none">
-            <X class="h-5 w-5" />
-          </button>
-        </div>
-        <div class="overflow-y-auto pr-2 py-2 flex-1 prose max-w-none text-sm text-zinc-600 leading-relaxed" v-html="sanitizeRichHtml(userAgreementContent) || '暂无协议内容'"></div>
-        <div class="border-t border-zinc-100 pt-4 mt-4 flex items-center justify-end shrink-0">
-          <Button @click="showAgreementModal = false; agreed = true" class="px-6 py-2.5 rounded-xl">我已阅读并同意</Button>
-        </div>
-      </div>
-    </div>
+    <AppDialog
+      :open="showAgreementModal"
+      title="用户协议与隐私政策"
+      max-width-class="max-w-2xl"
+      body-class="max-h-[60vh] overflow-y-auto px-6 py-4"
+      footer-class="border-t border-zinc-100 px-6 py-4 flex items-center justify-end"
+      @update:open="showAgreementModal = $event"
+    >
+      <div class="prose max-w-none text-sm text-zinc-600 leading-relaxed" v-html="sanitizeRichHtml(userAgreementContent) || DEFAULT_AGREEMENT_HTML"></div>
+      <template #footer>
+        <Button @click="showAgreementModal = false; agreed = true" class="px-6 py-2.5 rounded-lg">我已阅读并同意</Button>
+      </template>
+    </AppDialog>
   </div>
 </template>
 

@@ -12,7 +12,7 @@ import {
   type ToolStep,
 } from "@/api/ai"
 import { useChatStore } from "@/stores/chat"
-import { isConflictError } from "@/api/request"
+import { ApiError, isConflictError } from "@/api/request"
 import { errorMessage, isAbortError } from "@/utils/errorText"
 import type { ChatMessage } from "@/types/chat"
 
@@ -60,6 +60,8 @@ export interface ResumeChatStreamOptions {
   onPointsUsed: (points: number, kind: TurnKind) => void
   /** 回合收尾（刷新积分余额等页面级状态）。 */
   onTurnEnd: (sessionId: number | null) => void
+  /** 发送前置校验或余额不足失败时把草稿退回输入框，防止长文本与图片丢失。 */
+  onRestoreDraft?: (content: string, attachments: AiChatAttachment[]) => void
   /** 确认/取消一条待确认修改之后的额外业务处理（JD 优化的另存弹窗等）。 */
   onDecisionApplied?: (message: ChatMessage, action: "apply" | "reject", response: any) => void
 }
@@ -81,21 +83,31 @@ export function useResumeChatStream(options: ResumeChatStreamOptions) {
   const messages = ref<ChatMessage[]>([])
   const loading = ref(false)
   const error = ref("")
+  /** 余额不足（402）时显示站内恢复引导条（前往兑换 / 接入自带模型）。 */
+  const insufficientPointsMessage = ref("")
   const loaded = ref(false)
   const decisionLoadingId = ref<number | string | null>(null)
-  /** 流式回合进行中禁止切换会话，否则增量事件会写进另一条会话的气泡里。 */
+  /** 仅在内部初始化/自动建会话时屏蔽 watch，不挡住用户主动切会话拦截。 */
   const sessionSwitchLock = ref(false)
-  /** 本条消息是 /JD优化 触发时，回合结束后需要引导用户另存。 */
+  /** 本条消息是 /JD匹配 触发时，回合结束后需要引导用户另存。 */
   const jdOptimizeArmed = ref(false)
   /**
    * 当前正在跑的流式回合。切简历或卸载时中断它：否则 reader 会继续把
    * 增量事件写进已经换掉的会话/已经销毁的组件。
    */
   let activeTurn: AbortController | null = null
+  let loadSeq = 0
+
+  function isInsufficientPointsError(err: unknown): boolean {
+    if (err instanceof ApiError && err.status === 402) return true
+    const msg = err instanceof Error ? err.message : ""
+    return msg.includes("Flow Points 不足")
+  }
 
   function beginTurn() {
-    // 同一时刻只允许一个回合：旧的先断，避免两路 delta 交错。
+    // 同一时刻只允许一个回合：旧的先断，避免两路 delta 交错；同时作废在途的后台 load，防止旧快照覆盖新气泡。
     activeTurn?.abort()
+    ++loadSeq
     const controller = new AbortController()
     activeTurn = controller
     return controller
@@ -105,6 +117,29 @@ export function useResumeChatStream(options: ResumeChatStreamOptions) {
   function cancelTurn() {
     activeTurn?.abort()
     activeTurn = null
+    ++loadSeq
+  }
+
+  /** 用户主动点击「停止生成」：中断请求、体面结束当前流式气泡，并在后台与服务端对齐会话与已落库消息。 */
+  function stopTurn() {
+    if (!loading.value) return
+    const targetResumeId = options.resumeId.value
+    const targetSessionId = activeSessionId.value
+    cancelTurn()
+    loading.value = false
+    sessionSwitchLock.value = false
+    const last = messages.value[messages.value.length - 1]
+    if (last?.role === "assistant" && last.streaming) {
+      last.streaming = false
+      if (!last.content && !(last.tool_trace?.length)) {
+        messages.value = messages.value.slice(0, -1)
+      }
+    }
+    if (targetResumeId) {
+      chatStore.fetchSessions(targetResumeId, { force: true }).catch(() => undefined)
+    }
+    options.onTurnEnd?.(targetSessionId)
+    void load().catch(() => undefined)
   }
 
   onBeforeUnmount(cancelTurn)
@@ -168,8 +203,17 @@ export function useResumeChatStream(options: ResumeChatStreamOptions) {
     }
   }
 
-  /** 回合落地：结果合并、耗时兜底、待回答问题、简历刷新、积分提示。 */
-  async function settleTurn(response: any, assistant: ChatMessage, kind: TurnKind, startedAt: number) {
+  /** 回合落地：结果合并、回填用户消息真实 ID、耗时兜底、待回答问题、简历刷新、积分提示。 */
+  async function settleTurn(
+    response: any,
+    assistant: ChatMessage,
+    kind: TurnKind,
+    startedAt: number,
+    userMessage?: ChatMessage,
+  ) {
+    if (userMessage && response?.user_message_id) {
+      userMessage.id = Number(response.user_message_id)
+    }
     const saved = response?.assistant_message
     if (assistant && saved) Object.assign(assistant, saved, { streaming: false })
     else if (assistant) assistant.streaming = false
@@ -195,8 +239,6 @@ export function useResumeChatStream(options: ResumeChatStreamOptions) {
 
     loaded.value = true
   }
-
-  let loadSeq = 0
 
   async function load() {
     const seq = ++loadSeq
@@ -232,26 +274,26 @@ export function useResumeChatStream(options: ResumeChatStreamOptions) {
     }
 
     options.flushHistory()
-    sessionSwitchLock.value = true
     let sessionId = activeSessionId.value
     if (!sessionId) {
+      sessionSwitchLock.value = true
       try {
         sessionId = (await chatStore.ensureSession(targetResumeId)).id
       } catch (err: unknown) {
-        sessionSwitchLock.value = false
+        options.onRestoreDraft?.(content, attachments)
         error.value = errorMessage(err, "创建对话失败，请重试")
         return
-      }
-      if (options.resumeId.value !== targetResumeId) {
+      } finally {
         sessionSwitchLock.value = false
-        return
       }
+      if (options.resumeId.value !== targetResumeId) return
     }
 
     loading.value = true
     error.value = ""
+    insufficientPointsMessage.value = ""
     const controller = beginTurn()
-    if (content.trim().startsWith("/JD优化")) jdOptimizeArmed.value = true
+    if (content.trim().startsWith("/JD匹配") || content.trim().startsWith("/JD优化")) jdOptimizeArmed.value = true
 
     const stamp = Date.now()
     const pendingUser: ChatMessage = { id: `user-${stamp}`, role: "user", content, attachments }
@@ -270,20 +312,28 @@ export function useResumeChatStream(options: ResumeChatStreamOptions) {
         session_id: sessionId,
       }, { ...streamHandlers(assistantIndex), signal: controller.signal })
       if (controller.signal.aborted || options.resumeId.value !== targetResumeId) return
-      await settleTurn(response, messages.value[assistantIndex], "chat", stamp)
+      await settleTurn(response, messages.value[assistantIndex], "chat", stamp, pendingUser)
     } catch (err: unknown) {
       if (isAbortError(err) || options.resumeId.value !== targetResumeId) return
       const assistant = messages.value[assistantIndex]
       if (assistant) assistant.streaming = false
-      // 一个字都没吐出来就失败：整条气泡撤掉，避免留下一个空白回复。
-      if (!assistant?.content) messages.value = messages.value.filter((item) => item.id !== pendingAssistant.id)
-      error.value = isSilentStreamError(err) ? "" : errorMessage(err, "AI 对话失败")
+      // 一个字都没吐出来就失败：撤掉空白助手气泡；如果是余额不足/前置校验拦下（用户消息未入库），一并撤回并把草稿还给输入框。
+      const noReplyYet = !assistant?.content && !(assistant?.tool_trace?.length)
+      if (noReplyYet) {
+        const dropIds = new Set<number | string>([pendingAssistant.id])
+        if (isInsufficientPointsError(err)) {
+          dropIds.add(pendingUser.id)
+          insufficientPointsMessage.value = errorMessage(err, "Flow Points 余额不足，请先兑换点数或配置自带模型")
+          options.onRestoreDraft?.(content, attachments)
+        }
+        messages.value = messages.value.filter((item) => !dropIds.has(item.id))
+      }
+      error.value = isSilentStreamError(err) || isInsufficientPointsError(err) ? "" : errorMessage(err, "AI 对话失败")
     } finally {
       // 被新一轮或切简历中断时，收尾交给接管方，别覆盖它的状态。
       if (activeTurn === controller) {
         activeTurn = null
         loading.value = false
-        sessionSwitchLock.value = false
         if (sessionId) {
           // 会话标题/预览/排序由后端维护（首条消息自动命名），回合结束后同步一次。
           chatStore.touchSession(targetResumeId, sessionId)
@@ -333,11 +383,11 @@ export function useResumeChatStream(options: ResumeChatStreamOptions) {
 
     const targetResumeId = options.resumeId.value
     options.flushHistory()
-    sessionSwitchLock.value = true
     loading.value = true
     error.value = ""
+    insufficientPointsMessage.value = ""
     const controller = beginTurn()
-    if (content.trim().startsWith("/JD优化")) jdOptimizeArmed.value = true
+    if (content.trim().startsWith("/JD匹配") || content.trim().startsWith("/JD优化")) jdOptimizeArmed.value = true
     userMessage.content = content || "请结合我上传的图片分析简历。"
     userMessage.attachments = attachments
     messages.value = messages.value.slice(0, userIndex + 1)
@@ -359,17 +409,20 @@ export function useResumeChatStream(options: ResumeChatStreamOptions) {
         session_id: targetSessionId,
       }, { ...streamHandlers(assistantIndex), signal: controller.signal })
       if (controller.signal.aborted || options.resumeId.value !== targetResumeId) return
-      await settleTurn(response, messages.value[assistantIndex], "regenerate", startedAt)
+      await settleTurn(response, messages.value[assistantIndex], "regenerate", startedAt, userMessage)
     } catch (err: unknown) {
       if (isAbortError(err) || options.resumeId.value !== targetResumeId) return
       // 重新生成会截断后续气泡，本地状态已不可信，直接以服务端为准重载。
       await load().catch(() => undefined)
-      error.value = isSilentStreamError(err) ? "" : errorMessage(err, "重新发送失败")
+      if (isInsufficientPointsError(err)) {
+        insufficientPointsMessage.value = errorMessage(err, "Flow Points 余额不足，请先兑换点数或配置自带模型")
+      } else {
+        error.value = isSilentStreamError(err) ? "" : errorMessage(err, "重新发送失败")
+      }
     } finally {
       if (activeTurn === controller) {
         activeTurn = null
         loading.value = false
-        sessionSwitchLock.value = false
         if (targetSessionId) {
           chatStore.fetchSessions(targetResumeId, { force: true }).catch(() => undefined)
         }
@@ -388,9 +441,9 @@ export function useResumeChatStream(options: ResumeChatStreamOptions) {
       action === "apply" && mergedResumeData === undefined && message.optimized_resume_data
         ? options.buildMergedResumeData?.(message.optimized_resume_data)
         : mergedResumeData
-    const previousStatus = message.action_status || "pending"
+    // 不提前把 action_status 改成 "applying"：否则 latestPendingId 与审阅态会立即失效、
+    // 卡片闪出「已有更新版本」，且失败回滚时会清掉审阅台的勾选与微调。提交态完全由 decisionLoadingId 承载。
     decisionLoadingId.value = message.id
-    message.action_status = "applying"
     error.value = ""
     try {
       const response: any = await decideResumeChatChangeApi(
@@ -406,7 +459,6 @@ export function useResumeChatStream(options: ResumeChatStreamOptions) {
       if (options.resumeId.value !== targetResumeId) return
       options.onDecisionApplied?.(message, action, response)
     } catch (err: unknown) {
-      message.action_status = previousStatus
       if (isConflictError(err)) {
         // 写入撞车：先把本地同步到最新版，否则用户重试还是同一个旧版本号。
         await options.onRevisionConflict?.()
@@ -461,6 +513,7 @@ export function useResumeChatStream(options: ResumeChatStreamOptions) {
     loading.value = false
     loaded.value = false
     error.value = ""
+    insufficientPointsMessage.value = ""
     decisionLoadingId.value = null
     sessionSwitchLock.value = false
     jdOptimizeArmed.value = false
@@ -470,6 +523,7 @@ export function useResumeChatStream(options: ResumeChatStreamOptions) {
     messages,
     loading,
     error,
+    insufficientPointsMessage,
     loaded,
     decisionLoadingId,
     sessionSwitchLock,
@@ -477,6 +531,7 @@ export function useResumeChatStream(options: ResumeChatStreamOptions) {
     load,
     send,
     regenerate,
+    stopTurn,
     decide,
     clear,
     startNewSession,

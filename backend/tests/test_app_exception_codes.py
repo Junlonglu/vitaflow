@@ -65,6 +65,13 @@ class AppExceptionCodeTest(unittest.TestCase):
         # 防止扫描器本身失效（比如改了函数名）导致两条断言空跑。
         self.assertGreater(len(list(_iter_calls())), 150)
 
+    def test_app_exception_str_returns_message(self):
+        from app.core.exceptions import AppException
+
+        exc = AppException("Flow Points 余额不足", 402)
+        self.assertEqual(str(exc), "Flow Points 余额不足")
+        self.assertEqual(exc.code, 402)
+
 
 if __name__ == "__main__":
     unittest.main()

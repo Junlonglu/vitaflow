@@ -426,7 +426,11 @@ async function handleTask(req: express.Request, res: express.Response): Promise<
     requestedTaskRef = taskModelRef;
     taskModelRef = memberRef;
   }
-  const { systemPrompt, message } = buildTaskPrompts(task, inputPayload);
+  const images = parseImages(req.body?.images);
+  const { systemPrompt, message } = buildTaskPrompts(task, {
+    ...inputPayload,
+    has_images: Boolean(images?.length),
+  });
 
   res.status(200);
   res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
@@ -442,7 +446,7 @@ async function handleTask(req: express.Request, res: express.Response): Promise<
   const turnRuntime = runtime;
   let taskSawError = false;
   await runTask(
-    { task, message, systemPrompt, config, runtime: turnRuntime, modelRef: taskModelRef },
+    { task, message, systemPrompt, config, runtime: turnRuntime, modelRef: taskModelRef, images },
     (event) => {
       if (event.type === "error") taskSawError = true;
       sendEvent(res, event);

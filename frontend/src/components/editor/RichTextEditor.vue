@@ -13,6 +13,7 @@ defineEmits<{ "update:modelValue": [value: string] }>()
     :model-value="modelValue || ''"
     :placeholder="placeholder"
     :compact="compact"
+    :minimal="true"
     :allow-images="false"
     @update:model-value="$emit('update:modelValue', $event)"
   />

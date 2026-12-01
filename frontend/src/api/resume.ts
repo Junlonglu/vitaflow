@@ -105,18 +105,31 @@ export const previewHtmlApi = (id: number, params?: { message_id?: number }) =>
   request.get<string, string>(`/resumes/${id}/preview-html`, { responseType: "text" as any, params })
 export const previewResumeDataApi = (id: number, resumeData: any) =>
   request.post<string, string>(`/resumes/${id}/preview-html`, { resume_data: resumeData }, { responseType: "text" as any })
-export const importResumeFileApi = (file: File | File[], templateId = "tech") => {
+export type ImportResumeResult = ResumeItem & {
+  import_warnings?: string[]
+}
+
+export const importResumeFileApi = (
+  file: File | File[],
+  templateId = "tech",
+  options?: { signal?: AbortSignal },
+) => {
   const form = new FormData()
   const files = Array.isArray(file) ? file : [file]
   files.forEach((item) => form.append("files", item))
   form.append("template_id", templateId)
-  return request.post<any, ResumeItem>("/resumes/import-file", form, {
+  return request.post<any, ImportResumeResult>("/resumes/import-file", form, {
     headers: { "Content-Type": "multipart/form-data" },
     timeout: 180000,
+    signal: options?.signal,
   } as any)
 }
 /** 获取简历的 PDF 预览文件流 */
-export async function previewPdfApi(id: number): Promise<Blob> {
-  const res = await request.get(`/resumes/${id}/preview-pdf`, { responseType: "blob", timeout: 120000 })
+export async function previewPdfApi(id: number, config?: { signal?: AbortSignal }): Promise<Blob> {
+  const res = await request.get(`/resumes/${id}/preview-pdf`, {
+    responseType: "blob",
+    timeout: 120000,
+    signal: config?.signal,
+  })
   return ((res as any).data || res) as Blob
 }

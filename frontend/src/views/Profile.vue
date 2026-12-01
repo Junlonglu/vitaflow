@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { errorMessage } from "@/utils/errorText"
 import { newRequestId } from "@/utils/requestId"
-import { onMounted, ref, watch } from "vue"
+import { toPlainText, toSummary } from "@/utils/text"
+import { computed, onMounted, ref, watch } from "vue"
 import { useRoute } from "vue-router"
 import WorkspacePage from "@/components/workspace/WorkspacePage.vue"
+import AppDialog from "@/components/ui/dialog/AppDialog.vue"
 import Button from "@/components/ui/button/Button.vue"
 import Input from "@/components/ui/input/Input.vue"
 import Label from "@/components/ui/label/Label.vue"
@@ -12,9 +14,42 @@ import RichTextEditor from "@/components/admin/RichTextEditor.vue"
 import { changePasswordApi, updateProfileApi } from "@/api/auth"
 import { getMyFeedbacksApi, submitFeedbackApi, type FeedbackItem, type FeedbackPageData } from "@/api/feedback"
 import { useUserStore } from "@/stores/user"
-import { Inbox, Loader2, Lock, MessageSquare, RefreshCw, Send, ShieldCheck, User, X } from "lucide-vue-next"
+import { Inbox, Loader2, Lock, MessageSquare, RefreshCw, Send, ShieldCheck, User } from "lucide-vue-next"
 import { sanitizeFeedbackHtml } from "@/lib/sanitize"
 import { showGlobalToast } from "@/utils/toast"
+
+const SEEN_REPLIES_KEY = "resumeflow_seen_feedback_replies"
+
+function loadSeenReplies(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(SEEN_REPLIES_KEY)
+    return raw ? JSON.parse(raw) : {}
+  } catch {
+    return {}
+  }
+}
+
+const seenReplies = ref<Record<string, string>>(loadSeenReplies())
+
+function replySignature(item: FeedbackItem) {
+  return `${item.reply_time || ""}:${(item.admin_reply || "").trim()}`
+}
+
+function isUnreadReply(item: FeedbackItem) {
+  if (!item.admin_reply?.trim()) return false
+  return seenReplies.value[String(item.id)] !== replySignature(item)
+}
+
+function markReplySeen(item: FeedbackItem) {
+  if (!item.admin_reply?.trim()) return
+  const next = { ...seenReplies.value, [String(item.id)]: replySignature(item) }
+  seenReplies.value = next
+  try {
+    localStorage.setItem(SEEN_REPLIES_KEY, JSON.stringify(next))
+  } catch {
+    // 忽略存储受限环境
+  }
+}
 
 const user = useUserStore()
 const route = useRoute()
@@ -24,7 +59,17 @@ const profileSaving = ref(false)
 const passwordForm = ref({ current_password: "", new_password: "", confirm_password: "" })
 const passwordSaving = ref(false)
 
-const activeTab = ref<"profile" | "password" | "feedback">((route.query.tab as any) || "profile")
+const VALID_TABS = ["profile", "password", "feedback"] as const
+type ProfileTab = (typeof VALID_TABS)[number]
+
+function normalizeTab(raw: unknown): ProfileTab {
+  const value = Array.isArray(raw) ? raw[0] : raw
+  return typeof value === "string" && (VALID_TABS as readonly string[]).includes(value)
+    ? (value as ProfileTab)
+    : "profile"
+}
+
+const activeTab = ref<ProfileTab>(normalizeTab(route.query.tab))
 
 const categoryOptions = [
   { label: "简历编辑", value: "简历编辑" },
@@ -46,6 +91,12 @@ const myFeedbacks = ref<FeedbackPageData<FeedbackItem>>({ items: [], total: 0, p
 const feedbackDialog = ref<"preview" | "reply" | null>(null)
 const selectedFeedback = ref<FeedbackItem | null>(null)
 
+const hasFeedbackContent = computed(() => {
+  const html = feedbackContent.value || ""
+  return Boolean(toPlainText(html).trim() || /<img\b/i.test(html))
+})
+const unreadReplyCount = computed(() => myFeedbacks.value.items.filter((item) => isUnreadReply(item)).length)
+
 onMounted(async () => {
   if (!user.userInfo) await user.getUserInfo()
   username.value = user.userInfo?.username || ""
@@ -57,8 +108,8 @@ watch(activeTab, (value) => {
 })
 
 watch(() => route.query.tab, (newTab) => {
-  if (newTab) {
-    activeTab.value = newTab as any
+  if (newTab !== undefined) {
+    activeTab.value = normalizeTab(newTab)
   }
 })
 
@@ -75,6 +126,7 @@ async function saveProfile() {
 }
 
 async function savePassword() {
+  if (passwordSaving.value) return
   try {
     passwordSaving.value = true
     if (passwordForm.value.new_password !== passwordForm.value.confirm_password) {
@@ -100,7 +152,10 @@ async function savePassword() {
 
 async function submitFeedback() {
   const content = feedbackContent.value.trim()
-  if (!content || feedbackSubmitting.value) return
+  if (!hasFeedbackContent.value || !content || feedbackSubmitting.value) {
+    if (!hasFeedbackContent.value) showGlobalToast("请先填写反馈内容或插入截图", "error")
+    return
+  }
   feedbackSubmitting.value = true
   feedbackRequestId.value = feedbackRequestId.value || newRequestId()
   try {
@@ -136,7 +191,9 @@ async function loadMyFeedbacks(page = 1) {
 
 function formatDate(value?: string | null) {
   if (!value) return ""
-  return new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value))
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" }).format(date)
 }
 
 function feedbackStatusText(value: FeedbackItem["status"]) {
@@ -153,6 +210,7 @@ function feedbackStatusClass(value: FeedbackItem["status"]) {
 function openFeedbackDialog(item: FeedbackItem, type: "preview" | "reply") {
   selectedFeedback.value = item
   feedbackDialog.value = type
+  if (type === "reply") markReplySeen(item)
 }
 
 function closeFeedbackDialog() {
@@ -185,7 +243,7 @@ const navItems = [
             <!-- User Info Header -->
             <div class="flex items-center justify-between pb-5 mb-5 border-b border-zinc-100 px-2">
               <div class="min-w-0 flex-1 pr-2">
-                <p class="text-base font-semibold text-zinc-900 truncate">{{ username || 'Vita User' }}</p>
+                <p class="text-base font-semibold text-zinc-900 truncate">{{ username || '未设置用户名' }}</p>
                 <p class="text-xs text-zinc-400 mt-0.5 truncate">{{ user.userInfo?.email }}</p>
               </div>
               <span class="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-100 text-zinc-700 text-xs font-medium">
@@ -199,12 +257,19 @@ const navItems = [
               <button 
                 v-for="item in navItems" 
                 :key="item.id"
+                type="button"
                 @click="activeTab = item.id"
-                class="flex w-full items-center gap-3.5 rounded-xl px-4 py-3.5 text-left text-sm font-medium transition-colors duration-100"
+                class="flex w-full items-center gap-3.5 rounded-lg px-4 py-3 text-left text-sm font-medium transition-colors duration-100"
                 :class="activeTab === item.id ? 'bg-zinc-900 text-white font-semibold ' : 'text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900'"
               >
                 <component :is="item.icon" class="h-5 w-5" />
-                <span>{{ item.label }}</span>
+                <span class="flex-1">{{ item.label }}</span>
+                <span
+                  v-if="item.id === 'feedback' && unreadReplyCount > 0"
+                  class="rounded-full bg-blue-600 px-1.5 py-0.5 text-xs font-semibold leading-none text-white"
+                >
+                  {{ unreadReplyCount }}
+                </span>
               </button>
             </nav>
 
@@ -213,12 +278,18 @@ const navItems = [
               <button 
                 v-for="item in navItems" 
                 :key="item.id"
+                type="button"
                 @click="activeTab = item.id"
-                class="flex-1 flex items-center justify-center gap-1.5 rounded-xl py-2.5 px-3 text-xs font-medium whitespace-nowrap shrink-0 transition-colors duration-100"
+                class="flex-1 flex items-center justify-center gap-1.5 rounded-lg py-2.5 px-3 text-xs font-medium whitespace-nowrap shrink-0 transition-colors duration-100"
                 :class="activeTab === item.id ? 'bg-zinc-900 text-white font-semibold ' : 'text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900'"
               >
                 <component :is="item.icon" class="h-4 w-4" />
                 <span>{{ item.label }}</span>
+                <span
+                  v-if="item.id === 'feedback' && unreadReplyCount > 0"
+                  class="h-2 w-2 rounded-full bg-blue-500"
+                  aria-label="有未读回复"
+                ></span>
               </button>
             </div>
           </div>
@@ -237,18 +308,18 @@ const navItems = [
               <div class="space-y-6 max-w-2xl">
                 <div class="space-y-2">
                   <Label class="text-zinc-700 text-xs font-medium">登录邮箱</Label>
-                  <Input :model-value="user.userInfo?.email || ''" disabled class="bg-zinc-50 border-zinc-200 text-zinc-500 h-11 w-full rounded-xl" />
+                  <Input :model-value="user.userInfo?.email || ''" disabled class="bg-zinc-50 border-zinc-200 text-zinc-500 h-11 w-full rounded-lg" />
                 </div>
 
                 <div class="space-y-2">
                   <Label class="text-zinc-700 text-xs font-medium">用户名</Label>
-                  <Input v-model="username" maxlength="50" placeholder="请输入用户名" class="border-zinc-200 focus-visible:ring-zinc-900 transition-colors h-11 w-full rounded-xl" />
+                  <Input v-model="username" maxlength="50" placeholder="请输入用户名" class="border-zinc-200 focus-visible:ring-zinc-900 transition-colors h-11 w-full rounded-lg" />
                 </div>
               </div>
             </div>
 
             <div class="pt-6 border-t border-zinc-100 flex justify-end">
-              <Button @click="saveProfile" :disabled="profileSaving" class="h-11 px-8 rounded-xl text-sm font-semibold">
+              <Button @click="saveProfile" :disabled="profileSaving" class="h-11 px-8 rounded-lg text-sm font-semibold">
                 <Loader2 v-if="profileSaving" class="h-4 w-4 shrink-0 animate-spin" />
                 <span>保存更改</span>
               </Button>
@@ -265,21 +336,21 @@ const navItems = [
               <div class="space-y-6 max-w-2xl">
                 <div class="space-y-2">
                   <Label class="text-zinc-700 text-xs font-medium">当前密码</Label>
-                  <Input v-model="passwordForm.current_password" type="password" placeholder="当前密码" class="border-zinc-200 focus-visible:ring-zinc-900 transition-colors h-11 w-full rounded-xl" />
+                  <Input v-model="passwordForm.current_password" type="password" placeholder="当前密码" class="border-zinc-200 focus-visible:ring-zinc-900 transition-colors h-11 w-full rounded-lg" />
                 </div>
                 <div class="space-y-2">
                   <Label class="text-zinc-700 text-xs font-medium">新密码</Label>
-                  <Input v-model="passwordForm.new_password" type="password" placeholder="至少 6 位新密码" class="border-zinc-200 focus-visible:ring-zinc-900 transition-colors h-11 w-full rounded-xl" />
+                  <Input v-model="passwordForm.new_password" type="password" placeholder="至少 6 位新密码" class="border-zinc-200 focus-visible:ring-zinc-900 transition-colors h-11 w-full rounded-lg" />
                 </div>
                 <div class="space-y-2">
                   <Label class="text-zinc-700 text-xs font-medium">确认新密码</Label>
-                  <Input v-model="passwordForm.confirm_password" type="password" placeholder="再次输入新密码" class="border-zinc-200 focus-visible:ring-zinc-900 transition-colors h-11 w-full rounded-xl" @keyup.enter="savePassword" />
+                  <Input v-model="passwordForm.confirm_password" type="password" placeholder="再次输入新密码" class="border-zinc-200 focus-visible:ring-zinc-900 transition-colors h-11 w-full rounded-lg" @keyup.enter="savePassword" />
                 </div>
               </div>
             </div>
 
             <div class="pt-6 border-t border-zinc-100 flex justify-end">
-              <Button @click="savePassword" :disabled="passwordSaving" class="h-11 px-8 rounded-xl text-sm font-semibold">
+              <Button @click="savePassword" :disabled="passwordSaving" class="h-11 px-8 rounded-lg text-sm font-semibold">
                 <Loader2 v-if="passwordSaving" class="h-4 w-4 shrink-0 animate-spin" />
                 <span>更新密码</span>
               </Button>
@@ -290,20 +361,23 @@ const navItems = [
           <div v-else-if="activeTab === 'feedback'" class="flex flex-1 flex-col">
             <div class="mb-6 flex flex-col gap-4 border-b border-zinc-100 pb-4 sm:flex-row sm:items-center sm:justify-between">
               <h2 class="text-lg font-semibold tracking-tight text-zinc-900">意见反馈</h2>
-              <div class="grid grid-cols-2 rounded-xl bg-zinc-100 p-1 text-xs font-medium text-zinc-500 sm:w-56">
+              <div class="grid grid-cols-2 rounded-lg bg-zinc-100 p-1 text-xs font-medium text-zinc-500 sm:w-56">
                 <button
-                  class="rounded-lg px-3 py-2 transition"
+                  type="button"
+                  class="rounded-md px-3 py-2 transition"
                   :class="feedbackView === 'submit' ? 'bg-white text-zinc-900' : 'hover:text-zinc-900'"
                   @click="feedbackView = 'submit'"
                 >
                   提交反馈
                 </button>
                 <button
-                  class="rounded-lg px-3 py-2 transition"
+                  type="button"
+                  class="inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-2 transition"
                   :class="feedbackView === 'history' ? 'bg-white text-zinc-900' : 'hover:text-zinc-900'"
                   @click="feedbackView = 'history'; loadMyFeedbacks(myFeedbacks.page)"
                 >
-                  反馈历史
+                  <span>反馈历史</span>
+                  <span v-if="unreadReplyCount > 0" class="rounded-full bg-blue-600 px-1.5 py-px text-xs font-semibold leading-tight text-white">{{ unreadReplyCount }}</span>
                 </button>
               </div>
             </div>
@@ -313,11 +387,11 @@ const navItems = [
                 <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-6">
                   <div class="space-y-2">
                     <Label class="text-xs font-medium text-zinc-700">所属模块</Label>
-                    <Select v-model="feedbackCategory" :options="categoryOptions" class="h-11 w-full rounded-xl border-zinc-200 transition-colors focus:border-zinc-900 focus:ring-zinc-900" />
+                    <Select v-model="feedbackCategory" :options="categoryOptions" class="h-11 w-full rounded-lg border-zinc-200 transition-colors focus:border-zinc-900 focus:ring-zinc-900" />
                   </div>
                   <div class="space-y-2">
                     <Label class="text-xs font-medium text-zinc-700">联系方式 (可选)</Label>
-                    <Input v-model="feedbackContact" placeholder="手机号、微信或邮箱" class="h-11 w-full rounded-xl border-zinc-200 transition-colors focus-visible:ring-zinc-900" />
+                    <Input v-model="feedbackContact" placeholder="手机号、微信或邮箱" class="h-11 w-full rounded-lg border-zinc-200 transition-colors focus-visible:ring-zinc-900" />
                   </div>
                 </div>
                 <div class="space-y-2">
@@ -327,7 +401,7 @@ const navItems = [
               </div>
 
               <div class="mt-8 flex justify-end border-t border-zinc-100 pt-6">
-                <Button @click="submitFeedback" :disabled="feedbackSubmitting || !feedbackContent.trim()" class="h-11 rounded-xl px-8 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50">
+                <Button @click="submitFeedback" :disabled="feedbackSubmitting || !hasFeedbackContent" class="h-11 rounded-lg px-8 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50">
                   <Loader2 v-if="feedbackSubmitting" class="h-4 w-4 shrink-0 animate-spin" />
                   <Send v-else class="h-4 w-4 shrink-0" />
                   <span>提交反馈</span>
@@ -365,7 +439,11 @@ const navItems = [
                         <span class="truncate text-sm font-semibold text-zinc-900">{{ item.category || '意见反馈' }}</span>
                         <span class="rounded-full px-2 py-1 text-xs ring-1 ring-inset" :class="feedbackStatusClass(item.status)">{{ feedbackStatusText(item.status) }}</span>
                         <span v-if="item.admin_reply" class="rounded-full bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-700">已回复</span>
+                        <span v-if="isUnreadReply(item)" class="rounded-full bg-blue-50 px-2 py-1 text-xs font-medium text-blue-700 ring-1 ring-inset ring-blue-200">新回复</span>
                       </div>
+                      <p class="mt-2 line-clamp-2 text-xs leading-5 text-zinc-600">
+                        {{ toSummary(item.content, 120) || "（含图片附件）" }}
+                      </p>
                       <div class="mt-3.5 flex items-center justify-between gap-3 pt-3 border-t border-zinc-100/80">
                         <span class="text-xs text-zinc-400 font-medium shrink-0">{{ formatDate(item.create_time) }}</span>
                         <div class="flex items-center gap-2 shrink-0">
@@ -397,51 +475,33 @@ const navItems = [
       </div>
     </main>
 
-    <Teleport to="body">
-      <Transition
-        enter-active-class="transition duration-150 ease-out"
-        enter-from-class="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95"
-        enter-to-class="opacity-100 translate-y-0 sm:scale-100"
-        leave-active-class="transition duration-150 ease-in"
-        leave-from-class="opacity-100 translate-y-0 sm:scale-100"
-        leave-to-class="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95"
-      >
-        <div v-if="feedbackDialog && selectedFeedback" class="fixed inset-0 z-modal flex items-center justify-center bg-wb-scrim/40 p-4 backdrop-blur-sm" @click.self="closeFeedbackDialog">
-          <div class="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-wb-popup">
-            <div class="flex items-start justify-between gap-4 border-b border-zinc-100 px-6 py-4">
-              <div class="min-w-0">
-                <h3 class="text-base font-semibold text-zinc-900">{{ feedbackDialog === 'preview' ? '反馈预览' : '管理员回复' }}</h3>
-                <div class="mt-1 flex flex-wrap items-center gap-2 text-xs text-zinc-400">
-                  <span>{{ selectedFeedback.category || '意见反馈' }}</span>
-                  <span class="rounded-full px-2 py-0.5 ring-1 ring-inset" :class="feedbackStatusClass(selectedFeedback.status)">{{ feedbackStatusText(selectedFeedback.status) }}</span>
-                  <span>{{ formatDate(selectedFeedback.create_time) }}</span>
-                </div>
-              </div>
-              <button class="rounded-full p-2 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-600" @click="closeFeedbackDialog">
-                <X class="h-5 w-5" />
-              </button>
+    <AppDialog
+      :open="Boolean(feedbackDialog && selectedFeedback)"
+      :title="feedbackDialog === 'preview' ? '反馈预览' : '管理员回复'"
+      :description="selectedFeedback ? `${selectedFeedback.category || '意见反馈'} · ${feedbackStatusText(selectedFeedback.status)} · ${formatDate(selectedFeedback.create_time)}` : ''"
+      max-width-class="max-w-2xl"
+      panel-class="max-h-[85vh]"
+      header-class="border-b border-zinc-100 px-6 py-4"
+      body-class="flex-1 overflow-y-auto p-6"
+      footer-class="flex justify-end border-t border-zinc-100 bg-zinc-50/50 px-6 py-4"
+      @update:open="(val) => { if (!val) closeFeedbackDialog() }"
+    >
+      <template v-if="selectedFeedback">
+        <div v-if="feedbackDialog === 'preview'" class="prose prose-sm max-w-none prose-zinc text-zinc-700 [&_img]:my-2 [&_img]:max-w-full [&_img]:rounded-xl" v-html="sanitizeFeedbackHtml(selectedFeedback.content)"></div>
+        <div v-else>
+          <div v-if="selectedFeedback.admin_reply" class="rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-950 ring-1 ring-emerald-600/10">
+            <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <span class="text-xs font-semibold text-emerald-700">管理员回复</span>
+              <span v-if="selectedFeedback.reply_time" class="text-xs text-emerald-700/70">{{ formatDate(selectedFeedback.reply_time) }}</span>
             </div>
-
-            <div class="flex-1 overflow-y-auto p-6">
-              <div v-if="feedbackDialog === 'preview'" class="prose prose-sm max-w-none prose-zinc text-zinc-700 [&_img]:my-2 [&_img]:max-w-full [&_img]:rounded-xl" v-html="sanitizeFeedbackHtml(selectedFeedback.content)"></div>
-              <div v-else>
-                <div v-if="selectedFeedback.admin_reply" class="rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-950 ring-1 ring-emerald-600/10">
-                  <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
-                    <span class="text-xs font-semibold text-emerald-700">管理员回复</span>
-                    <span v-if="selectedFeedback.reply_time" class="text-xs text-emerald-700/70">{{ formatDate(selectedFeedback.reply_time) }}</span>
-                  </div>
-                  <p class="whitespace-pre-wrap leading-relaxed">{{ selectedFeedback.admin_reply }}</p>
-                </div>
-                <div v-else class="flex h-32 items-center justify-center rounded-xl border border-dashed border-zinc-200 text-sm text-zinc-400">暂无回复</div>
-              </div>
-            </div>
-
-            <div class="flex justify-end border-t border-zinc-100 bg-zinc-50/50 px-6 py-4">
-              <button class="h-10 rounded-xl bg-wb-primary px-6 text-sm font-medium text-white transition hover:bg-wb-primary-hover" @click="closeFeedbackDialog">关闭</button>
-            </div>
+            <p class="whitespace-pre-wrap leading-relaxed">{{ selectedFeedback.admin_reply }}</p>
           </div>
+          <div v-else class="flex h-32 items-center justify-center rounded-xl border border-dashed border-zinc-200 text-sm text-zinc-400">暂无回复</div>
         </div>
-      </Transition>
-    </Teleport>
+      </template>
+      <template #footer>
+        <Button class="h-10 px-6 text-sm" @click="closeFeedbackDialog">关闭</Button>
+      </template>
+    </AppDialog>
   </WorkspacePage>
 </template>

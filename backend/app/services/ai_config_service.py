@@ -287,8 +287,14 @@ def get_catalog_capabilities_sync() -> dict[str, dict[str, Any]]:
 
         with httpx.Client(timeout=httpx.Timeout(connect=5, read=30, write=10, pool=5)) as client:
             resp = client.get(_catalog_url("/v1/catalog"), headers=_catalog_headers())
-        payload = resp.json() if resp.status_code < 400 else {}
+        if resp.status_code >= 400:
+            logger.warning("Catalog capabilities request returned HTTP %s", resp.status_code)
+            return {}
+        payload = resp.json()
     except Exception:
+        logger.warning("Failed to fetch catalog capabilities", exc_info=True)
+        return {}
+    if not isinstance(payload, dict):
         return {}
     capabilities = _capabilities_from_groups(
         _capabilities_from_providers(payload.get("providers") or []),
@@ -315,6 +321,44 @@ def capability_supports_images(capabilities: dict[str, dict[str, Any]], model_re
     if entry is None:
         return True
     return bool(entry.get("multimodal"))
+
+
+def resolve_multimodal_import_config(db: Session, active_config: AiRuntimeConfig) -> AiRuntimeConfig | None:
+    """为图片/扫描件 PDF 导入挑选支持多模态识图的平台模型。
+
+    优先复用当前默认激活模型（需目录明确声明支持识图）；否则在已激活或已对用户开放的
+    平台模型中顺位寻找明确声明支持多模态的模型；全部不支持或目录不可达时返回 ``None``
+    （调用方降级到本地 OCR / 友好提示）。
+    """
+    capabilities = get_catalog_capabilities_sync()
+    active_ref = (active_config.model_ref or "").strip()
+    active_entry = capabilities.get(active_ref) if active_ref else None
+    if active_entry is not None and bool(active_entry.get("multimodal")):
+        return active_config
+    candidates = list(
+        db.scalars(
+            select(AiModelConfig)
+            .where(
+                AiModelConfig.model_ref.is_not(None),
+                (AiModelConfig.is_active.is_(True)) | (AiModelConfig.is_chat_selectable.is_(True)),
+            )
+            .order_by(
+                AiModelConfig.is_active.desc(),
+                AiModelConfig.is_chat_selectable.desc(),
+                AiModelConfig.sort_order.asc(),
+                AiModelConfig.update_time.desc(),
+                AiModelConfig.id.desc(),
+            )
+        )
+    )
+    for item in candidates:
+        ref = (getattr(item, "model_ref", None) or "").strip()
+        if not ref:
+            continue
+        entry = capabilities.get(ref)
+        if entry is not None and bool(entry.get("multimodal")):
+            return _from_model(item)
+    return None
 
 
 async def public_ai_capability(db: Session, *, include_all_chat_models: bool = False) -> dict[str, Any]:

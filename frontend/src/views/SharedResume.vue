@@ -2,7 +2,7 @@
 import { errorMessage } from "@/utils/errorText"
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue"
 import { useRoute } from "vue-router"
-import { AlertCircle, Clock3 } from "lucide-vue-next"
+import { AlertCircle, Clock3, Maximize2, Minus, Plus, Printer } from "lucide-vue-next"
 import BrandLogo from "@/components/common/BrandLogo.vue"
 import { getPublicSharedResumeApi, type PublicSharedResume } from "@/api/resume"
 
@@ -15,6 +15,8 @@ const shellWidth = ref(794)
 const shellHeight = ref(1123)
 const frameHeight = ref(1123)
 const frameScale = ref(1)
+const zoomMode = ref<"fit" | "manual">("fit")
+const manualScale = ref(1)
 let frameResizeObserver: ResizeObserver | null = null
 
 const patchedHtml = computed(() => {
@@ -54,13 +56,16 @@ const expireLabel = computed(() => {
   return `有效至 ${new Date(sharedResume.value.expire_time).toLocaleString("zh-CN", { hour12: false })}`
 })
 
+const scalePercent = computed(() => `${Math.round(frameScale.value * 100)}%`)
+
 function updateFrameSize() {
   const iframe = frame.value
   const doc = iframe?.contentDocument
   if (!iframe || !doc) return
   const naturalWidth = 794
   const availableWidth = Math.max(280, Math.min(920, window.innerWidth - (window.innerWidth < 640 ? 24 : 64)))
-  const scale = Math.min(1, availableWidth / naturalWidth)
+  const fitScale = Math.min(1, availableWidth / naturalWidth)
+  const scale = zoomMode.value === "fit" ? fitScale : manualScale.value
   const height = Math.max(
     doc.documentElement.scrollHeight,
     doc.body?.scrollHeight || 0,
@@ -68,8 +73,30 @@ function updateFrameSize() {
   )
   frameScale.value = scale
   frameHeight.value = height
-  shellWidth.value = naturalWidth * scale
-  shellHeight.value = height * scale
+  shellWidth.value = Math.round(naturalWidth * scale)
+  shellHeight.value = Math.round(height * scale)
+}
+
+function adjustZoom(delta: number) {
+  const next = Math.min(1.5, Math.max(0.5, Number((frameScale.value + delta).toFixed(2))))
+  zoomMode.value = "manual"
+  manualScale.value = next
+  updateFrameSize()
+}
+
+function resetFit() {
+  zoomMode.value = "fit"
+  updateFrameSize()
+}
+
+function printResume() {
+  const win = frame.value?.contentWindow
+  if (win) {
+    win.focus()
+    win.print()
+  } else {
+    window.print()
+  }
 }
 
 let sizeTimer: number | undefined
@@ -108,10 +135,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="relative min-h-screen bg-[#fafafa] text-zinc-950 flex flex-col selection:bg-blue-100 selection:text-blue-900">
+  <div class="relative min-h-screen bg-zinc-50 text-zinc-950 flex flex-col selection:bg-blue-100 selection:text-blue-900">
     <!-- Sticky Minimalist Header -->
     <header class="sticky top-0 z-sticky border-b border-zinc-200/80 bg-white/90 backdrop-blur-md transition">
-      <div class="mx-auto flex h-14 max-w-5xl items-center justify-between gap-4 px-4 sm:px-6">
+      <div class="mx-auto flex min-h-14 max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-2 sm:flex-nowrap sm:gap-4 sm:px-6 sm:py-0">
         <div class="flex items-center gap-3">
           <a href="/" title="访问官网" class="flex items-center transition-opacity hover:opacity-85 active:scale-95">
             <BrandLogo />
@@ -119,15 +146,62 @@ onBeforeUnmount(() => {
           <span class="text-zinc-200 hidden sm:inline">|</span>
           <span class="hidden sm:inline text-xs font-medium text-zinc-500 tracking-wide">简历公开分享</span>
         </div>
-        <div v-if="sharedResume" class="flex items-center gap-1.5 text-xs font-medium text-zinc-500">
-          <Clock3 class="h-3.5 w-3.5 text-zinc-400 shrink-0" />
-          <span class="truncate">{{ expireLabel }}</span>
+        <div v-if="sharedResume" class="flex flex-wrap items-center gap-2 sm:gap-3">
+          <div class="hidden items-center gap-1.5 text-xs font-medium text-zinc-500 md:flex">
+            <Clock3 class="h-3.5 w-3.5 text-zinc-400 shrink-0" />
+            <span class="truncate">{{ expireLabel }}</span>
+          </div>
+          <div class="inline-flex items-center rounded-lg border border-zinc-200 bg-white p-0.5 text-xs text-zinc-600">
+            <button
+              type="button"
+              class="inline-flex h-7 w-7 items-center justify-center rounded-md hover:bg-zinc-100 disabled:opacity-40"
+              :disabled="frameScale <= 0.5"
+              aria-label="缩小简历"
+              @click="adjustZoom(-0.1)"
+            >
+              <Minus class="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              class="h-7 min-w-[44px] rounded-md px-1.5 text-xs font-medium tabular-nums hover:bg-zinc-100"
+              title="点击适应屏幕宽度"
+              @click="resetFit"
+            >
+              {{ scalePercent }}
+            </button>
+            <button
+              type="button"
+              class="inline-flex h-7 w-7 items-center justify-center rounded-md hover:bg-zinc-100 disabled:opacity-40"
+              :disabled="frameScale >= 1.5"
+              aria-label="放大简历"
+              @click="adjustZoom(0.1)"
+            >
+              <Plus class="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              class="inline-flex h-7 w-7 items-center justify-center rounded-md hover:bg-zinc-100"
+              title="适应宽度"
+              aria-label="适应宽度"
+              @click="resetFit"
+            >
+              <Maximize2 class="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <button
+            type="button"
+            class="inline-flex h-8 items-center gap-1.5 rounded-lg bg-zinc-900 px-3 text-xs font-medium text-white transition hover:bg-zinc-800 active:scale-95"
+            @click="printResume"
+          >
+            <Printer class="h-3.5 w-3.5 shrink-0" />
+            <span>打印 / PDF</span>
+          </button>
         </div>
       </div>
     </header>
 
     <!-- Main Content Area -->
-    <main class="relative flex-1 mx-auto w-full max-w-5xl px-3 pt-6 pb-6 sm:px-6 sm:pt-8 sm:pb-8">
+    <main class="relative flex-1 mx-auto w-full max-w-5xl px-3 pt-4 pb-6 sm:px-6 sm:pt-8 sm:pb-8">
       <div v-if="loading" class="flex min-h-[60vh] flex-col items-center justify-center">
         <span class="h-9 w-9 animate-spin rounded-full border-[3px] border-zinc-200 border-t-zinc-900"></span>
         <p class="mt-4 text-sm font-medium text-zinc-500 tracking-wide">正在加载分享简历...</p>
@@ -140,21 +214,27 @@ onBeforeUnmount(() => {
       </section>
 
       <template v-else-if="sharedResume">
-        <div class="flex justify-center overflow-hidden">
-          <div
-            class="relative overflow-hidden bg-white border border-zinc-200 shadow-wb-popup sm:rounded-lg transition-[width,height] duration-300"
-            :style="{ width: `${shellWidth}px`, height: `${shellHeight}px` }"
-          >
-            <iframe
-              ref="frame"
-              title="分享简历预览"
-              class="absolute left-0 top-0 block origin-top-left border-0 bg-white"
-              :srcdoc="patchedHtml"
-              :style="{ width: '794px', height: `${frameHeight}px`, transform: `scale(${frameScale})` }"
-              sandbox="allow-same-origin"
-              scrolling="no"
-              @load="handleFrameLoad"
-            ></iframe>
+        <div class="mb-3 flex items-center justify-center gap-1.5 text-xs text-zinc-500 md:hidden">
+          <Clock3 class="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+          <span>{{ expireLabel }}</span>
+        </div>
+        <div class="overflow-x-auto pb-2">
+          <div class="mx-auto flex justify-center" :style="{ minWidth: `${shellWidth}px` }">
+            <div
+              class="relative overflow-hidden bg-white border border-zinc-200 shadow-wb-popup sm:rounded-lg transition-[width,height] duration-200"
+              :style="{ width: `${shellWidth}px`, height: `${shellHeight}px` }"
+            >
+              <iframe
+                ref="frame"
+                title="分享简历预览"
+                class="absolute left-0 top-0 block origin-top-left border-0 bg-white"
+                :srcdoc="patchedHtml"
+                :style="{ width: '794px', height: `${frameHeight}px`, transform: `scale(${frameScale})` }"
+                sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-modals"
+                scrolling="no"
+                @load="handleFrameLoad"
+              ></iframe>
+            </div>
           </div>
         </div>
       </template>

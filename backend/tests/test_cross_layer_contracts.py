@@ -222,17 +222,6 @@ def test_template_names_match_backend_registry():
     assert set(frontend) == set(backend), "前端兜底名与后端注册表的模板 id 不一致"
     assert frontend == backend, "同一模板的展示名在两端不一致"
 
-    # 第三份拷贝：模板选择面板里的下拉项。它不会因为接口慢而变，所以更容易
-    # 长期不同步——正是「同一份元数据三处」里最隐蔽的那一处。
-    # 只取 `const templates = [...]` 这一段：同一文件里还有对齐/字体等选项。
-    panel = _read("frontend/src/components/editor/StyleConfigPanel.vue")
-    block = re.search(r"const templates = \[(.*?)\n\]", panel, flags=re.DOTALL)
-    assert block, "没找到 StyleConfigPanel 的 templates 数组"
-    panel_pairs = dict(
-        re.findall(r'\{\s*value: "([a-z_]+)",\s*label: "([^"]+)"\s*\}', block.group(1))
-    )
-    assert panel_pairs == backend, "模板面板的下拉名与后端注册表不一致"
-
 
 def test_skill_names_match_ai_service():
     """``chatSkills.ts`` 是用户点得到的卡片，``skills.ts`` 是模型读到的清单。

@@ -21,7 +21,10 @@ const props = defineProps<{
   range: string
 }>()
 
-const emit = defineEmits<{ "update:range": [value: string] }>()
+const emit = defineEmits<{
+  "update:range": [value: string]
+  navigate: [payload: { section: string; query?: Record<string, string | undefined> }]
+}>()
 
 const RANGE_ITEMS = [
   { value: "today", label: "今天" },
@@ -76,7 +79,12 @@ watch(tab, (value) => {
       </p>
     </div>
 
-    <DashboardKpiStrip :kpi="dashboard.kpi" :days="dashboard.range.days" />
+    <DashboardKpiStrip
+      :kpi="dashboard.kpi"
+      :days="dashboard.range.days"
+      :range="props.range"
+      @navigate="emit('navigate', $event)"
+    />
 
     <div class="mt-6">
       <SegmentedTabs v-model="tab" :items="TABS" label="看板分区" />

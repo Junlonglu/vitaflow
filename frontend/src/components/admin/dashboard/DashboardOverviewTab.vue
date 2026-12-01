@@ -8,19 +8,26 @@ import DashboardBreakdownTable from "./DashboardBreakdownTable.vue"
 import DashboardCard from "./DashboardCard.vue"
 import { buildDailyTrendOption } from "./dashboardChartOptions"
 import { formatNumber } from "@/utils/adminFormat"
+import { useTheme } from "@/composables/useTheme"
 
 const props = defineProps<{ dashboard: DashboardData }>()
 const emit = defineEmits<{ "open-tab": [value: string] }>()
+const { resolved: theme } = useTheme()
 
 const funnelMax = computed(() => props.dashboard.funnel.steps[0]?.value || 1)
 
-const trendOption = computed(() =>
-  buildDailyTrendOption(props.dashboard.daily, [
-    { key: "resumes", name: "新建简历", color: "#18181b" },
-    { key: "ai_tasks", name: "AI 调用", color: "#10b981" },
-    { key: "exports", name: "文件导出", color: "#3b82f6" },
-  ]),
-)
+const trendOption = computed(() => {
+  const dark = theme.value === "dark"
+  return buildDailyTrendOption(
+    props.dashboard.daily,
+    [
+      { key: "resumes", name: "新建简历", color: dark ? "#e4e4e7" : "#18181b" },
+      { key: "ai_tasks", name: "AI 调用", color: "#10b981" },
+      { key: "exports", name: "文件导出", color: "#3b82f6" },
+    ],
+    dark,
+  )
+})
 
 const hasTrend = computed(() => props.dashboard.daily.some((day) => day.resumes || day.ai_tasks || day.exports))
 </script>

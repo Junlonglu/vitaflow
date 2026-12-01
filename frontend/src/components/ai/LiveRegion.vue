@@ -20,7 +20,8 @@ const props = defineProps<{
   fullscreen?: boolean
 }>()
 
-const expanded = ref(true)
+// 流式进行中默认展开方便实时查看；历史消息（streaming=false）默认收起，避免切会话/重载满屏铺开。
+const expanded = ref(Boolean(props.streaming))
 const bodyRef = ref<HTMLElement | null>(null)
 /** true = 用户视口停在底部（或从未滚动），新内容可自动追尾。 */
 const pinned = ref(true)

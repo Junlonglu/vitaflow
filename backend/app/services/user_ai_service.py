@@ -17,7 +17,7 @@ from pathlib import PurePosixPath
 from typing import Any, Optional
 
 import httpx
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -100,18 +100,26 @@ def require_credential(db: Session, user_id: int, credential_id: int) -> UserAiC
 
 
 def _clear_defaults(db: Session, user_id: int, except_id: int | None = None) -> None:
-    for row in list_credentials(db, user_id):
-        if row.is_default and row.id != except_id:
-            row.is_default = False
+    stmt = update(UserAiCredential).where(
+        UserAiCredential.user_id == user_id,
+        UserAiCredential.is_default.is_(True),
+    )
+    if except_id is not None:
+        stmt = stmt.where(UserAiCredential.id != except_id)
+    db.execute(stmt.values(is_default=False).execution_options(synchronize_session="evaluate"))
 
 
 def _ensure_default(db: Session, user_id: int) -> None:
-    """任何时刻最多一个默认项；删掉默认项或取消勾选后自动补位。"""
+    """任何时刻最多一个启用中的默认项；删掉/停用默认项或取消勾选后从启用项中补位。"""
     rows = list_credentials(db, user_id)
-    if any(row.is_default for row in rows):
+    enabled_rows = [row for row in rows if row.enabled]
+    for row in rows:
+        if not row.enabled and row.is_default:
+            row.is_default = False
+    if any(row.is_default for row in enabled_rows):
         return
-    if rows:
-        rows[0].is_default = True
+    if enabled_rows:
+        enabled_rows[0].is_default = True
 
 
 def _apply_fields(row: UserAiCredential, payload: UserAiCredentialIn, *, api_key: str | None) -> None:
@@ -132,17 +140,30 @@ def create_credential(db: Session, user_id: int, payload: UserAiCredentialIn) ->
     api_key = (payload.api_key or "").strip()
     if not api_key:
         raise AppException("新增模型配置需要填写 API Key", 400)
+    if payload.is_default and not payload.enabled:
+        raise AppException("停用中的模型不能设为默认，请先启用该模型", 400)
     count = db.scalar(
         select(func.count()).select_from(UserAiCredential).where(UserAiCredential.user_id == user_id)
     ) or 0
     if count >= MAX_MODELS_PER_USER:
         raise AppException(f"每个用户最多保存 {MAX_MODELS_PER_USER} 个模型配置", 400)
 
+    has_enabled_default = bool(
+        db.scalar(
+            select(UserAiCredential.id)
+            .where(
+                UserAiCredential.user_id == user_id,
+                UserAiCredential.enabled.is_(True),
+                UserAiCredential.is_default.is_(True),
+            )
+            .limit(1)
+        )
+    )
     row = UserAiCredential(
         user_id=user_id,
         api_key_masked="",
         api_key_encrypted="",
-        is_default=bool(payload.is_default) or count == 0,
+        is_default=bool(payload.enabled) and (bool(payload.is_default) or not has_enabled_default),
     )
     _apply_fields(row, payload, api_key=api_key)
     if row.is_default:
@@ -158,13 +179,15 @@ def update_credential(db: Session, user_id: int, credential_id: int, payload: Us
     api_key = (payload.api_key or "").strip()
     if not api_key and not row.api_key_encrypted:
         raise AppException("请先填写 API Key", 400)
+    if payload.is_default and not payload.enabled:
+        raise AppException("停用中的模型不能设为默认，请先启用该模型", 400)
     _apply_fields(row, payload, api_key=api_key or None)
     if payload.is_default:
         _clear_defaults(db, user_id, except_id=row.id)
         row.is_default = True
     else:
-        # 取消勾选时把默认项让给另一条启用中的配置；只有一条时 _ensure_default
-        # 会自动补回自己，保证「任意时刻恰好一个默认项」。
+        # 取消勾选或停用当前默认项时，把默认项让给另一条启用中的配置；
+        # 若没有其他启用项，_ensure_default 只会补回仍处于启用状态的自己。
         row.is_default = False
         db.flush()
         candidate = next(
@@ -185,7 +208,7 @@ def upsert_credential(db: Session, user_id: int, payload: UserAiCredentialIn) ->
     row = get_credential(db, user_id)
     if not row:
         return create_credential(db, user_id, payload)
-    payload.is_default = row.is_default
+    payload.is_default = bool(row.is_default and payload.enabled)
     return update_credential(db, user_id, row.id, payload)
 
 
@@ -206,6 +229,8 @@ def delete_credential(db: Session, user_id: int, credential_id: int | None = Non
 
 def set_default_credential(db: Session, user_id: int, credential_id: int) -> UserAiCredential:
     row = require_credential(db, user_id, credential_id)
+    if not row.enabled:
+        raise AppException("停用中的模型不能设为默认，请先启用该模型", 400)
     _clear_defaults(db, user_id, except_id=row.id)
     row.is_default = True
     db.commit()

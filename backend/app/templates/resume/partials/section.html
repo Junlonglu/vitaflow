@@ -119,11 +119,32 @@
               {% if item.content %}<div class="rich-text-body">{{ item.content|rich_text|safe }}</div>{% endif %}
             </div>
           {% else %}
-            {% set title = item.name or item.company or item.organization or item.title or item.publisher or item.platform %}
+            {% set title_ns = namespace(value='', key='') %}
+            {% for title_key in ['name', 'company', 'organization', 'title', 'publisher', 'platform'] %}
+              {% if not title_ns.value and item.get(title_key) %}
+                {% set title_ns.value = item.get(title_key) %}
+                {% set title_ns.key = title_key %}
+              {% endif %}
+            {% endfor %}
+            {% set title = title_ns.value %}
             {% set meta = [] %}
-            {% for meta_key in ['issuer', 'level', 'score', 'award', 'role', 'position', 'institution', 'publisher', 'platform', 'date', 'start_date', 'end_date', 'credential_id', 'url'] %}
-              {% if item.get(meta_key) %}
-                {% set _ = meta.append(item.get(meta_key)) %}
+            {% for meta_key in ['issuer', 'level', 'score', 'award', 'role', 'position', 'institution', 'publisher', 'platform', 'date'] %}
+              {% set val = item.get(meta_key) %}
+              {% if val and meta_key != title_ns.key and val != title %}
+                {% set _ = meta.append(val) %}
+              {% endif %}
+            {% endfor %}
+            {% if item.start_date and item.end_date %}
+              {% set _ = meta.append(item.start_date ~ ' - ' ~ item.end_date) %}
+            {% elif item.start_date %}
+              {% set _ = meta.append(item.start_date) %}
+            {% elif item.end_date %}
+              {% set _ = meta.append(item.end_date) %}
+            {% endif %}
+            {% for meta_key in ['credential_id', 'url'] %}
+              {% set val = item.get(meta_key) %}
+              {% if val and val != title %}
+                {% set _ = meta.append(val) %}
               {% endif %}
             {% endfor %}
             {% if title or meta or item.description or item.highlights or item.tech_stack or item.research_area %}

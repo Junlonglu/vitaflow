@@ -2,6 +2,7 @@ from copy import deepcopy
 from pathlib import Path
 import re
 from typing import Any
+from urllib.parse import urlparse
 
 from jinja2 import Environment, FileSystemLoader, pass_context, select_autoescape
 from markupsafe import Markup
@@ -166,6 +167,38 @@ def split_tags(value: Any) -> list[str]:
 
 
 env.filters["split_tags"] = split_tags
+
+_EMAIL_RE = re.compile(r"^[^@\s<>'\"]+@[^@\s<>'\"]+\.[^@\s<>'\"]+$")
+_BARE_DOMAIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9-]+)+(?:/[^\s<>'\"]*)?$")
+_BARE_DOMAIN_FIELD_KEYS = frozenset({"website", "github", "linkedin", "blog", "portfolio"})
+
+
+def safe_contact_href(value: Any, field_key: str = "") -> str:
+    """将联系方式中的邮箱与安全外链转为 href，拒绝 javascript:/data: 与脱敏掩码。"""
+    text = str(value or "").strip()
+    if not text or "*" in text or any(ch.isspace() for ch in text):
+        return ""
+    key = str(field_key or "").strip().lower()
+    if key == "email" or (_EMAIL_RE.fullmatch(text) and ":" not in text and "/" not in text):
+        return f"mailto:{text}" if _EMAIL_RE.fullmatch(text) else ""
+    lower = text.lower()
+    if lower.startswith(("http://", "https://")):
+        try:
+            parsed = urlparse(text)
+        except ValueError:
+            return ""
+        return text if parsed.scheme in {"http", "https"} and parsed.netloc else ""
+    if key in _BARE_DOMAIN_FIELD_KEYS and ":" not in text and _BARE_DOMAIN_RE.fullmatch(text):
+        candidate = f"https://{text}"
+        try:
+            parsed = urlparse(candidate)
+        except ValueError:
+            return ""
+        return candidate if parsed.netloc else ""
+    return ""
+
+
+env.filters["safe_contact_href"] = safe_contact_href
 
 BUILT_IN_SECTIONS = ["basics", "summary", "education", "skills", "work", "projects", "awards"]
 BUILT_IN_TITLES = {

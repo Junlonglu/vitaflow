@@ -40,3 +40,37 @@ def test_delta_translates_model_metadata_to_catalog_case():
 def test_delta_drops_unset_fields_so_auto_is_the_only_way_to_clear_effort():
     delta = CatalogModelDelta(patches=[{"id": "m-1", "data": {"name": "x"}}])
     assert delta.to_catalog_body()["patches"][0]["data"] == {"name": "x"}
+
+
+def test_catalog_ref_in_use_ignores_unpublished_rows_and_cleans_them_up():
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import sessionmaker
+
+    from app.api.admin.ai_configs import _catalog_ref_in_use, _cleanup_inactive_configs
+    from app.core.database import Base
+    from app.models.ai_config import AiModelConfig
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[AiModelConfig.__table__])
+    SessionLocal = sessionmaker(bind=engine)
+    db = SessionLocal()
+    try:
+        db.add_all(
+            [
+                AiModelConfig(id=1, name="默认模型", model_ref="p/default", is_active=True, is_chat_selectable=True),
+                AiModelConfig(id=2, name="上架模型", model_ref="p/visible", is_active=False, is_chat_selectable=True),
+                AiModelConfig(id=3, name="已下架模型", model_ref="p/offline", is_active=False, is_chat_selectable=False),
+            ]
+        )
+        db.commit()
+
+        assert _catalog_ref_in_use(db, "p/default") is not None
+        assert _catalog_ref_in_use(db, "p/visible") is not None
+        assert _catalog_ref_in_use(db, "p/offline") is None
+
+        _cleanup_inactive_configs(db, ["p/default", "p/visible", "p/offline"])
+        remaining = {row.model_ref for row in db.scalars(select(AiModelConfig))}
+        assert remaining == {"p/default", "p/visible"}
+    finally:
+        db.close()
+        engine.dispose()

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue"
-import { useRouter } from "vue-router"
+import { useRoute, useRouter } from "vue-router"
 import { ChevronLeft, ChevronRight } from "lucide-vue-next"
 import Button from "@/components/ui/button/Button.vue"
 import TemplatePreview from "@/components/templates/TemplatePreview.vue"
@@ -12,11 +12,14 @@ import { listTemplatesApi, type TemplateItem } from "@/api/template"
  * 实际创建流程全部收在工作区（`/workspace/templates` → `ResumeCreateFlow`），
  * 这里再实现一套岗位起稿/导入只会和那边漂移，所以只保留一个「去工作区使用」的入口。
  */
+const route = useRoute()
 const router = useRouter()
 const templates = ref<TemplateItem[]>([])
+const loading = ref(true)
 const loadError = ref("")
 const page = ref(1)
 const pageSize = 8
+const highlightedTemplateId = computed(() => (typeof route.query.template === "string" ? route.query.template : ""))
 
 const totalPages = computed(() => Math.max(1, Math.ceil(templates.value.length / pageSize)))
 const pagedTemplates = computed(() => {
@@ -27,8 +30,14 @@ const pagedTemplates = computed(() => {
 onMounted(async () => {
   try {
     templates.value = await listTemplatesApi()
+    if (highlightedTemplateId.value) {
+      const idx = templates.value.findIndex((item) => item.template_id === highlightedTemplateId.value)
+      if (idx >= 0) page.value = Math.floor(idx / pageSize) + 1
+    }
   } catch {
     loadError.value = "模板加载失败，请刷新页面重试"
+  } finally {
+    loading.value = false
   }
 })
 
@@ -40,9 +49,10 @@ function changePage(nextPage: number) {
   page.value = Math.min(totalPages.value, Math.max(1, nextPage))
 }
 
-function startWithTemplate() {
+function startWithTemplate(templateId: string) {
+  const target = `/workspace/templates?template=${encodeURIComponent(templateId)}`
   const token = localStorage.getItem("vitaflow_token")
-  router.push(token ? "/workspace/templates" : "/login")
+  router.push(token ? target : { path: "/login", query: { redirect: target } })
 }
 </script>
 
@@ -65,11 +75,20 @@ function startWithTemplate() {
         {{ loadError }}
       </div>
 
-      <div class="mt-12 grid grid-cols-2 gap-3 sm:gap-8 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-4">
+      <div v-if="loading" class="mt-12 grid grid-cols-2 gap-3 sm:gap-8 md:grid-cols-3 lg:grid-cols-4">
+        <div v-for="i in 8" :key="i" class="rounded-xl bg-white p-2.5 ring-1 ring-zinc-200/70">
+          <div class="aspect-[1/1.1] w-full animate-pulse rounded-lg bg-zinc-100"></div>
+          <div class="mt-4 h-4 w-24 animate-pulse rounded bg-zinc-100"></div>
+          <div class="mt-3 h-9 w-full animate-pulse rounded-lg bg-zinc-100"></div>
+        </div>
+      </div>
+
+      <div v-else class="mt-12 grid grid-cols-2 gap-3 sm:gap-8 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-4">
         <article
           v-for="item in pagedTemplates"
           :key="item.template_id"
-          class="group relative flex flex-col rounded-xl bg-white p-2 sm:p-2.5 ring-1 ring-zinc-200/70 transition duration-150 hover:ring-zinc-300"
+          class="group relative flex flex-col rounded-xl bg-white p-2 sm:p-2.5 ring-1 transition duration-150 hover:ring-zinc-300"
+          :class="highlightedTemplateId === item.template_id ? 'ring-2 ring-zinc-900' : 'ring-zinc-200/70'"
         >
           <div class="relative w-full aspect-[1/1.1] overflow-hidden rounded-lg bg-zinc-50 pointer-events-none border border-zinc-100/80">
             <div class="absolute inset-x-0 top-0 w-full transform transition-transform duration-150 ease-out group-hover:scale-[1.05]">
@@ -86,7 +105,7 @@ function startWithTemplate() {
               </span>
             </div>
             <div class="mt-auto">
-              <Button class="w-full h-8 sm:h-10 text-xs sm:text-sm duration-100 rounded-xl font-medium border-none" @click="startWithTemplate">
+              <Button class="w-full h-8 sm:h-10 text-xs sm:text-sm duration-100 rounded-lg font-medium border-none" @click="startWithTemplate(item.template_id)">
                 开始使用
               </Button>
             </div>

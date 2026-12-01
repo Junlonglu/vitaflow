@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { PanelLeftClose, Pencil } from "lucide-vue-next"
+import { BookmarkPlus, BookOpen, Pencil } from "lucide-vue-next"
+import Button from "@/components/ui/button/Button.vue"
 import Switch from "@/components/ui/switch/Switch.vue"
 import BasicInfoForm from "./BasicInfoForm.vue"
 import SectionListForm from "./SectionListForm.vue"
@@ -9,6 +10,12 @@ import StyleConfigPanel from "./StyleConfigPanel.vue"
 import type { ResumeData, TemplateConfig } from "@/types/resume"
 import { effectiveFieldLabel } from "@/utils/resumeLocale"
 
+export interface SaveToLibraryPayload {
+  sectionKey: string
+  presetType?: string
+  item: Record<string, any>
+}
+
 const props = defineProps<{
   data: ResumeData
   config: TemplateConfig
@@ -17,7 +24,31 @@ const props = defineProps<{
   showStyle: boolean
   isWide?: boolean
 }>()
-const emit = defineEmits<{ change: [] }>()
+const emit = defineEmits<{
+  change: []
+  openLibraryImport: [payload: { sectionKey: string; sectionTitle: string; presetType?: string }]
+  saveToLibrary: [payload: SaveToLibraryPayload]
+}>()
+
+function supportsLibraryImport() {
+  return ["basics", "education", "skills", "work", "projects", "awards"].includes(props.current) || Boolean(customSection())
+}
+
+function triggerLibraryImport() {
+  const custom = customSection()
+  emit("openLibraryImport", {
+    sectionKey: props.current,
+    sectionTitle: props.data.layout.section_titles[props.current] || props.current,
+    presetType: custom?.preset_type,
+  })
+}
+
+function triggerSaveBasics() {
+  emit("saveToLibrary", {
+    sectionKey: "basics",
+    item: { ...(props.data.basics || {}) },
+  })
+}
 function customSection() {
   return props.data.custom_sections.find((item) => item.id === props.current)
 }
@@ -97,6 +128,28 @@ function customFieldLabels() {
             <Pencil class="absolute right-2 h-3.5 w-3.5 text-zinc-400 pointer-events-none opacity-40 transition-opacity group-hover:opacity-100 peer-focus:opacity-0" />
           </div>
         </div>
+        <div v-if="supportsLibraryImport()" class="flex shrink-0 items-center gap-1.5">
+          <Button
+            v-if="current === 'basics'"
+            size="sm"
+            variant="ghost"
+            class="h-8 gap-1 rounded-lg px-2 text-xs text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
+            title="将当前基本信息存入信息库"
+            @click="triggerSaveBasics"
+          >
+            <BookmarkPlus class="h-3.5 w-3.5" />
+            <span class="hidden sm:inline">存入信息库</span>
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            class="h-8 gap-1 rounded-lg border-zinc-200 px-2.5 text-xs text-zinc-700 hover:bg-wb-hover hover:text-zinc-950"
+            @click="triggerLibraryImport"
+          >
+            <BookOpen class="h-3.5 w-3.5" />
+            <span>从信息库导入</span>
+          </Button>
+        </div>
       </div>
 
       <!-- Form Content -->
@@ -105,7 +158,13 @@ function customFieldLabels() {
       <BasicInfoForm v-if="current === 'basics'" :basics="data.basics" @change="$emit('change')" />
       <SummaryForm v-else-if="current === 'summary'" :summary="data.summary" @change="$emit('change')" />
       <div v-else-if="current === 'skills'">
-        <SectionListForm section-key="skills" :items="data.skills" :is-wide="isWide" @change="$emit('change')">
+        <SectionListForm
+          section-key="skills"
+          :items="data.skills"
+          :is-wide="isWide"
+          @change="$emit('change')"
+          @save-to-library="(item) => emit('saveToLibrary', { sectionKey: 'skills', item })"
+        >
           <template #append-keywords>
             <div class="flex items-center gap-1.5">
               <label class="text-[12px] text-zinc-400 font-normal cursor-pointer select-none" @click="setSkillOption('show_keywords', !skillsOptions().show_keywords)">显示</label>
@@ -131,10 +190,20 @@ function customFieldLabels() {
         @change="$emit('change')"
         @update-field-label="(key, value) => setFieldLabel('projects', key, value)"
         @reset-field-label="(key) => resetFieldLabel('projects', key)"
+        @save-to-library="(item) => emit('saveToLibrary', { sectionKey: 'projects', item })"
       />
-      <SectionListForm v-else-if="['education','work','awards'].includes(current)" :section-key="current" :items="(data as any)[current]" :is-wide="isWide" @change="$emit('change')" />
+      <SectionListForm
+        v-else-if="['education','work','awards'].includes(current)"
+        :key="current"
+        :section-key="current"
+        :items="(data as any)[current]"
+        :is-wide="isWide"
+        @change="$emit('change')"
+        @save-to-library="(item) => emit('saveToLibrary', { sectionKey: current, item })"
+      />
       <CustomSectionForm
         v-else-if="customSection()"
+        :key="current"
         :section="customSection()"
         :is-wide="isWide"
         :display-field-labels="customFieldLabels()"
@@ -143,6 +212,7 @@ function customFieldLabels() {
         @change="$emit('change')"
         @update-field-label="(key, value) => setFieldLabel(current, key, value)"
         @reset-field-label="(key) => resetFieldLabel(current, key)"
+        @save-to-library="(item) => emit('saveToLibrary', { sectionKey: current, presetType: customSection()?.preset_type, item })"
       />
       </div>
     </div>

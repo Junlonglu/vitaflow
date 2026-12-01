@@ -78,9 +78,6 @@ class _VersionDb:
     def scalar(self, _stmt):
         return self.total
 
-    def execute(self, _stmt):
-        return _Rows(self.versions)
-
     def query(self, _model):
         return _NoopQuery([])
 
@@ -251,6 +248,19 @@ class RestoreVersionTest(unittest.TestCase):
             resume_service.get_version(db, 1, 7, 5)
 
         self.assertEqual(ctx.exception.code, 404)
+
+    def test_snapshot_preserves_and_restores_title_and_language(self):
+        resume = _resume(title="新版标题", language="en")
+        old_version = _version(resume_title="旧版中文简历", language="zh-CN")
+        db = _VersionDb(resume, [old_version])
+
+        restored = resume_service.restore_version(db, 1, 7, 5)
+
+        self.assertEqual(restored.title, "旧版中文简历")
+        self.assertEqual(restored.language, "zh-CN")
+        backups = [item for item in db.added if isinstance(item, ResumeVersion)]
+        self.assertEqual(backups[0].resume_title, "新版标题")
+        self.assertEqual(backups[0].language, "en")
 
 
 def _make_client(db):

@@ -1,16 +1,19 @@
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import PlainTextResponse
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.exceptions import AppException
 from app.core.response import success
 from app.core.security import get_current_admin
 from app.models.ai_task import AiTask
+from app.models.ai_trace import AiAgentTrace
 from app.models.export_record import ExportRecord
 from app.models.resume import Resume
 from app.models.user import User
@@ -20,7 +23,9 @@ from app.api.admin.common import (
     _ai_model_config_lookups,
     _ai_task_model_filter,
     admin_task_model_info,
+    escape_like,
     page_data,
+    parse_positive_int64,
     window_start,
 )
 
@@ -48,24 +53,46 @@ def _task_duration_ms(task: AiTask) -> int | None:
     return None
 
 
-def _ai_task_conditions(db: Session, status: str | None, task_type: str | None, model: str | None, window: str | None) -> list[Any]:
+def _ai_task_conditions(
+    db: Session,
+    status: str | None,
+    task_type: str | None,
+    model: str | None,
+    window: str | None,
+    keyword: str = "",
+    user_id: int | None = None,
+) -> list[Any]:
     conditions: list[Any] = []
     if status:
         conditions.append(AiTask.status == status)
     if task_type:
         conditions.append(AiTask.task_type == task_type)
+    if user_id is not None:
+        conditions.append(AiTask.user_id == user_id)
     model_filter = _ai_task_model_filter(db, model)
     if model_filter is not None:
         conditions.append(model_filter)
     start = window_start(window)
     if start is not None:
         conditions.append(AiTask.create_time >= start)
+    kw = (keyword or "").strip()
+    if kw:
+        pattern = f"%{escape_like(kw)}%"
+        kw_conds: list[Any] = [
+            User.username.like(pattern, escape="\\"),
+            User.email.like(pattern, escape="\\"),
+            AiTask.error_message.like(pattern, escape="\\"),
+        ]
+        parsed_num = parse_positive_int64(kw)
+        if parsed_num is not None:
+            kw_conds.extend([AiTask.id == parsed_num, AiTask.user_id == parsed_num, AiTask.turn_id == parsed_num])
+        conditions.append(or_(*kw_conds))
     return conditions
 
 
 def _ai_task_select():
     return (
-        select(AiTask, User.username, Resume.title)
+        select(AiTask, User.username, User.email, Resume.title)
         .join(User, User.id == AiTask.user_id)
         .outerjoin(Resume, Resume.id == AiTask.resume_id)
     )
@@ -99,9 +126,11 @@ def ai_tasks(
     task_type: Optional[str] = None,
     model: Optional[str] = None,
     window: Optional[str] = Query(None, alias="range"),
+    keyword: str = "",
+    user_id: Optional[int] = None,
     db: Session = Depends(get_db),
 ):
-    conditions = _ai_task_conditions(db, status, task_type, model, window)
+    conditions = _ai_task_conditions(db, status, task_type, model, window, keyword=keyword, user_id=user_id)
     query = _ai_task_select()
     count_query = select(func.count()).select_from(AiTask).join(User, User.id == AiTask.user_id)
     if conditions:
@@ -115,8 +144,10 @@ def ai_tasks(
             "id": task.id,
             "user_id": task.user_id,
             "username": username,
+            "user_email": user_email,
             "resume_id": task.resume_id,
             "resume_title": resume_title,
+            "turn_id": task.turn_id,
             "task_type": task.task_type,
             "feature": task.feature,
             "status": task.status,
@@ -133,9 +164,67 @@ def ai_tasks(
             "create_time": task.create_time,
             "update_time": task.update_time,
         }
-        for task, username, resume_title in rows
+        for task, username, user_email, resume_title in rows
     ]
     return success(page_data(items, total, page, page_size))
+
+
+@router.get("/ai-tasks/{task_id}/trace")
+def ai_task_trace(
+    task_id: int,
+    db: Session = Depends(get_db),
+):
+    """查询单条 AI 任务对应的 Agent 决策轨迹（ai_agent_traces）。"""
+    task = db.get(AiTask, task_id)
+    if not task:
+        raise AppException("AI 任务不存在", 404)
+
+    trace: AiAgentTrace | None = None
+    if task.turn_id is not None:
+        trace = db.scalar(
+            select(AiAgentTrace)
+            .where(
+                AiAgentTrace.turn_id == task.turn_id,
+                AiAgentTrace.user_id == task.user_id,
+            )
+            .order_by(AiAgentTrace.create_time.desc(), AiAgentTrace.id.desc())
+            .limit(1)
+        )
+    if trace is None and task.turn_id is None and task.task_type == "ai_chat" and task.create_time is not None:
+        conds = [
+            AiAgentTrace.user_id == task.user_id,
+            AiAgentTrace.turn_id.is_(None),
+            AiAgentTrace.create_time >= task.create_time - timedelta(seconds=120),
+            AiAgentTrace.create_time <= task.create_time + timedelta(seconds=120),
+        ]
+        if task.resume_id is not None:
+            conds.append(AiAgentTrace.resume_id == task.resume_id)
+        trace = db.scalar(
+            select(AiAgentTrace)
+            .where(*conds)
+            .order_by(AiAgentTrace.create_time.desc(), AiAgentTrace.id.desc())
+            .limit(1)
+        )
+
+    trace_data = None
+    if trace is not None:
+        events = trace.events if isinstance(trace.events, list) else []
+        trace_data = {
+            "id": trace.id,
+            "trace_id": trace.trace_id,
+            "turn_id": trace.turn_id,
+            "session_id": trace.session_id,
+            "user_id": trace.user_id,
+            "resume_id": trace.resume_id,
+            "outcome": trace.outcome,
+            "model": trace.model,
+            "prompt_versions": trace.prompt_versions or {},
+            "events": events,
+            "event_count": trace.event_count or len(events),
+            "create_time": trace.create_time,
+        }
+
+    return success({"task_id": task.id, "turn_id": task.turn_id, "trace": trace_data})
 
 
 @router.get("/ai-tasks/export")
@@ -144,13 +233,15 @@ def export_ai_tasks(
     task_type: Optional[str] = None,
     model: Optional[str] = None,
     window: Optional[str] = Query(None, alias="range"),
+    keyword: str = "",
+    user_id: Optional[int] = None,
     db: Session = Depends(get_db),
 ):
     """导出当前筛选条件下的 AI 任务明细（最多 5000 条）。
 
     供客诉对账与计费复核使用；列与列表保持一致，不含 output_data。
     """
-    conditions = _ai_task_conditions(db, status, task_type, model, window)
+    conditions = _ai_task_conditions(db, status, task_type, model, window, keyword=keyword, user_id=user_id)
     query = _ai_task_select()
     if conditions:
         query = query.where(*conditions)
@@ -158,7 +249,7 @@ def export_ai_tasks(
     configs_by_id, configs_by_model = _ai_model_config_lookups(db)
 
     lines = ["时间,用户,任务类型,指令,模型,状态,扣点,输入 Token,输出 Token,总 Token,耗时(ms),简历 ID,简历标题,错误"]
-    for task, username, resume_title in rows:
+    for task, username, _user_email, resume_title in rows:
         usage = normalize_token_usage(task.input_data or {}, task.tokens_used or 0)
         model_info = admin_task_model_info(task, configs_by_id, configs_by_model)
         lines.append(",".join(_csv_cell(value) for value in (

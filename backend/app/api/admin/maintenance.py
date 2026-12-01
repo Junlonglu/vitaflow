@@ -14,6 +14,8 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.response import success
 from app.core.security import get_current_admin
+from app.models.user import User
+from app.services.admin_audit_service import record_admin_audit
 from app.services.maintenance_service import last_sweep_snapshot, sweep_once
 
 router = APIRouter(prefix="/maintenance", tags=["admin"], dependencies=[Depends(get_current_admin)])
@@ -36,6 +38,19 @@ def read_sweep():
 
 
 @router.post("/sweep")
-def run_sweep(db: Session = Depends(get_db)):
+def run_sweep(
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
     counts = sweep_once(db)
+    record_admin_audit(
+        db,
+        admin,
+        "maintenance.sweep",
+        "maintenance",
+        target_id="sweep",
+        summary="手动执行一次运维清扫",
+        after={"counts": counts},
+        commit=True,
+    )
     return success({"counts": counts, "last": last_sweep_snapshot()}, "清扫已完成")

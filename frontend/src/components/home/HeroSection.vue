@@ -18,7 +18,7 @@ const handleMouseMove = (e: MouseEvent) => {
 </script>
 
 <template>
-  <section class="relative overflow-hidden bg-[#fafafa] px-4 sm:px-6 py-8 sm:py-20 min-h-[calc(100vh-4rem)] flex items-center">
+  <section class="relative overflow-hidden bg-zinc-50 px-4 sm:px-6 py-8 sm:py-20 min-h-[calc(100vh-4rem)] flex items-center">
     <div class="mx-auto w-full max-w-7xl">
       <!-- Desktop Layout -->
       <div class="hidden lg:grid lg:grid-cols-2 gap-12 items-center">
@@ -27,8 +27,8 @@ const handleMouseMove = (e: MouseEvent) => {
           <h1 class="text-5xl lg:text-7xl font-medium tracking-tight text-zinc-900 leading-[1.1]">
             你的经历，<br />值得更好的表达。
           </h1>
-          <p class="mt-6 text-xl text-zinc-500 leading-relaxed max-w-xl">
-            用极简的方式打造专业简历。AI 帮你提炼亮点，一键生成清晰优雅的 PDF 排版。
+          <p class="mt-6 text-lg text-zinc-500 leading-relaxed max-w-xl">
+            内置 Flow Agent 逐条审阅台、原子信息库与真 ATS 多页 PDF 排版。每条改写可控可撤回，支持自带模型（BYOK）零点数接入。
           </p>
           <div class="mt-10 flex gap-4 items-center">
             <RouterLink to="/workspace" class="inline-flex h-12 items-center justify-center rounded-full bg-wb-primary px-8 text-sm font-medium text-white transition-transform duration-100 hover:scale-105 hover:bg-wb-primary-hover focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:ring-offset-2 !text-white">
@@ -37,6 +37,15 @@ const handleMouseMove = (e: MouseEvent) => {
             <RouterLink to="/templates" class="inline-flex h-12 items-center justify-center rounded-full border border-zinc-200 bg-white px-8 text-sm font-medium text-zinc-900 transition-colors hover:bg-wb-hover focus:outline-none focus:ring-2 focus:ring-zinc-200 focus:ring-offset-2">
               查看模板
             </RouterLink>
+          </div>
+          <div class="mt-7 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-zinc-500">
+            <span>Flow Agent 逐条审阅</span>
+            <span class="text-zinc-300">/</span>
+            <span>原子信息库复用</span>
+            <span class="text-zinc-300">/</span>
+            <span>BYOK 自带模型 0 点数</span>
+            <span class="text-zinc-300">/</span>
+            <span>真 ATS PDF 分页</span>
           </div>
         </div>
         
@@ -129,52 +138,52 @@ const handleMouseMove = (e: MouseEvent) => {
             >
               <div class="p-8 h-full w-full">
                 <div class="border-b-2 border-zinc-900 pb-2.5 mb-2.5">
-                  <h1 class="text-3xl font-bold text-zinc-900 tracking-tight">Elliot</h1>
+                  <h1 class="text-2xl font-bold text-zinc-900 tracking-tight">林知行</h1>
                   <div class="text-zinc-600 text-[10px] mt-1 flex gap-2">
-                    <span>18800000000</span>
+                    <span>北京</span>
                     <span>|</span>
-                    <span>hello@example.com</span>
+                    <span>linzhixing@resumeflow.demo</span>
                     <span>|</span>
-                    <span>AI Agent 研发工程师</span>
+                    <span>AI 应用与全栈工程师</span>
                   </div>
                 </div>
                 <div class="space-y-3.5">
                   <section>
                     <h2 class="text-xs font-bold text-zinc-900 mb-1.5 border-b border-zinc-200 pb-0.5">教育经历</h2>
                     <div class="flex justify-between text-[9px] font-bold text-zinc-800 mt-1">
-                      <span>X 科技大学 - 人工智能 (本科)</span>
+                      <span>华东理工大学 · 软件工程（本科）</span>
                       <span>2020.09 - 2024.06</span>
                     </div>
                   </section>
                   <section>
                     <h2 class="text-xs font-bold text-zinc-900 mb-1.5 border-b border-zinc-200 pb-0.5">专业技能</h2>
                     <ul class="list-disc list-inside text-[9px] text-zinc-700 space-y-0.5">
-                      <li>精通 Prompt Engineering，熟练掌握 LangChain、LlamaIndex 等 Agent 开发框架。</li>
-                      <li>熟悉 ReAct 等大模型规划机制，具备多智能体（Multi-Agent）协同架构设计经验。</li>
-                      <li>掌握 RAG 系统架构原理，熟练使用 Milvus、Pinecone 等向量数据库进行语义检索优化。</li>
+                      <li>精通 Python / FastAPI 与 TypeScript / Vue 3，具备高可用前后端全栈交付经验。</li>
+                      <li>熟悉 Agent 工具编排、结构化输出校验、多模态解析与提示词评测闭环设计。</li>
+                      <li>掌握 MySQL 索引调优、Redis 缓存锁及 RAG 语义检索链路性能分析。</li>
                     </ul>
                   </section>
                   <section>
                     <h2 class="text-xs font-bold text-zinc-900 mb-1.5 border-b border-zinc-200 pb-0.5">工作与项目经历</h2>
                     <div class="mb-2">
                       <div class="flex justify-between text-[9px] font-bold text-zinc-800">
-                        <span>零度极客科技 - Agent 研发工程师</span>
-                        <span>2024.09 - 2025.03</span>
+                        <span>星帆科技 · AI 应用研发工程师</span>
+                        <span>2024.07 - 至今</span>
                       </div>
                       <ul class="list-disc list-inside text-[9px] text-zinc-700 mt-0.5 space-y-0.5">
-                        <li>负责核心业务的智能体工作流设计，构建基于大语言模型驱动的自动化办公 Agent。</li>
-                        <li>主导研发 Multi-Agent 协作框架，支持多角色智能体并行处理复杂任务，整体效率提升 100%。</li>
-                        <li>设计并实现基于 RAG 的企业私有知识库问答系统，将长文本检索准确率提升 35%。</li>
+                        <li>主导智能文档协同工作台重构，落地逐条 Diff 审阅台与事实守卫校验链路。</li>
+                        <li>重构多页 PDF 渲染管道为原生分页流，消除重复文本层并提升 ATS 解析通过率。</li>
+                        <li>搭建多模型路由与 BYOK 接入体系，支撑日均万级任务稳定流式响应。</li>
                       </ul>
                     </div>
                     <div>
                       <div class="flex justify-between text-[9px] font-bold text-zinc-800">
-                        <span>某互联网大厂 - 算法工程实习生</span>
-                        <span>2024.03 - 2024.08</span>
+                        <span>启明实验室 · 后端研发实习生</span>
+                        <span>2023.11 - 2024.05</span>
                       </div>
                       <ul class="list-disc list-inside text-[9px] text-zinc-700 mt-0.5 space-y-0.5">
-                        <li>协助完成大模型微调（Fine-tuning）的高质量数据集清洗、格式化与构建工作。</li>
-                        <li>开发自动化 Prompt 评估体系，通过量化指标大幅缩短模型迭代的验证周期。</li>
+                        <li>设计企业知识库混合检索服务，将长文档问答首字延迟降低 42%。</li>
+                        <li>建设自动化接口回归测试集与可观测性看板，缩短版本上线排查耗时。</li>
                       </ul>
                     </div>
                   </section>
@@ -186,7 +195,7 @@ const handleMouseMove = (e: MouseEvent) => {
           <!-- Typographic AI Label -->
           <div class="absolute -top-6 -right-6 animate-fade-in-up z-raised float-anim delay-200">
             <div class="rounded bg-zinc-900 px-4 py-2 border border-zinc-800 flex items-center justify-center">
-              <span class="text-[10px] font-mono tracking-[0.25em] text-zinc-100 uppercase font-bold">AI-Powered</span>
+              <span class="text-[10px] font-mono tracking-[0.22em] text-zinc-100 uppercase font-bold">Flow Agent</span>
             </div>
           </div>
         </div>
@@ -250,7 +259,7 @@ const handleMouseMove = (e: MouseEvent) => {
             <div class="absolute inset-0 z-raised flex flex-col justify-center items-center p-6 text-center bg-white/80 backdrop-blur-[6px]">
               <!-- AI Badge -->
               <div class="mb-5 rounded-full bg-zinc-100 px-3.5 py-1 border border-zinc-200 flex items-center justify-center animate-fade-in-up">
-                <span class="text-[10px] font-mono tracking-[0.2em] text-zinc-600 uppercase font-bold">AI-Powered</span>
+                <span class="text-[10px] font-mono tracking-[0.2em] text-zinc-600 uppercase font-bold">Flow Agent</span>
               </div>
 
               <!-- Main Titles -->
@@ -258,8 +267,8 @@ const handleMouseMove = (e: MouseEvent) => {
                 你的经历，<br />值得更好的表达。
               </h1>
               
-              <p class="text-xs sm:text-sm text-zinc-500 leading-relaxed mb-8 font-normal max-w-[250px] sm:max-w-xs animate-fade-in-up">
-                用极简的方式打造专业简历。AI 帮你提炼亮点，一键生成清晰优雅的 PDF 排版。
+              <p class="text-xs sm:text-sm text-zinc-500 leading-relaxed mb-8 font-normal max-w-[260px] sm:max-w-xs animate-fade-in-up">
+                Flow Agent 逐条审阅、原子信息库复用、BYOK 零点数接入与真 ATS 多页 PDF 排版。
               </p>
 
               <!-- Call to Actions -->

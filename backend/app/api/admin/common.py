@@ -7,15 +7,11 @@ from urllib.parse import quote
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 from app.core.exceptions import AppException
+from app.core.sql_utils import escape_like, parse_positive_int64
 from app.models.ai_task import AiTask
 from app.models.ai_config import AiModelConfig
 
 _SAFE_CATALOG_KEY_RE = re.compile(r"^[A-Za-z0-9._:@-]{1,120}$")
-
-
-def escape_like(value: str) -> str:
-    """转义 SQL LIKE 通配符，配合 escape='\\\\' 使用。"""
-    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def safe_catalog_segment(value: str, label: str = "参数") -> str:

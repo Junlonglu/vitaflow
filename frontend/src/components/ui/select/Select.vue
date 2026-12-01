@@ -80,7 +80,7 @@ const updateValue = (strVal: string) => {
     
     <SelectPortal>
       <SelectContent 
-        class="wb-anim-popover relative z-overlay min-w-[8rem] overflow-visible rounded-xl border border-zinc-200 bg-white text-zinc-950 shadow-wb-dropdown"
+        class="wb-anim-popover relative z-popover min-w-[8rem] overflow-visible rounded-xl border border-zinc-200 bg-white text-zinc-950 shadow-wb-dropdown"
         position="popper"
         :side-offset="4"
       >

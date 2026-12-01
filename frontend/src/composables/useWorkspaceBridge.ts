@@ -1,4 +1,5 @@
 import { ref } from "vue"
+import { showGlobalToast } from "@/utils/toast"
 
 /**
  * 工作区外壳与编辑器之间的桥接：侧栏切换简历前，需要先把编辑器里
@@ -17,13 +18,13 @@ export function useWorkspaceBridge() {
     if (!handler || flushHandler.value === handler) flushHandler.value = null
   }
 
-  /** 保存失败由编辑器自己提示，切换动作继续，避免卡死在侧栏上。 */
+  /** 保存失败时显式提醒用户，不再静默吞错导致改动悄无声息丢失。 */
   async function flushSave() {
     if (!flushHandler.value) return
     try {
       await flushHandler.value()
     } catch {
-      /* noop */
+      showGlobalToast("离开前自动保存失败，请确认网络或返回检查最近修改", "error")
     }
   }
 

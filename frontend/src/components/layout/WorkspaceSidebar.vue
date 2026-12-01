@@ -13,6 +13,8 @@ import {
   LayoutTemplate,
   MessageSquare,
   MessageSquarePlus,
+  MoreHorizontal,
+  Pencil,
   Pin,
   Plus,
   Search,
@@ -430,12 +432,20 @@ const RESUME_MENU_HEIGHT = 150
 
 function openResumeMenu(event: MouseEvent, resumeId: number) {
   event.preventDefault()
+  const anchor = (event.currentTarget as HTMLElement) || null
+  let clientX = event.clientX
+  let clientY = event.clientY
+  if (clientX === 0 && clientY === 0 && anchor) {
+    const rect = anchor.getBoundingClientRect()
+    clientX = rect.left
+    clientY = rect.bottom + 4
+  }
   resumeMenu.value = {
     open: true,
-    x: Math.max(8, Math.min(event.clientX, window.innerWidth - RESUME_MENU_WIDTH - 8)),
-    y: Math.max(8, Math.min(event.clientY, window.innerHeight - RESUME_MENU_HEIGHT - 8)),
+    x: Math.max(8, Math.min(clientX, window.innerWidth - RESUME_MENU_WIDTH - 8)),
+    y: Math.max(8, Math.min(clientY, window.innerHeight - RESUME_MENU_HEIGHT - 8)),
     resumeId,
-    anchor: (event.currentTarget as HTMLElement) || null,
+    anchor,
   }
 }
 
@@ -592,6 +602,14 @@ async function commitRename(resumeId: number, sessionId: number) {
     <div v-if="!isSearching" class="mt-4 flex h-6 shrink-0 items-center gap-2 px-5 text-xs font-medium text-zinc-500">
       <span>简历</span>
       <span v-if="store.resumeListTotal" class="tabular-nums text-zinc-400">{{ store.resumeListTotal }}</span>
+      <RouterLink
+        v-if="store.resumeListTotal"
+        to="/workspace/resumes"
+        class="ml-auto text-xs font-normal text-zinc-400 transition-colors hover:text-zinc-900"
+        @click="closeDrawer"
+      >
+        全部
+      </RouterLink>
     </div>
 
     <div v-if="!isSearching" class="thin-scrollbar mt-1.5 min-h-0 flex-1 overflow-y-auto px-2 pb-2">
@@ -605,7 +623,7 @@ async function commitRename(resumeId: number, sessionId: number) {
 
       <div v-for="item in store.resumeList" :key="item.id" class="mb-1">
         <div
-          class="group flex w-full items-center gap-0.5 rounded-md pr-1.5 transition-colors"
+          class="group flex w-full items-center gap-1 rounded-md pr-1.5 transition-colors"
           :class="resumeRowClass(item.id)"
           @contextmenu.prevent.stop="openResumeMenu($event, item.id)"
         >
@@ -622,27 +640,35 @@ async function commitRename(resumeId: number, sessionId: number) {
               <span class="block truncate text-[13.5px] font-medium leading-5">{{ item.title || "无标题简历" }}</span>
             </span>
           </button>
-          <!-- 时间戳与「新建对话」共用同一格（WorkBuddy 形态：动作挂在父行、hover 出现在展开箭头左侧）：
-               静止显示时间（仅当前简历），hover 时时间淡出、气泡加号在原位顶上。
-               两者叠在一格里而不是各占一格——并排会让父行时间戳右缘右移，与会话行错开（§6.23），
-               标题也会被多啃掉 20px。 -->
-          <span class="relative flex h-5 shrink-0 items-center pr-2">
-            <span
-              class="touch-hide-meta text-[11.5px] tabular-nums text-zinc-400 transition-opacity"
-              :class="activeId === item.id ? 'group-hover:opacity-0' : 'opacity-0'"
-            >
-              {{ formatRelativeTime(item.update_time) }}
-            </span>
+          <!-- 时间戳与右侧动作在 flex 中互斥显隐（静止显示当前简历时间并与子行右缘对齐；
+               hover / focus-within / 触屏切换到操作按钮），标题自然截断，绝不重叠文字。 -->
+          <span
+            v-if="activeId === item.id"
+            class="touch-hide-meta shrink-0 text-[11.5px] tabular-nums text-zinc-400 group-hover:hidden group-focus-within:hidden [@media(hover:none)]:hidden"
+          >
+            {{ formatRelativeTime(item.update_time) }}
+          </span>
+          <span class="touch-always-visible hidden shrink-0 items-center gap-1 group-hover:flex group-focus-within:flex [@media(hover:none)]:flex">
             <button
               type="button"
               data-new-session
               data-tooltip-placement="top"
-              class="hit-area touch-always-visible absolute right-2 top-0 grid h-5 w-5 place-items-center rounded text-zinc-400 opacity-0 transition-opacity hover:text-zinc-800 focus-visible:opacity-100 group-hover:opacity-100"
+              class="hit-area grid h-5 w-5 place-items-center rounded text-zinc-400 transition-colors hover:text-zinc-800"
               title="新建对话"
               aria-label="新建对话"
               @click.stop="newSession(item.id)"
             >
               <MessageSquarePlus class="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              data-tooltip-placement="top"
+              class="hit-area grid h-5 w-5 place-items-center rounded text-zinc-400 transition-colors hover:text-zinc-800"
+              title="更多操作"
+              aria-label="简历更多操作"
+              @click.stop="openResumeMenu($event, item.id)"
+            >
+              <MoreHorizontal class="h-3.5 w-3.5" />
             </button>
           </span>
           <!-- 收起/展开箭头不挂 tooltip：箭头语义自明（WorkBuddy 同样不给），悬停时
@@ -682,7 +708,7 @@ async function commitRename(resumeId: number, sessionId: number) {
                 type="text"
                 class="w-full rounded border border-zinc-300 bg-white px-1 py-0.5 text-[12px] outline-none focus:border-zinc-400"
                 @click.stop
-                @keydown.enter.prevent="commitRename(item.id, session.id)"
+                @keydown.enter="if (!$event.isComposing) { $event.preventDefault(); commitRename(item.id, session.id) }"
                 @keydown.esc.prevent="editingSessionId = null"
                 @blur="commitRename(item.id, session.id)"
               />
@@ -698,31 +724,40 @@ async function commitRename(resumeId: number, sessionId: number) {
                 >{{ session.title || "无标题对话" }}</span>
               </button>
             </span>
-            <span class="shrink-0 text-[11.5px] tabular-nums text-zinc-400 group-hover/session:hidden">{{ formatRelativeTime(session.update_time) }}</span>
-            <!-- 右侧 16px 槽 + 6px gap 抵消父行常驻展开箭头占的 22px：父子两行的时间戳右缘落在同一列。
-                 hover 时收起这个槽，让位给置顶 / 删除按钮，标题宽度变化反而比改前更小。 -->
-            <span class="w-4 shrink-0 group-hover/session:hidden" aria-hidden="true"></span>
-            <!-- 两个按钮之间留 4px：正好等于 hit-area 两侧各外扩的 2px，命中区相切不重叠，误点不会落到「删除」上 -->
-            <span class="flex shrink-0 items-center gap-1">
-              <button
-                type="button"
-                class="hit-area hidden h-5 w-5 shrink-0 items-center justify-center rounded text-zinc-400 transition-colors hover:bg-amber-50 hover:text-amber-600 group-hover/session:flex"
-                :class="session.is_pinned ? 'text-amber-500' : ''"
-                :aria-label="session.is_pinned ? '取消置顶' : '置顶对话'"
-                :disabled="pinningId === session.id"
-                @click.stop="togglePin(item.id, session)"
-              >
-                <Pin class="h-3 w-3" :class="session.is_pinned ? 'fill-amber-400' : ''" />
-              </button>
-              <button
-                type="button"
-                class="hit-area hidden h-5 w-5 shrink-0 items-center justify-center rounded text-zinc-400 transition-colors hover:bg-red-50 hover:text-red-500 group-hover/session:flex"
-                aria-label="删除对话"
-                @click.stop="askRemoveSession($event, item.id, session)"
-              >
-                <Trash2 class="h-3 w-3" />
-              </button>
-            </span>
+            <template v-if="editingSessionId !== session.id">
+              <span class="touch-hide-meta shrink-0 text-[11.5px] tabular-nums text-zinc-400 group-hover/session:hidden group-focus-within/session:hidden [@media(hover:none)]:hidden">{{ formatRelativeTime(session.update_time) }}</span>
+              <!-- 右侧 16px 槽 + 6px gap 抵消父行常驻展开箭头占的 22px：父子两行的时间戳右缘落在同一列。
+                   hover / focus-within 时收起这个槽，让位给重命名 / 置顶 / 删除按钮，触屏端直接常显操作组。 -->
+              <span class="touch-hide-meta w-4 shrink-0 group-hover/session:hidden group-focus-within/session:hidden [@media(hover:none)]:hidden" aria-hidden="true"></span>
+              <span class="touch-always-visible hidden shrink-0 items-center gap-1 group-hover/session:flex group-focus-within/session:flex [@media(hover:none)]:flex">
+                <button
+                  type="button"
+                  class="hit-area flex h-5 w-5 shrink-0 items-center justify-center rounded text-zinc-400 transition-colors hover:bg-zinc-200/70 hover:text-zinc-800"
+                  aria-label="重命名对话"
+                  @click.stop="startRename(item.id, session.id, session.title)"
+                >
+                  <Pencil class="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  class="hit-area flex h-5 w-5 shrink-0 items-center justify-center rounded text-zinc-400 transition-colors hover:bg-amber-50 hover:text-amber-600"
+                  :class="session.is_pinned ? 'text-amber-500' : ''"
+                  :aria-label="session.is_pinned ? '取消置顶' : '置顶对话'"
+                  :disabled="pinningId === session.id"
+                  @click.stop="togglePin(item.id, session)"
+                >
+                  <Pin class="h-3 w-3" :class="session.is_pinned ? 'fill-amber-400' : ''" />
+                </button>
+                <button
+                  type="button"
+                  class="hit-area flex h-5 w-5 shrink-0 items-center justify-center rounded text-zinc-400 transition-colors hover:bg-red-50 hover:text-red-500"
+                  aria-label="删除对话"
+                  @click.stop="askRemoveSession($event, item.id, session)"
+                >
+                  <Trash2 class="h-3 w-3" />
+                </button>
+              </span>
+            </template>
           </div>
 
           <!-- 对话过多时只露前 5 条，其余折到「查看更多 (N)」；文字与父行、会话行同落 40 轨 -->

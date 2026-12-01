@@ -356,6 +356,28 @@ class FragmentServiceTest(unittest.TestCase):
         )
         self.assertEqual(no_overwrite["basics"]["name"], "Elliot")
 
+    def test_real_resume_with_shanghai_and_bachelor_is_not_treated_as_template(self):
+        from app.services.resume_placeholder import basics_look_like_template, is_placeholder_value
+
+        self.assertFalse(is_placeholder_value("location", "上海"))
+        self.assertFalse(is_placeholder_value("highest_degree", "本科"))
+        real_basics = {
+            "name": "王明",
+            "email": "wangming@real.cn",
+            "phone": "13988887777",
+            "location": "上海",
+            "highest_degree": "本科",
+        }
+        self.assertFalse(basics_look_like_template(real_basics))
+
+        reader, _ = svc.create_fragment(self.db, 1, "basic", {"location": "深圳", "highest_degree": "硕士"})
+        real_resume = _resume(self.db, resume_id=3)
+        real_resume.resume_data["basics"].update(real_basics)
+        merged, added = svc.merge_fragments_into_resume(real_resume.resume_data, [reader])
+        self.assertEqual(added, [])
+        self.assertEqual(merged["basics"]["location"], "上海")
+        self.assertEqual(merged["basics"]["highest_degree"], "本科")
+
     def test_search_for_agent_ranks_and_falls_back(self):
         svc.create_fragment(self.db, 1, "project", {"name": "VitaFlow 简历系统", "description": "AI 简历"})
         svc.create_fragment(self.db, 1, "project", {"name": "日志平台", "description": "监控"})
@@ -630,10 +652,6 @@ class PendingFragmentDecisionTest(unittest.TestCase):
         self.assertEqual(svc.list_fragments(self.db, 1)[1], 0)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class FragmentKindGuessTest(unittest.TestCase):
     """分类由字段决定：模型只写内容，不再需要记住 15 个分类名与各自字段。"""
 
@@ -672,3 +690,7 @@ class FragmentKindGuessTest(unittest.TestCase):
             self.assertTrue(pending[0]["title"])
         finally:
             db.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

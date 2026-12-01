@@ -48,6 +48,19 @@ request.interceptors.request.use((config) => {
 
 let redirectingToLogin = false
 
+/** 401 登录过期时清 token 并带回跳地址跳转登录页，多路并发请求只跳一次。 */
+export function redirectToLoginOn401() {
+  localStorage.removeItem("vitaflow_token")
+  const pathname = window.location.pathname
+  if (!redirectingToLogin && pathname !== "/login" && pathname !== "/register") {
+    redirectingToLogin = true
+    const current = `${window.location.pathname}${window.location.search}${window.location.hash}`
+    const params = new URLSearchParams({ expired: "1" })
+    if (current && current !== "/" && current !== "/login") params.set("redirect", current)
+    window.location.href = `/login?${params.toString()}`
+  }
+}
+
 request.interceptors.response.use(
   (response) => {
     const contentType = String(response.headers["content-type"] || "")
@@ -61,14 +74,10 @@ request.interceptors.response.use(
     return body.data
   },
   async (error) => {
+    if (axios.isCancel(error)) throw error
     const status: number = error.response?.status ?? 0
     if (status === 401) {
-      localStorage.removeItem("vitaflow_token")
-      const pathname = window.location.pathname
-      if (!redirectingToLogin && pathname !== "/login" && pathname !== "/register") {
-        redirectingToLogin = true
-        window.location.href = "/login"
-      }
+      redirectToLoginOn401()
     }
     const data = error.response?.data
     let message = data?.message || error.message || "请求失败"

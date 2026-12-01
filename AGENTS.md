@@ -134,6 +134,7 @@ npm run typecheck  # TypeScript 类型检查
 - 根目录 `README.md` 是项目总入口；后端细节写入 `backend/README.md`，前端细节写入 `frontend/README.md`；`docs/` 下文档由 `docs/README.md` 索引管理。
 - 新增、重命名或移动 `docs/` 下的文档时，必须同步更新 `docs/README.md`，并用 `grep -rn "<旧文件名>" --include="*.md" --include="*.py" --include="*.ts" .` 修正全部引用（**代码注释里也有文档路径和 `ADR-000N` 标注**）。
 - 新增环境变量、启动步骤、外部服务、定时任务、导出依赖或管理后台能力时，需要同步文档。
+- 文档里的事实数字有断言兜底：模块数、迁移 head、模板数、工具白名单、提示词章节、简历字段表、z-index 档位、索引完整性由 `backend/tests/test_doc_consistency.py` 比对（全量 `pytest` 已包含）。改了代码或文档任一侧都会红，失败信息会指出该改哪一句。
 - 文档示例使用占位值，不写真实凭据。
 
 ## 文档导航
@@ -153,7 +154,7 @@ npm run typecheck  # TypeScript 类型检查
 | 想知道某个设计为什么这样定 | `docs/PROJECT-OVERVIEW.md` §14 | 代码注释里的 `ADR-000N` 对应 §14 第 N 条 |
 
 - 领域术语以仓库根 `CONTEXT.md` 为准，输出命名不要自造同义词。
-- `docs/learning/` 是历史学习笔记（01～04 写于 LangChain 时代），**不是现状依据**，不要按它实现。
+- `docs/learning/` 只剩两篇 pi-agent 时代的笔记（06 工具调用容错、07 SDK 的 Prompt 分层），**不是现状依据**，不要按它实现。
 - 完整索引见 `docs/README.md`。
 
 ## Git 与产物

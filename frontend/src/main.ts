@@ -8,5 +8,5 @@ import "./styles/index.css"
 
 createApp(App).use(createPinia()).use(router).directive("scroll-hint", scrollHint).mount("#app")
 
-// 全站 tooltip：接管原生 title，换成 WorkBuddy 样式的深灰气泡（§6.24）
+// 全站 tooltip：接管原生 title，换成 WorkBuddy 样式的深灰气泡
 installTooltip()

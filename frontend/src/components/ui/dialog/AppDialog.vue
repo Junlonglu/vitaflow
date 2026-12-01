@@ -127,7 +127,7 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <!-- 入场：遮罩与面板各播各的动画（§6.25），所以 Transition 不再管 enter。
+    <!-- 入场：遮罩与面板各播各的动画，所以 Transition 不再管 enter。
          离场：面板的入场动画带 fill:both，会把 opacity 锁在 1，只让外层淡出等于没动画。
          所以 leave 时用 .wb-leaving 让后代面板的动画失效（见 index.css），
          再靠外层 opacity 把整棵子树一起压淡。 -->

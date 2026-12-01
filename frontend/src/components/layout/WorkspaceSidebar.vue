@@ -519,7 +519,7 @@ async function commitRename(resumeId: number, sessionId: number) {
 
 <template>
   <!-- 侧栏不是浮层：桌面下是 static 分栏，移动端抽屉全宽时也压在内容上，
-       两种情况都不该有投影（已有 border-r 分界）。阴影只给真正的浮层（§6.25）。 -->
+       两种情况都不该有投影（已有 border-r 分界）。阴影只给真正的浮层。 -->
   <aside
     v-bind="$attrs"
     class="fixed inset-y-0 left-0 z-drawer flex h-full w-[272px] shrink-0 select-none flex-col border-r border-zinc-200/60 bg-zinc-50 transition-transform duration-150 ease-out md:static md:z-auto md:w-[248px] md:translate-x-0 md:bg-zinc-50/60 "

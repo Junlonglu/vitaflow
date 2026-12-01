@@ -1,5 +1,7 @@
 # VitaFlow — pi-agent SDK 深度分析：Prompt 分层与 Context 管线
 
+> **工具名说明（2026-12 加）**：文中的 `get_resume_context` / `propose_change` 是迁移初期四工具形态的名字，后来收敛为唯一的 `update_resume`。示例里的调用链（读模块 → 提案）只是当时的样子；Prompt 分层、Context 序列化这两部分机制不受影响。现行工具契约见 [`../ai/resume-agent.md`](../ai/resume-agent.md)。
+
 > 面试向文档：ai-service 从 LangChain 迁到 pi-agent 后的 SDK 内核机制
 > （Prompt 资源注入钩子、斜杠命令、Context → 模型请求体的完整转换链）
 

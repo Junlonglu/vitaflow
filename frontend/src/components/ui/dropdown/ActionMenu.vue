@@ -3,8 +3,8 @@
  * 轻量动作菜单（下拉触发一组操作，不是「选一个值」的表单控件）。
  *
  * 用 radix-vue 的 DropdownMenu 承载键盘导航、点击外部关闭与焦点回填，业务组件只
- * 提供条目；面板样式对齐 design-system §6.25 的浮层档位（`shadow-wb-dropdown`
- * + `wb-anim-popover` + `z-popover`），不要在业务里再手写一套定位与关闭逻辑。
+ * 提供条目；面板样式对齐浮层档位（`shadow-wb-dropdown`
+ * + `wb-anim-popover` + `z-popover`，分档依据见 design-system），不要在业务里再手写一套定位与关闭逻辑。
  */
 import type { Component } from "vue"
 import {

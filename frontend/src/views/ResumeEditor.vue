@@ -1601,7 +1601,7 @@ async function sendInitialPrompt() {
           </div>
         </div>
 
-        <!-- 面板分隔线（§6.51）：1px 常驻细线，没有可见把手；16px 命中区靠 ::after 外扩到 24px（WCAG 2.5.8）。
+        <!-- 面板分隔线：1px 常驻细线，没有可见把手；16px 命中区靠 ::after 外扩到 24px（WCAG 2.5.8）。
              命中区底色与左栏一致，避免中间露出父级背景色；细线贴右边缘，与预览区相接。 -->
         <div
           v-if="!isMobile"
@@ -1819,7 +1819,7 @@ async function sendInitialPrompt() {
   transition: transform 0.5s cubic-bezier(0.16, 1, 0.3, 1), filter 0.45s ease, opacity 0.45s ease;
 }
 
-/* 面板分隔线（§6.51）：两端淡出、中段最实，照 WorkBuddy 的分隔线形态。
+/* 面板分隔线：两端淡出、中段最实，照 WorkBuddy 的分隔线形态。
    用 mask 而不是渐变背景——底色仍是一个可过渡的 background-color，
    悬停换成 --wb-primary 时是平滑变色，而不是整条突变。 */
 .splitter-line {

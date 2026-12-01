@@ -1,7 +1,7 @@
 """ResumeFlow UI 回归审计（交叉态矩阵）
 
-把 design-system.md §6.10–§6.22 各轮收口的结论变成可复跑的断言。
-此前这些检查散落在临时目录，口径还会漏宽度带（§6.19：800 视口才暴露
+把 design-system.md 各轮收口的结论变成可复跑的断言。
+此前这些检查散落在临时目录，口径还会漏宽度带（800 视口才暴露
 模型名截断），故合并为一个自包含脚本。
 
 用法（在仓库根目录）：
@@ -128,7 +128,7 @@ JS = r"""() => {
     clipped.push(el.textContent.trim().slice(0, 16));
   }
 
-  // 3) 字体栈（§6.22）：body / --font-sans / --wb-font-sans 必须同源，
+  // 3) 字体栈：body / --font-sans / --wb-font-sans 必须同源，
   //    且逐字是 WorkBuddy 系统栈。曾经 --font-sans 打头的 Inter 从未生效。
   // 浏览器计算值会剥掉中文字体名的引号（"微软雅黑" → 微软雅黑），
   // 自定义属性则保留字面量；比较前统一去引号 + 压空白，否则会假失败。
@@ -141,7 +141,7 @@ JS = r"""() => {
     mono: norm(rootCS.getPropertyValue("--font-mono")),
   };
 
-  // 4) 选区基线：控件不可选，正文仍可选（§6.17 双向判定）
+  // 4) 选区基线：控件不可选，正文仍可选
   // 表单控件（input/textarea/select）本来就允许选中文字，不进这条基线，
   // 否则会把「能输入」误报成「控件可选中」。
   const visibleControls = [...document.querySelectorAll(
@@ -170,7 +170,7 @@ JS = r"""() => {
   const containerW = gridHost ? Math.round(gridHost.parentElement.getBoundingClientRect().width) : null;
   const gridCls = gridHost ? String(gridHost.className) : null;
 
-  // 6) 侧栏轨位（§6.23）：父行 / 会话行 / 查看更多 / 新对话的文字必须同落 40 轨，
+  // 6) 侧栏轨位：父行 / 会话行 / 查看更多 / 新对话的文字必须同落 40 轨，
   //    父子两行时间戳右缘同列（父行常驻展开箭头由会话行右侧占位抵消）。
   //    只有展开态才量得到会话行，其余格子跳过这条而不是硬报缺失。
   const aside = document.querySelector('aside');
@@ -246,7 +246,7 @@ def assert_cell(theme: str, width: int, route: str, r: dict) -> list[str]:
     if r["paragraphs"] and r["paragraphsSelectable"] != r["paragraphs"]:
         bad.append(f"正文段落误伤 {r['paragraphsSelectable']}/{r['paragraphs']}")
 
-    # 字体栈：单一来源 + 逐字对齐 WorkBuddy（§6.22）
+    # 字体栈：单一来源 + 逐字对齐 WorkBuddy
     f = r["font"]
     if f["sans"] != f["src"] or f["sans"] != f["body"]:
         bad.append("字体栈未接单一来源（--font-sans / --wb-font-sans / body 不一致）")
@@ -281,7 +281,7 @@ def assert_cell(theme: str, width: int, route: str, r: dict) -> list[str]:
         if r["gridCols"] != want:
             bad.append(f"容器 {r['containerW']} 列数 {r['gridCols']}，应为 {want}（{r['gridCls']}）")
 
-    # 侧栏轨位（§6.23）：文字同一竖线、父子时间戳右缘同一列
+    # 侧栏轨位：文字同一竖线、父子时间戳右缘同一列
     sb = r["sidebar"]
     if sb is not None:
         texts = [v for k, v in sb.items() if k.endswith("Text") and v is not None]
@@ -294,7 +294,7 @@ def assert_cell(theme: str, width: int, route: str, r: dict) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# 矩阵之外的独立检查：审阅台（§6.48）
+# 矩阵之外的独立检查：审阅台
 # 只有存在 pending 提案时这块 UI 才出现，矩阵里永远拿不到。这里先取一份真实
 # 简历数据改成「有改动」的版本，再拦下会话 / 消息两个接口把提案喂进去，
 # 于是能验证：一次列全部模块、修改前只读、微调的值进预览请求、返回编辑有回收口。
@@ -353,7 +353,7 @@ def _review_fixture(resume_id: int) -> tuple[dict, list, list] | None:
 
 
 def check_splitter(browser) -> list[str]:
-    """面板分隔条（§6.51）：一条 1px 常驻细线、没有可见把手；悬停变色 + 拖拽仍改宽度。"""
+    """面板分隔条：一条 1px 常驻细线、没有可见把手；悬停变色 + 拖拽仍改宽度。"""
     bad: list[str] = []
     resume_id = _review_resume_id()
     if resume_id is None:
@@ -403,7 +403,7 @@ def check_splitter(browser) -> list[str]:
             bad.append(f"命中区 cursor 应为 col-resize，实得 {m['cursor']}")
         if m["lineBg"] == m["hitBg"]:
             bad.append("分隔线与命中区底色相同，等于不可见")
-        # 形态：两端淡出、中段最实（照 WorkBuddy 的分隔线，§6.51）
+        # 形态：两端淡出、中段最实（照 WorkBuddy 的分隔线）
         if "linear-gradient" not in m["mask"]:
             bad.append(f"分隔线缺少渐隐遮罩，两端不会淡出（mask={m['mask'] or 'none'}）")
         elif "rgba(0, 0, 0, 0)" not in m["mask"]:
@@ -576,7 +576,7 @@ def check_review_board(browser) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# 矩阵之外的独立检查：侧栏轨位 + 会话折叠（§6.23）
+# 矩阵之外的独立检查：侧栏轨位 + 会话折叠
 # 矩阵各路由都没有展开态（/workspace/79 是历史 id，取不到会话），轨位断言会空跑；
 # 真实接口里每份简历通常也只有一两条对话，跑不到「过多对话」这一态。
 # 所以这里用 Pinia 临时往内存里注入 8 条（不落库、不改后端数据），强制验证
@@ -635,7 +635,7 @@ def check_session_folding(browser) -> list[str]:
         page.mouse.move(4, 4)
         page.wait_for_timeout(260)
 
-        # 轨位（§6.23）：矩阵各路由都没有展开态，这条强制检查放在这里才真的会跑
+        # 轨位：矩阵各路由都没有展开态，这条强制检查放在这里才真的会跑
         geom = page.evaluate("""() => {
           const a = document.querySelector('aside');
           const L = (el) => el ? +(el.getBoundingClientRect().left - a.getBoundingClientRect().left).toFixed(1) : null;
@@ -744,10 +744,10 @@ def check_session_folding(browser) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# 矩阵之外的独立检查：全站 tooltip（§6.24）
+# 矩阵之外的独立检查：全站 tooltip
 # 气泡只在悬停 / 聚焦时才存在，静态矩阵快照里量不到，所以单开一段：
 # 悬停一个带 title 的按钮，量计算样式与几何，并验证 title 的摘除与恢复
-# （摘除是为了压掉浏览器原生提示；恢复是 §6.14 的文本出口判据）。
+# （摘除是为了压掉浏览器原生提示；恢复是为了满足文本出口判据）。
 # ---------------------------------------------------------------------------
 def check_tooltip(browser) -> list[str]:
     bad: list[str] = []
@@ -817,7 +817,7 @@ def check_tooltip(browser) -> list[str]:
         if not r["hostDescribed"]:
             bad.append("缺少 aria-describedby 关联")
 
-        # 未指定方向的元素仍默认放下方（§6.24 的约定没变）：临时插一个探针按钮量一次
+        # 未指定方向的元素仍默认放下方（约定没变）：临时插一个探针按钮量一次
         page.evaluate("""() => {
           const b = document.createElement('button');
           b.id = '__tip_probe';
@@ -861,7 +861,7 @@ def check_tooltip(browser) -> list[str]:
         if left["shown"] != "false":
             bad.append(f"离开后气泡未收起（shown={left['shown']}）")
         if not left["titleBack"]:
-            bad.append("离开后 title 未恢复，文本出口会断（§6.14）")
+            bad.append("离开后 title 未恢复，文本出口会断")
 
         # 键盘聚焦也要出气泡，否则键盘用户只剩读屏一条路
         page.evaluate("""() => {
@@ -883,7 +883,7 @@ def check_tooltip(browser) -> list[str]:
 
 
 def check_dead_utility_classes() -> list[str]:
-    """扫死类名（§6.25）。
+    """扫死类名。
 
     tailwindcss-animate 不在依赖里，`animate-in` / `fade-in-0` / `zoom-in-95`
     / `slide-in-from-*` 这一组看着像动画、实际一条 CSS 都没生成。它们比「没写动效」
@@ -922,7 +922,7 @@ MOTION_JS = """() => {
 
 
 def check_motion_tokens(browser) -> list[str]:
-    """浮层动效与阴影分级（§6.25）。
+    """浮层动效与阴影分级。
 
     矩阵量的是静态页面，量不到「打开瞬间各自动了什么」，所以单独起上下文：
     亮/暗各开一次弹窗，再开一次用户菜单（下拉档），最后用 reduced_motion
@@ -1138,15 +1138,15 @@ def main() -> int:
             runtime_bad.append("切换后出现横滚/不可达/裁剪")
         ctx.close()
 
-        # 会话折叠交互（§6.23）：矩阵里数据不够多，单独注入内存态验证
+        # 会话折叠交互：矩阵里数据不够多，单独注入内存态验证
         folding_bad = check_session_folding(browser)
-        # 审阅台（§6.48）：只有存在 pending 提案时才出现，矩阵拿不到
+        # 审阅台：只有存在 pending 提案时才出现，矩阵拿不到
         review_bad = check_review_board(browser)
-        # 面板分隔条（§6.51）：1px 细线取代可见把手，矩阵只量外壳
+        # 面板分隔条：1px 细线取代可见把手，矩阵只量外壳
         splitter_bad = check_splitter(browser)
-        # 全站 tooltip（§6.24）：气泡只在悬停/聚焦时存在，静态矩阵量不到
+        # 全站 tooltip：气泡只在悬停/聚焦时存在，静态矩阵量不到
         tooltip_bad = check_tooltip(browser)
-        # 浮层动效与阴影分级（§6.25）：只在「打开的一瞬间」成立，矩阵也量不到
+        # 浮层动效与阴影分级：只在「打开的一瞬间」成立，矩阵也量不到
         motion_bad = check_motion_tokens(browser)
         browser.close()
 

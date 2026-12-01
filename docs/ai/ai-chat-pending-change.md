@@ -1,7 +1,8 @@
 # AI 对话改简历（pending-change）链路详解
 
-> 补充 `ai-call-flows.md` 的深入篇：对话链路中前后端与 ai-service 的数据流、校验与落库时机。
-> 行号为 2026-09-04 代码状态，可能漂移，以符号名为准。
+> 补充 [`ai-call-flows.md`](./ai-call-flows.md) 的深入篇：对话链路中前后端与 ai-service 的数据流、校验与落库时机。
+>
+> **本文不写行号**：定位一律用符号名（函数 / 类 / 端点）加文件名，代码移动后仍然有效。旧版标过 30 余处行号，2026-12 核对时几乎全部漂移。
 
 ## 1. 全链路时序
 
@@ -9,12 +10,12 @@
 前端 ResumeEditor (sendChatMessage)
   │  fetch + ReadableStream 读 NDJSON（ai.ts postAiStream）
   ▼
-backend /api/ai/resume-chat/{id}/messages/stream (ai.py:527)
+backend /api/ai/resume-chat/{id}/messages/stream (ai.py resume_chat_send_stream)
   │  ① 会话/用户消息落库（先落库，AI 挂了消息也不丢）
   │  ② build_ai_service_context 拼上下文 → ③ 余额预检
   ▼
-ai-service POST /v1/chat (server.ts:268)
-  │  runChat (agent.ts:132)：选模型 → pi-agent 流式推理
+ai-service POST /v1/chat (server.ts)
+  │  runChat (agent.ts)：选模型 → pi-agent 流式推理
   │
   │  ┌─ 工具回调（模型要改简历时）────────────────┐
   │  │ update_resume（tools/resume.ts）           │ ──POST──▶ backend /service/tool/
@@ -22,19 +23,19 @@ ai-service POST /v1/chat (server.ts:268)
   │  │ 校验后 payload 存入 state.pendingChange    │
   │  └───────────────────────────────────────────┘
   ▼
-result 事件（回合终点，sendResult agent.ts:181）
+result 事件（回合终点，agent.ts sendResult）
   │  result 里携带 toolState.pendingChange（确定性 echo）
   ▼
-backend 收到 result（_stream_ai_service_reply, ai_chat_service.py:242）
+backend 收到 result（ai_chat_service.py _stream_ai_service_reply）
   │  ④ 助手消息 + optimized_resume_data 落库（pending 状态）
   │  改写 result 事件：pending_change → DB 行（带 message_id）
   ▼
 前端渲染确认卡片 → 用户点确认/拒绝
-  │  POST /resume-chat/{id}/messages/{message_id}/decision (ai.py:579)
+  │  POST /resume-chat/{id}/messages/{message_id}/decision (ai.py resume_chat_decision)
   ▼
-backend resolve_chat_change (:939)
-  │  ⑤ 纯本地操作：从 DB 读出快照 → 存 ResumeVersion 备份 → 写入 resumes 表
-  │  （确认请求不带任何简历数据，不再经过 ai-service）
+backend resolve_chat_change（ai_chat_service.py）
+  │  ⑤ 纯本地操作：抢占 pending → 存 ResumeVersion 备份 → 条件写入 resumes 表
+  │  （确认请求只带 expect_revision，不带简历正文，也不再经过 ai-service）
 ```
 
 ## 2. /v1/chat payload 字段分流
@@ -43,12 +44,12 @@ backend resolve_chat_change (:939)
 
 | 字段 | AgentInput 键 | 消费点 | 模型可见 |
 |---|---|---|---|
-| `message` | `message` | `session.prompt()`（agent.ts:296） | ✅ 用户消息 |
-| `context` | —（在 server.ts:292 折叠） | 渲染进 systemPrompt 后即丢弃 | ✅（经转写） |
-| `system_prompt` | `systemPrompt` | systemPromptOverride（agent.ts:196） | ✅ |
-| `images` | `images` | 多模态内容块（agent.ts:295） | ✅（非文本通道） |
-| `model` | `modelRef` | `resolveRealModel` 选模型，推理前用掉（:142） | ❌ |
-| `user_id`/`resume_id` | `userId`/`resumeId` | 工具 deps，回调 backend 时带回（:161-178） | ❌ |
+| `message` | `message` | `session.prompt()`（agent.ts） | ✅ 用户消息 |
+| `context` | —（在 server.ts 折叠成提示词） | 渲染进 systemPrompt 后即丢弃 | ✅（经转写） |
+| `system_prompt` | `systemPrompt` | systemPromptOverride（agent.ts） | ✅ |
+| `images` | `images` | 多模态内容块（agent.ts） | ✅（非文本通道） |
+| `model` | `modelRef` | `resolveRealModel` 选模型，推理前用掉 | ❌ |
+| `user_id`/`resume_id` | `userId`/`resumeId` | 工具 deps，回调 backend 时带回 | ❌ |
 
 `context` 生命周期在 server.ts 就结束：`buildContextPrompt` 把它渲染成系统提示词
 （简历全文 JSON + 字段清单一行的模块表 + history + pending 摘要）。**简历正文进 prompt**，
@@ -58,14 +59,14 @@ backend resolve_chat_change (:939)
 
 - NDJSON = 每行一个 JSON 事件，`Content-Type: application/x-ndjson`，普通 HTTP POST 响应
 - 事件类型：`start / delta / phase / result / error`
-- `emit`（agent.ts:66）是注入的输出回调：`(event) => sendEvent(res, event)`（server.ts:85，
+- `emit`（agent.ts）是注入的输出回调：`(event) => sendEvent(res, event)`（server.ts，
   即 `res.write(JSON.stringify(event) + "\n")`）
 - 设计动机：runChat 与 HTTP 解耦（可测、可复用于 /v1/chat 与 /v1/task）
 
 ```
 pi-agent 事件 → session.subscribe 回调 ──▶ emit ──▶ sendEvent ──▶ NDJSON 行
                                                     │
-backend 逐行读（ai_service_client.py:73）── 逐行 yield ──▶ 前端
+backend 逐行读（ai_service_client.py ai_service_chat_events）── 逐行 yield ──▶ 前端
 ```
 
 ## 4. 数据库写入时刻（backend 独占，ai-service 全程无库）
@@ -76,8 +77,8 @@ backend 逐行读（ai_service_client.py:73）── 逐行 yield ──▶ 前�
 | ② | 流式过程中 | **不写**（delta 只累积在内存） |
 | ③ | result 事件到达 | `ai_chat_messages`（助手消息 + optimized_resume_data，action_status=pending） |
 | ④ | 工具回调期间 | **只读不写**（校验即返回，落库统一推迟到 result） |
-| ⑤ | 用户确认/拒绝 | apply：`resumes` 表 + `ResumeVersion` 备份 + 消息状态 applied |
-| ⑥ | 异步计费 | `/service/usage`（ai.py:729）→ `ai_tasks` + `flow_point_transactions` |
+| ⑤ | 用户确认/拒绝 | apply：`resumes` 表 + `ResumeVersion` 备份 + 消息状态 applied（同一事务） |
+| ⑥ | 异步计费 | `/ai/service/usage`（ai.py）→ `ai_tasks` + `flow_point_transactions` |
 
 ## 5. toolState 确定性 echo（防模型篡改）
 
@@ -116,9 +117,9 @@ result 事件 ────────────── data.pending_change = t
 │ section ∈ 9 个已知模块；提案有实际内容（非空 dict/list）│
 └──────────────────┬─────────────────────────────────┘
                    ▼
-┌─ 关卡 1：白名单式合并（merge_section_update :703）───┐
+┌─ 关卡 1：白名单式合并（merge_section_update）─────────┐
 │ dict 模块：字段级合并，未提及字段保留                  │
-│ list 模块：按条目 id 合并（_merge_list_section :648） │
+│ list 模块：按条目 id 合并（_merge_list_section）      │
 │   · id 匹配 → 原地修补，位置不动                      │
 │   · 未提及 → 原样保留                                │
 │   · removed_ids → 删除                              │
@@ -129,14 +130,16 @@ result 事件 ────────────── data.pending_change = t
 │ merged == current → 拒"没有实际内容变化"              │
 └──────────────────┬─────────────────────────────────┘
                    ▼
-┌─ 关卡 3：数字防幻觉（_numeric_claims :528）──────────┐
-│ _numeric_claims(方案) - _numeric_claims(证据) 非空 → 拒│
+┌─ 关卡 3：数字防幻觉（_unverified_numeric_claims）─────┐
+│ 方案数字 − 证据数字 非空 → 拒                          │
 │   证据 = 简历原文 + 最近对话 + 用户本轮消息            │
+│        + 联网检索结果 + 信息库（known_basics           │
+│          与其余已启用条目）                            │
 │   数字归一化：2025.9 ≡ 2025-09；跳过 id/layout 等结构键│
 │   图片附件轮次豁免（多模态读图数字查不到文本出处）      │
 └──────────────────┬─────────────────────────────────┘
                    ▼
-       关卡 4：_actual_change_suggestions (:856)
+       关卡 4：_actual_change_suggestions
        从真实 diff 生成人读摘要（不信模型自述）
        → 返回完整合并简历 + suggestions（不落库）
 ```
@@ -146,25 +149,39 @@ result 事件 ────────────── data.pending_change = t
 ## 8. 确认（decision）流程
 
 ```
-前端点确认 → POST decision {action: "apply"}（不带简历数据）
+前端点确认 → POST decision {action: "apply", expect_revision}
   ▼
-resolve_chat_change (:939)
-  ├─ db.get(message_id) + 归属/pending 校验（重复确认 409）
-  ├─ _persist_resume_change (:904)
-  │    ├─ 先写 ResumeVersion 快照（可回滚）
-  │    ├─ resume.resume_data = 落库时的完整快照（不再重新合并！）
-  │    └─ 写入后回读校验（:931-934）
-  └─ 消息状态 → applied，响应返回更新后的简历 JSON → 前端刷新编辑器
+resolve_chat_change
+  ├─ db.get(message_id) + 归属 / role / pending 校验（已处理 409）
+  ├─ 旧提案护栏：同会话存在更新的 pending → 409「请处理最新那条」
+  ├─ _claim_pending_message：pending → applying（条件 UPDATE，rowcount≠1 即 409）
+  │    先读后写挡不住并发——两个标签页同时点「应用」会把同一份提案写两次
+  ├─ apply：
+  │    ├─ 信息库提案先应用（commit=False，与简历写入同一事务）
+  │    ├─ _persist_resume_change：
+  │    │    ├─ stage_version：备份「改动前」快照（不提交，撞 409 一起回滚）
+  │    │    ├─ persist_resume_data(source=ai, expect_revision)：条件 UPDATE + revision+1
+  │    │    └─ 传入 merged_resume_data 时先按 section_titles 归一化（用户微调过）
+  │    ├─ 同简历其他会话的旧 pending 简历提案 → 标 superseded
+  │    └─ commit
+  ├─ reject：只改状态为 rejected
+  └─ _release_claim → applied / rejected；异常先 rollback 再退回 pending
 ```
 
-## 9. 校验辅助函数速查
+- **revision 冲突**：`persist_resume_data` 的 `WHERE id=? AND revision=?` 打不中即回滚并返回 409（带 `latest_revision`），前端提示「载入最新版 / 保留我的版本」，不会静默覆盖。
+- 确认请求**不带简历正文**（用户微调过时才带 `merged_resume_data`），写入内容永远来自服务端校验过的快照。
 
-| 函数 | 位置 | 职责 |
-|---|---|---|
-| `merge_section_update` | :703 | 提案→完整快照（id-bounded；由 `validate_propose_change` / 单元测试调用） |
-| `_merge_confirmed_resume_data` | :441 | 提案→完整快照（basics 路径，字段级保守合并，防丢 avatar 等配置） |
-| `_unwrap_resume_data` | :479 | 剥掉模型可能包的外壳（resume_data/data/result/…） |
-| `_numeric_claims` | :528 | 从简历 JSON 抽取全部数字 token（含变体归一化） |
-| `_unverified_numeric_claims` | :550 | 方案数字 − 证据数字（集合差），非空即幻觉 |
-| `_actual_change_suggestions` | :856 | 新旧 diff → 人读变更摘要（存 suggestions，三处消费：工具转述/确认卡片/下轮上下文） |
-| `build_ai_service_context` | :151 | 简历全文 + `schema_compact()` 字段清单 + history + pending 摘要 |
+## 9. 校验辅助函数速查（均在 `backend/app/services/ai_chat_service.py`）
+
+| 函数 | 职责 |
+|---|---|
+| `validate_propose_change` | 工具端点入口：白名单 → 合并 → 空变化 → 数字守卫 → suggestions |
+| `merge_section_update` | 提案→完整快照（id-bounded；由工具端点与单元测试调用） |
+| `_merge_confirmed_resume_data` | 提案→完整快照（basics 路径，字段级保守合并，防丢 avatar 等配置） |
+| `_unwrap_resume_data` | 剥掉模型可能包的外壳（resume_data/data/result/…） |
+| `_numeric_claims` | 从简历 JSON 抽取全部数字 token（含变体归一化） |
+| `_unverified_numeric_claims` | 方案数字 − 证据数字（集合差），非空即幻觉 |
+| `_actual_change_suggestions` | 新旧 diff → 人读变更摘要（存 suggestions，三处消费：工具转述/确认卡片/下轮上下文） |
+| `build_ai_service_context` | 简历全文 + `schema_compact()` 字段清单 + history + pending 摘要 |
+| `resolve_chat_change` | 确认 / 拒绝的唯一入口（抢占 → 落库 → 释放） |
+| `_persist_resume_change` | 备份快照 + 条件写入，返回写入后的简历 JSON |

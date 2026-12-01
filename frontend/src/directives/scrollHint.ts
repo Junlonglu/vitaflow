@@ -3,7 +3,7 @@ import type { Directive } from "vue"
 /**
  * v-scroll-hint —— 横滚容器的「另一端还有内容」提示（2026-11-15）
  *
- * §6.15 记过一次失败：纯 CSS 的 `background-attachment: local` 方案
+ * 早先记过一次失败：纯 CSS 的 `background-attachment: local` 方案
  * 技术上能算出「是否滚到底」，但背景画在内容下层，被 chip 的实心底
  * 挡住，肉眼看不见。这里用 JS 补上判断，改用 mask-image：
  *

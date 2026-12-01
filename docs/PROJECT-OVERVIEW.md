@@ -24,7 +24,7 @@ ResumeFlow（中文名「简历流」）是一个面向求职者的**智能简�
 | 层 | 技术 |
 |---|---|
 | 前端 | Vue 3 + TypeScript + Vite + Vue Router + Pinia + Tailwind CSS；axios 拦截器统一请求；EventSource 不可用，AI 流式走 `fetch` + `ReadableStream` |
-| 后端 | FastAPI + SQLAlchemy 2.x + Alembic + Pydantic v2；MySQL 8.0 + Redis 7 + MinIO/阿里云 OSS；Jinja2 模板；Playwright(Chromium) 出 PDF；python-docx 出 Word |
+| 后端 | FastAPI + SQLAlchemy 2.x + Alembic + Pydantic v2；MySQL 8.0 + Redis 7 + MinIO/阿里云 OSS；Jinja2 模板；Playwright(Chromium) 出 PDF（Word 导出已下线，接口回 410，`word_export_service` 仅为恢复保留） |
 | AI 服务 | Node 22 + Express 4 + `@earendil-works/pi-coding-agent@0.83.0`（锁定版本，含 `@earendil-works/pi-ai`）；tsx 运行 TS |
 | 部署 | Docker Compose；MySQL / Redis / MinIO / ai-service 常驻，backend 与 frontend 可选容器化（`--profile full`） |
 
@@ -63,21 +63,22 @@ vitaflow/
 ├── CONTEXT.md             # 领域术语表
 ├── README.md              # 总入口
 ├── docker-compose.yml
-├── backend/               # FastAPI，约 21.8k 行 Python（backend/app，不含测试与迁移）
+├── backend/               # FastAPI（app/ 为业务代码，tests/ 与 alembic/ 各自独立）
 │   ├── app/
 │   │   ├── api/           # 13 个路由模块，只做参数解析与编排
-│   │   ├── services/      # 31 个业务服务
-│   │   ├── models/        # 11 个 SQLAlchemy 模块
+│   │   ├── services/      # 35 个业务服务（含 storage/ 子包）
+│   │   ├── models/        # 12 个 SQLAlchemy 模块
 │   │   ├── schemas/       # 8 个 Pydantic 模块
 │   │   ├── core/          # config / security / response / exceptions / database / contracts（跨层上限）/ startup_checks（启动自检）/ resume_schema（简历 JSON 契约）
 │   │   ├── templates/resume/  # 12 套 Jinja2 简历模板
 │   │   └── main.py
-│   ├── alembic/versions/  # 46 个迁移
-│   └── tests/             # 64 个测试文件
-├── frontend/              # Vue 3，约 30.1k 行（src，不含测试）
+│   ├── alembic/versions/  # 52 个迁移（head 0052_admin_audit_logs）
+│   └── tests/             # 按域分文件，`pytest -q` 跑全量（覆盖也含文档一致性，见 test_doc_consistency.py）
+├── frontend/              # Vue 3（src/ 为源码，dist/ 为构建产物）
 │   └── src/{views,components,stores,api,router,types,utils}/
 ├── ai-service/            # Node 旁路服务
-│   ├── src/{server,agent,prompt,skills,taskPrompts,catalog,billing,usage,config,real,faux}.ts
+│   ├── src/{server,agent,prompt,skills,taskPrompts,billing,usage,config,real,faux,modelsdev,trace}.ts
+│   ├── src/routes/catalog.ts   # 模型目录 HTTP 路由（从 server.ts 拆出）
 │   ├── src/tools/         # 工具定义（resume / library / skill / questions / search）+ state + http 客户端 + 步骤文案
 │   └── .pi-agent/models.json   # 模型目录（能力清单 + API Key 引用）
 └── docs/
@@ -86,10 +87,9 @@ vitaflow/
     ├── design-system.md           # 设计规范
     ├── 本地开发环境启动指南.md     # 启动与排障
     ├── ai/              # AI 专题：resume-agent / ai-call-flows / ai-chat-pending-change / ai-trajectory / rsi-plan
-    ├── architecture/    # pi-agent重构设计（含旧链路回滚依据）
+    ├── architecture/    # pi-agent 重构设计稿（2026-09 方案快照，非现状）
     ├── data/            # resume-schema：简历 JSON 契约与原子信息模型
-    ├── learning/        # 面试与复盘笔记（非现状依据）
-    └── archive/         # 已归档的一次性文档
+    └── learning/        # 两份 pi-agent 时代的复盘笔记（非现状依据）
 ```
 
 ---
@@ -120,7 +120,7 @@ vitaflow/
 **导出 `exports.py`**
 `POST /resumes/{id}/export/pdf`、`POST /resumes/{id}/export/json`（结构化快照，流式返回不落盘）、`POST /resumes/{id}/export/word`（已下线，返回 410）
 
-**AI `ai.py`（最核心，约 900 行）**
+**AI `ai.py`（最核心的路由模块）**
 - 能力与记录：`GET /ai/capability`、`GET /ai/records`、`GET /ai/histories`
 - 积分：`GET /ai/flow-points`、`GET /ai/flow-points/transactions`、`POST /ai/flow-points/redeem`
 - 流式：`POST /ai/generate-resume/stream`（按目标岗位生成整份简历）、`POST /ai/resume-chat/{resume_id}/messages/stream`、`POST /ai/resume-chat/{resume_id}/messages/{message_id}/regenerate/stream`
@@ -162,7 +162,7 @@ vitaflow/
 | 服务 | 作用 |
 |---|---|
 | `ai_service_client.py` | 到 ai-service 的 HTTP 客户端：`/v1/chat` 与 `/v1/task`，解析 NDJSON 流并转成 SSE/回调；统一注入 `AI_SERVICE_TOKEN` |
-| `ai_chat_service.py` | 1218 行，AI 对话总控：会话/消息持久化、上下文构造、模型选择、工具结果校验、增量合并、变更决策、后台滚动摘要 |
+| `ai_chat_service.py` | AI 对话总控（本项目最大的单个服务，见 §12 技术债）：会话/消息持久化、上下文构造、模型选择、工具结果校验、增量合并、变更决策、后台滚动摘要 |
 | `ai_task_service.py` | 一次性任务（生成简历、导入解析、摘要压缩）的调用与结果落库 |
 | `ai_config_service.py` | `ai_model_configs` 业务策略 CRUD，与 ai-service 模型目录做 `model_ref` 关联 |
 | `flow_points_service.py` | 积分账户、扣减、发放、流水、兑换码核销 |
@@ -275,6 +275,7 @@ pi-agent 是 TypeScript SDK，无法在 Python 进程内运行；把整个后端
 | 接口 | 用途 |
 |---|---|
 | `GET /health` | 健康检查 |
+| `GET /v1/contracts` | 参数契约（超时 / 体积上限 / provider），backend 启动自检核对 |
 | `POST /v1/chat` | 对话回合，返回 **NDJSON 流** |
 | `POST /v1/task` | 一次性任务，返回单次结果 JSON |
 | `GET /v1/catalog`、`/v1/catalog/env-keys` | 读模型目录与环境 Key 是否存在 |
@@ -300,7 +301,7 @@ createAgentSession({ cwd, sessionManager: SessionManager.inMemory(cwd), resource
   - `history`：最近 N 条消息（N 取模型定价行 `context_messages`，夹在 1..40）
   - `known_basics`：信息库默认 basic 条目的身份字段（姓名/邮箱/电话/城市/学历/链接），模板占位值会附 `basics_placeholder_fields`，用于自动补齐而不是反问用户
   - `pending_change`：是否存在待确认变更及其摘要
-- 长对话压缩：回合结束后 `asyncio.create_task` 起后台任务，调 `/v1/task` 的 `chat_summary` 增量合并旧消息进 `ai_chat_sessions.summary`。
+- 长对话压缩：回合结束后 `asyncio.create_task` 起后台任务，调 `/v1/task` 的 `chat_summary` 增量合并旧消息进 `ai_chat_sessions.context_summary`（配套 `summary_message_id` 记覆盖到哪条）。
 
 ### 7.4 事件协议（Node → NDJSON → FastAPI → 浏览器）
 
@@ -316,7 +317,7 @@ createAgentSession({ cwd, sessionManager: SessionManager.inMemory(cwd), resource
 
 | 层 | 内容 | 量级 |
 |---|---|---|
-| 常驻 | `DEFAULT_SYSTEM_PROMPT`（`src/prompt.ts`）：唯一写入入口 `update_resume`、事实底线、信息库用法、回复风格，外加一行技能目录 | 约 600 字 |
+| 常驻 | `DEFAULT_SYSTEM_PROMPT`（`src/prompt.ts`）：唯一写入入口 `update_resume`、事实底线、信息库用法、回复风格，外加一行技能目录 | 约 660 字符 |
 | 每轮 | `buildContextPrompt()`：字段清单（一行一模块）→ 用户写作偏好 → 本轮技能正文 → 当前简历 JSON（代码块）→ 摘要 → 最近对话 → 待确认修改 | 随简历与历史变化 |
 | 按需 | 内置技能正文（`src/skills.ts`）、用户自建技能（`req.body.skills`） | 只在本轮用到时 |
 
@@ -329,7 +330,7 @@ createAgentSession({ cwd, sessionManager: SessionManager.inMemory(cwd), resource
 - `prompt.ts` 仍显式覆盖 pi 的「编码助手」人设，关闭 `noContextFiles` / `noSkills`，并在传了 `resourceLoader` 后 `await loader.reload()`。
 - `taskPrompts.ts`：三类一次性任务 `generate_resume` / `import_resume` / `chat_summary`，各自 system prompt + 约束（只输出合法 JSON、禁编造事实、禁编造量化指标）。
 
-### 7.6 工具清单（白名单，共 5 个）
+### 7.6 工具清单（白名单：5 个常驻 + 1 个可选）
 
 | 工具 | 作用 | 是否回调 FastAPI |
 |---|---|---|
@@ -351,7 +352,7 @@ createAgentSession({ cwd, sessionManager: SessionManager.inMemory(cwd), resource
 1. **工具不持数据库句柄**：Node 侧只做参数整理，增量 POST 给 Python。
 2. **Python 侧加载真实简历**：不信任 Node 传来的现状，避免「模型基于过期快照改」。
 3. **限定合并**：按 item id 合并，不允许新增未提供的条目 id，不允许越界改 section。
-4. **数值防幻觉校验**：`_unverified_numeric_claims()` 比对原文，模型新增的百分比/数量/QPS 等量化结果会被标记或剔除。证据源除了简历、本会话历史、用户这句话、联网检索，还包括信息库的默认个人信息（`known_basics`）——手机号/邮箱里的数字是既有事实，漏掉它会把整份 basics 更新当成编造拦下（真实故障：补手机号连拦 8 次）；不在任何证据里的号码仍然会被拦。
+4. **数值防幻觉校验**：`_unverified_numeric_claims()` 比对原文，模型新增的百分比/数量/QPS 等量化结果会被标记或剔除。证据源除了简历、本会话历史、用户这句话、联网检索，还包括信息库——默认个人信息（`known_basics`）与其余已启用条目（`library_evidence`，模型 `search_library` 检索后引用的事实）——手机号/邮箱里的数字是既有事实，漏掉它会把整份 basics 更新当成编造拦下（真实故障：补手机号连拦 8 次）；不在任何证据里的号码仍然会被拦。
 5. **落成 pending**：结果写入 `ai_chat_messages.optimized_resume_data` + `action_status=pending`，用户点「应用」才执行合并写库；信息库条目的提案另存 `pending_info_fragments`，确认时先入库再写简历。
 
 ### 7.8 模型配置三分
@@ -467,11 +468,11 @@ Key 通过环境变量注入（如 `DEEPSEEK_API_KEY`），`models.json` 里只�
 | 维度 | 说明 |
 |---|---|
 | 布局 | `WorkspaceShell` = 左栏（`WorkspaceSidebar`，桌面常驻）+ 右侧 slot；`h-dvh` 整体不滚动，滚动只发生在其内部容器 |
-| 移动端（<768px） | 左栏变抽屉：`fixed` + `translate-x` 滑出，遮罩层 `z-[55]`、抽屉 `z-[60]`（编辑器顶栏 `z-40`、弹窗 `z-[100]`）；开合状态在 `composables/useWorkspaceDrawer.ts`，路由变化 / Esc / 点击遮罩 / 断点回到桌面都会自动收起，抽屉开着时底部胶囊导航隐藏 |
+| 移动端（<768px） | 左栏变抽屉：`fixed` + `translate-x` 滑出，遮罩层 `z-scrim`、抽屉 `z-drawer`（编辑器顶栏与分隔条 `z-sticky`、弹窗 `z-modal`）。层级不用裸数字，统一定义在 `wb-theme.css` 的 9 档语义 token（scrim 35 / drawer 40 / modal 50 / overlay 60 / popover 70 / tip 75 / toast 80）；开合状态在 `composables/useWorkspaceDrawer.ts`，路由变化 / Esc / 点击遮罩 / 断点回到桌面都会自动收起，抽屉开着时底部胶囊导航隐藏 |
 | 会话切换 | 点侧栏会话写 `chatStore.setActiveSession`，编辑器 watch 它换消息；`⌘/Ctrl + Alt + ↑↓` 在当前简历的会话间循环，`⌘/Ctrl + Alt + N` 新建对话（焦点在输入框内不抢键） |
 | 搜索 | 侧栏搜索框：简历部分按标题在内存里过滤，会话走后端跨简历搜索（标题或消息内容命中，260ms 防抖）；点结果先 `fetchSessions(resume_id)` 再切会话，否则 active 会被回退成第一条 |
 | 置顶 | `POST .../sessions/{id}/pin`；列表顺序 = 置顶优先 → `update_time` 倒序 → id 倒序，前端 `sortSessions` 与后端 SQL 保持同一规则，`PATCH` 后不会出现「钉了却还在下面」 |
-| 删除与右键 | 删除对话 / 删除简历都用锚定气泡 `components/ui/dialog/ConfirmPopover.vue`（`z-[210]`）：贴着被删的那一行弹出，优先放右侧，右边不够翻到左侧，两边都不够（窄屏抽屉）落到行下方，小三角始终指向该行；简历行支持右键菜单（打开 / 新建对话 / 复制简历 / 删除简历，`z-[200]`，Esc、点空白、滚轮都会关闭）。删正在编辑的简历前先 `flushSave()` 再删，随后 `router.push('/workspace')` |
+| 删除与右键 | 删除对话 / 删除简历都用锚定气泡 `components/ui/dialog/ConfirmPopover.vue`（`z-overlay`）：贴着被删的那一行弹出，优先放右侧，右边不够翻到左侧，两边都不够（窄屏抽屉）落到行下方，小三角始终指向该行；简历行支持右键菜单（打开 / 新建对话 / 复制简历 / 删除简历，`z-popover`，Esc、点空白、滚轮都会关闭）。删正在编辑的简历前先 `flushSave()` 再删，随后 `router.push('/workspace')` |
 | 预览刷新 | `refreshPreviewLatest` 单飞 + 尾随合并：同时只有一个 `/preview` 请求；预览不可见（移动端非「预览」tab、`document.hidden`）时不发请求，只记 `previewDirty`，切回可见时补一次 |
 | 创建流程 | 侧栏「新建简历 / AI 生成简历」、工作区首页底部三个入口都只调 `useWorkspaceCreate().openCreate(entry)`；`Workspace.vue` 根部挂 `ResumeCreateFlow`（岗位起稿 / 空白模板 / 导入 / AI 生成）消费意图，创建成功 `emit('created')` → 先 `flushSave()` 再 `push('/workspace/:id')`，全程不离开外壳 |
 | 模板中心 | 收编进工作区（`/workspace/templates` → `WorkspaceTemplates.vue`），不再跳全站顶栏的独立页；点「用此模板创建」时 `openCreate('blank', { templateId })` 直接建简历，岗位起稿 / 导入则把该 `template_id` 传给对应接口，不再重复选模板。`/templates` 只保留给未登录访客 |
@@ -525,7 +526,7 @@ resume_data + template_id + template_config
         │        └─► pdf_export_service ─ Playwright Chromium → PDF（带缓存指纹，落盘）
         ├─► resume_json_export ─ json.dumps → .json（完整快照：标题/语言/模板/样式配置 + resume_data）
         │        └─► 回填：POST /resumes/import-file 上传同一个 .json → 直接建新简历，不走 AI、不扣积分
-        └─► word_export_service ─ python-docx → .docx（独立实现，需人工对齐模板内容）
+        └─► word_export_service ─ python-docx → .docx（**已下线**，/export/word 回 410）
 ```
 
 PDF 与 JSON 是两条形态完全不同的导出：**PDF 落盘并带缓存指纹**（Chromium 渲染贵，同一份内容重复导出要复用）；**JSON 不落盘、流式返回**（纯序列化，没有渲染成本也没有复用价值，缓存只会留下垃圾文件）。因此 JSON 的 `export_records.file_path` 写占位值 `inline:json`，表示后台这条记录没有可下载文件。
@@ -615,7 +616,7 @@ AI 子系统改造中的 5 个关键取舍，每条记录「被否决的方案�
 | # | 决策 | 被否决的方案与原因 |
 | --- | --- | --- |
 | 1 | **Python 后端保留，AI 能力拆成 Node sidecar** | **全量迁 Node**：会丢掉 Python 生态（Playwright 导出、WeasyPrint、pytesseract），工程量巨大；**混合双栈**（Node 只管对话、其余仍在 Python 进程内调 LLM）：两套 LLM 客户端并存，计费与日志割裂，与「完全重写」目标冲突。sidecar 边界清晰、pi-agent 升级只影响单一服务；代价是双语言部署 + 服务间需要轻量认证 |
-| 2 | **统一对话入口，取代 9 个独立功能 API** | **全部保留并 Agent 化**：单步结构化生成套 Agent 循环是负收益；**仅迁移 resume-chat 试点**：与「一次重写收敛所有入口」的目标不符。改为高频操作封装成对话内快捷指令（`/润色` `/翻译` `/优化` `/生成`），其余靠多模态自然对话触发；简历评分单次耗时 51s、独立价值低，直接移除 |
+| 2 | **统一对话入口，取代 9 个独立功能 API** | **全部保留并 Agent 化**：单步结构化生成套 Agent 循环是负收益；**仅迁移 resume-chat 试点**：与「一次重写收敛所有入口」的目标不符。改为高频操作封装成对话内快捷指令（当时是 `/润色` `/翻译` `/优化` `/生成`；现为 `/诊断` `/JD匹配` `/重写经历` `/润色` `/翻译` `/开场白` 六个技能，见 [`ai/resume-agent.md`](./ai/resume-agent.md)），其余靠多模态自然对话触发；简历评分单次耗时 51s、独立价值低，直接移除 |
 | 3 | **MySQL 是会话事实源，Agent 会话按请求重建** | **pi SessionManager 落库 + 与现有表双写**：两份事实源需要同步协议，一致性与调试成本都高。改用 `SessionManager.inMemory()`，简历快照、历史消息、待确认变更由 FastAPI 按 `context_messages` 注入，请求结束即弃——多用户安全、UI 与决策流零改动、AI 服务可水平扩展；代价是每请求重建上下文，但上下文本就来自 DB 查询，与原先同构。pi 的跨请求记忆（compaction、历史压缩）因此不使用，长对话裁剪由 `context_messages` 上限控制 |
 | 4 | **section 级工具 + 回调 Python 校验** | **字段级工具**：粒度最细但轮次多，Agent 循环反而更慢；**纯提案制**（工具只返回提案、不落库）：延迟收益打折，且与现有 pending_change 决策流重复。旧链路让模型整份重发 `optimized_resume_data`（≈10KB JSON），延迟由输出 token 决定（实测 30~50s）；section 级把单次输出降到 KB 级、目标 ~5s，信任边界仍在服务端 |
 | 5 | **模型目录归 ai-service，定价留 MySQL** | **目录继续手工编辑文件**：改模型要登服务器改 `models.json`，与「后台全管 AI」的运维预期冲突；**Key 存环境变量**：新增 Key 要改容器环境变量并重启，无法热生效。改为后台通过目录 CRUD 全量管理、Key 明文写入 `models.json`（换 Key 即时生效，不进后端 DB 与 `.env`）；代价是密钥明文落盘，依赖部署环境对 `.pi-agent/` 目录的文件权限保护 |

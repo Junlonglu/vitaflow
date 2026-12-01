@@ -367,7 +367,7 @@ ResumeFlow 现状：Vue 3 + Tailwind **v4**（`@import "tailwindcss"`，无 conf
 
 - 主按钮从蓝色/品牌色改为近黑 `#000000e6`，绿色只做强调。
 - 全局字号下移一档：正文 14 / 行高 22，标题 16–24，信息密度立刻贴近。
-- 圆角分档严格执行 6/8/12/24，禁止遍地 `rounded-xl`（与现有 `design-system.md` 的约束一致）。
+- 圆角分档严格执行五档 6/8/12/16/24，禁止遍地 `rounded-xl`（与现有 `design-system.md` 的圆角阶梯一致）。
 
 **风险**：
 

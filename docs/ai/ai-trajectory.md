@@ -45,6 +45,8 @@ P0 落地之前，一次对话回合分散在三处（下面四条缺口里的 2
 | `ts` | int | 绝对毫秒时间戳（对齐跨系统日志用） |
 | `t_ms` | int | 相对回合开始的毫秒偏移（分析主用这个） |
 
+> **这张表是目标 schema，不是 P0 的全部实现**：P0（2026-11-13）只产出 `turn_start` / `tool_call` / `tool_result` / `turn_end` 四种；`phase` / `thinking` / `text` 属 P1 的 L2 通道，`feedback` 属 P2。按事件类型统计时先看 §5 的落地分期。
+
 ### 3.1 `turn_start` — 一回合的头部
 
 ```json

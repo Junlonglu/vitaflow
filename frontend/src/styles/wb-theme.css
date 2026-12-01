@@ -163,7 +163,7 @@
   /* 浮层投影：日间靠极轻的两段小半径叠层次 */
   --wb-popup-shadow: 0 6px 24px -4px rgb(0 0 0 / 4%), 0 4px 6px -2px rgb(0 0 0 / 6%);
 
-  /* 阴影分级（§6.25）：逐项抄 WorkBuddy tokens 的 --wb-shadow-*。
+  /* 阴影分级：逐项抄 WorkBuddy tokens 的 --wb-shadow-*。
      分档依据是「离用户多近」，不是「多大」——同档的组件换位置不会换阴影。
        静态纸面  card / card-soft      0 位移 + 1px 描边感，几乎只用来托底
        可悬停    card-hover            8/20 才真正浮起，只给 hover 态
@@ -304,7 +304,7 @@
   --text-wb-display: 32px;
   --text-wb-display--line-height: 40px;
 
-  /* 阴影：按「离用户多近」分 8 档（§6.25），不再让弹窗/下拉/抽屉/toast 共用一档。
+  /* 阴影：按「离用户多近」分 8 档，不再让弹窗/下拉/抽屉/toast 共用一档。
      静态内容（列表行/开关滑块/输入框）仍然无阴影，边界靠 border 或 ring-1。
      画布内的纸面（首页 hero、模板预览、composer 输入区）允许就地写 shadow-[…]，
      因为它表达的是「这张纸浮在画布上」，不属于浮层语义。 */
@@ -351,7 +351,7 @@
 @utility z-modal { z-index: 50; } /* 弹窗、全屏预览 */
 @utility z-overlay { z-index: 60; } /* 叠在弹窗之上的次级层：确认气泡、日期层、二级弹窗 */
 @utility z-popover { z-index: 70; } /* 下拉、右键菜单 */
-@utility z-tip { z-index: 75; } /* 全站 tooltip（§6.24），必须高于弹窗与下拉、低于 toast */
+@utility z-tip { z-index: 75; } /* 全站 tooltip，必须高于弹窗与下拉、低于 toast */
 @utility z-toast { z-index: 80; } /* 全局提示，永远最上 */
 
 /* ------------------------------------------------------------------

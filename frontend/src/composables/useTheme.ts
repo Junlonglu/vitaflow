@@ -35,16 +35,41 @@ media?.addEventListener("change", (event) => {
   if (mode.value === "system") apply()
 })
 
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (event) => {
+    if (event.key !== STORAGE_KEY && event.key !== null) return
+    const next: ThemeMode =
+      event.newValue === "light" || event.newValue === "dark" || event.newValue === "system"
+        ? event.newValue
+        : "system"
+    if (mode.value === next) return
+    mode.value = next
+    apply()
+  })
+}
+
 const resolved = computed<ResolvedTheme>(() => {
   if (mode.value === "system") return systemDark.value ? "dark" : "light"
   return mode.value
 })
 
+function syncMetaColorScheme(target: ThemeMode) {
+  if (typeof document === "undefined") return
+  const content = target === "light" || target === "dark" ? target : "light dark"
+  let meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')
+  if (!meta && document.head) {
+    meta = document.createElement("meta")
+    meta.name = "color-scheme"
+    document.head.appendChild(meta)
+  }
+  if (meta) meta.content = content
+}
+
 function apply() {
-  const root = document.documentElement
-  root.dataset.theme = resolved.value
-  // 让原生控件（滚动条、日期选择器、表单）跟着切，避免深色页面里跳出白色下拉
-  root.style.colorScheme = resolved.value
+  if (typeof document === "undefined") return
+  document.documentElement.dataset.theme = resolved.value
+  // 同步 <meta name="color-scheme">，配合 CSS color-scheme 让原生控件与画布跟随主题
+  syncMetaColorScheme(mode.value)
 }
 
 /** 显式设置主题；传 "system" 表示交还给系统偏好 */

@@ -3,6 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
     <link rel="icon" type="image/svg+xml" href="/logo.svg" />
     <title>ResumeFlow 简历流</title>
     <!--
@@ -14,13 +15,11 @@
       (function () {
         try {
           var saved = localStorage.getItem("vitaflow-theme");
-          var mode = saved === "light" || saved === "dark" ? saved : null;
-          if (!mode) {
-            mode = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-          }
-          var root = document.documentElement;
-          root.dataset.theme = mode;
-          root.style.colorScheme = mode;
+          var override = saved === "light" || saved === "dark" ? saved : null;
+          var meta = document.querySelector('meta[name="color-scheme"]');
+          if (meta) meta.content = override || "light dark";
+          var mode = override || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+          document.documentElement.dataset.theme = mode;
         } catch (e) {
           document.documentElement.dataset.theme = "light";
         }

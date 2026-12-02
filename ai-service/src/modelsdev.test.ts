@@ -136,10 +136,14 @@ test("fetchModelsDev caches responses and surfaces HTTP errors as Chinese messag
   await assert.rejects(() => fetchModelsDev(failing), /HTTP 500/);
 
   resetModelsDevCache();
+  const rootCause = new Error("ECONNREFUSED");
   const networkError = (async () => {
-    throw new Error("ECONNREFUSED");
+    throw rootCause;
   }) as unknown as typeof fetch;
-  await assert.rejects(() => fetchModelsDev(networkError), /无法访问模型资料库/);
+  await assert.rejects(
+    () => fetchModelsDev(networkError),
+    (err: unknown) => err instanceof Error && /无法访问模型资料库/.test(err.message) && err.cause === rootCause,
+  );
   resetModelsDevCache();
 });
 

@@ -73,7 +73,11 @@
   border-radius: 999px;
 }
 .thin-scrollbar::-webkit-scrollbar-thumb:hover { background: var(--wb-scrollbar-hover); }
+:root { color-scheme: light dark; }
+[data-theme="light"] { color-scheme: light; }
 [data-theme="dark"] { color-scheme: dark; }
+:root:has(> head > meta[name="color-scheme"][content="light"]) { color-scheme: light; }
+:root:has(> head > meta[name="color-scheme"][content="dark"]) { color-scheme: dark; }
 
 /* 全局富文本编辑器及展示内容样式重置（绝对强制，抵抗 Tailwind v4 preflight 样式重置） */
 .rich-text-editor ul, .announcement-content ul, .history-announcement-content ul, .ai-records-hint ul {

@@ -97,7 +97,7 @@ export async function fetchModelsDev(
   try {
     res = await fetchImpl(url, { signal: AbortSignal.timeout(15_000) });
   } catch (err) {
-    throw new Error(`无法访问模型资料库 models.dev：${(err as Error).message}`);
+    throw new Error(`无法访问模型资料库 models.dev：${(err as Error).message}`, { cause: err });
   }
   if (!res.ok) {
     throw new Error(`模型资料库 models.dev 响应异常（HTTP ${res.status}）`);

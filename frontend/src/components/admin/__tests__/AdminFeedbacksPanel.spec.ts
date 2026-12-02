@@ -89,23 +89,23 @@ async function openReplyModal(wrapper: ReturnType<typeof mount>, row = 0) {
 describe("AdminFeedbacksPanel", () => {
   beforeEach(() => {
     vi.mocked(getAdminFeedbacksApi).mockReset().mockResolvedValue(pageOf(cloneFeedbacks()) as never)
-    vi.mocked(updateAdminFeedbackApi).mockReset().mockResolvedValue({
-      id: 1,
-      status: "resolved",
-      admin_note: "已排期",
-      admin_reply: "下个版本支持",
+    vi.mocked(updateAdminFeedbackApi).mockReset().mockImplementation(async (id, payload) => ({
+      id,
+      status: payload.status ?? "processing",
+      admin_note: payload.admin_note ?? "",
+      admin_reply: payload.admin_reply ?? "",
       reply_time: "2026-11-16T12:00:00Z",
       update_time: "2026-11-16T12:00:00Z",
-    } as never)
-    vi.mocked(sendAdminFeedbackEmailApi).mockReset().mockResolvedValue({
-      id: 1,
-      status: "resolved",
-      admin_note: "已排期",
-      admin_reply: "下个版本支持",
+    }) as never)
+    vi.mocked(sendAdminFeedbackEmailApi).mockReset().mockImplementation(async (id, payload) => ({
+      id,
+      status: payload.status ?? "resolved",
+      admin_note: payload.admin_note ?? "",
+      admin_reply: payload.admin_reply ?? "",
       reply_time: "2026-11-16T12:00:00Z",
       update_time: "2026-11-16T12:00:00Z",
       email_sent: true,
-    } as never)
+    }) as never)
     vi.mocked(showGlobalToast).mockReset()
   })
 
@@ -130,13 +130,27 @@ describe("AdminFeedbacksPanel", () => {
   })
 
   it("状态胶囊按反馈状态折叠成成功 / 停用 / 处理中三档", async () => {
+    const withClosed: AdminFeedback[] = [
+      ...cloneFeedbacks(),
+      { ...FEEDBACKS[0], id: 3, username: "carol", status: "closed" },
+    ]
+    vi.mocked(getAdminFeedbacksApi).mockResolvedValueOnce(pageOf(withClosed) as never)
     const wrapper = mount(AdminFeedbacksPanel)
     await flushPromises()
 
-    const resolved = wrapper.findAll("td span").filter((item) => item.text() === "已解决")
-    const open = wrapper.findAll("td span").filter((item) => item.text() === "待处理")
-    expect(resolved[0].classes()).toContain("bg-emerald-50")
-    expect(open[0].classes()).toContain("bg-amber-50")
+    const resolved = wrapper.findAll("td span").find((item) => item.text() === "已解决")
+    const open = wrapper.findAll("td span").find((item) => item.text() === "待处理")
+    const closed = wrapper.findAll("td span").find((item) => item.text() === "已关闭")
+    expect(resolved).toBeDefined()
+    expect(open).toBeDefined()
+    expect(closed).toBeDefined()
+    // 三档状态分别落在不同语义样式上（不硬编码特定 Tailwind 色阶）
+    const styles = new Set([
+      resolved!.classes().sort().join(" "),
+      open!.classes().sort().join(" "),
+      closed!.classes().sort().join(" "),
+    ])
+    expect(styles.size).toBe(3)
   })
 
   it("切状态只传 status，且没有「查询」按钮", async () => {
@@ -200,8 +214,9 @@ describe("AdminFeedbacksPanel", () => {
     })
     expect(showGlobalToast).toHaveBeenCalledWith("回复已保存")
     expect(bodyHasText("处理反馈")).toBe(false)
-    // 回写的 resolved 已经并回列表行，不需要整页重查。
-    expect(wrapper.findAll("td span").filter((item) => item.text() === "已解决").length).toBe(2)
+    // 回写的 processing 已经并回第 1 行，不再停留在「待处理」，也不需要整页重查。
+    expect(wrapper.findAll("td span").filter((item) => item.text() === "处理中").length).toBe(1)
+    expect(wrapper.findAll("td span").filter((item) => item.text() === "待处理").length).toBe(0)
   })
 
   it("保存失败：弹窗留着、给错误提示、行内状态不动", async () => {

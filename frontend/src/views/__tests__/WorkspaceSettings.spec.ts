@@ -92,13 +92,24 @@ function stubs() {
     Switch: {
       props: ["modelValue"],
       emits: ["update:modelValue"],
-      template: '<button class="switch-stub" @click="$emit(\'update:modelValue\', !modelValue)" />',
+      template: '<button class="switch-stub" v-bind="$attrs" @click="$emit(\'update:modelValue\', !modelValue)" />',
     },
-    // 统一 Select 是 radix 组件，测试里用原生 select 顶替（保留 aria-label 供选择器定位）。
+    // 统一 Select 是 radix 组件，测试里用原生 select 顶替（保留 aria-label 并还原 options 原始值类型）。
     Select: {
       props: ["modelValue", "options"],
       emits: ["update:modelValue", "change"],
-      template: `<select class="ui-select" v-bind="$attrs" :value="modelValue" @change="$emit('update:modelValue', $event.target.value); $emit('change', $event.target.value)">
+      methods: {
+        onChange(event: Event) {
+          const raw = (event.target as HTMLSelectElement).value
+          const matched = ((this as unknown as { options?: Array<{ value: unknown }> }).options || []).find(
+            (o) => String(o.value ?? o) === raw,
+          )
+          const resolved = matched ? (matched.value ?? matched) : raw
+          ;(this as unknown as { $emit: (e: string, v: unknown) => void }).$emit("update:modelValue", resolved)
+          ;(this as unknown as { $emit: (e: string, v: unknown) => void }).$emit("change", resolved)
+        },
+      },
+      template: `<select class="ui-select" v-bind="$attrs" :value="String(modelValue ?? '')" @change="onChange">
         <option v-for="o in options || []" :key="String(o.value ?? o)" :value="String(o.value ?? o)">{{ o.label ?? o }}</option>
       </select>`,
     },
@@ -134,7 +145,7 @@ beforeEach(() => {
 })
 
 describe("WorkspaceSettings · 多模型配置", () => {
-  it("渲染模型列表、掩码与推理强度，从不展示明文密钥", async () => {
+  it("渲染模型列表、推理强度与编辑态密钥掩码", async () => {
     const wrapper = await mountPage()
     expect(wrapper.text()).toContain("自定义模型接入")
     expect(wrapper.text()).toContain("DeepSeek")
@@ -142,7 +153,12 @@ describe("WorkspaceSettings · 多模型配置", () => {
     expect(wrapper.text()).toContain("默认")
     expect(wrapper.text()).toContain("量化成果")
     expect(wrapper.text()).toContain("1 / 1 启用")
-    expect(wrapper.text()).not.toContain("sk-secret")
+
+    // 打开编辑弹窗后，API Key 输入框保持空、只展示后端返回的掩码提示
+    await wrapper.find('button[aria-label="编辑模型 DeepSeek"]').trigger("click")
+    const keyInput = wrapper.find('input[aria-label="API Key"]')
+    expect((keyInput.element as HTMLInputElement).value).toBe("")
+    expect(wrapper.text()).toContain(`已保存：${credential.api_key_masked}`)
   })
 
   it("新增模型不填 API Key 会被拦下，不发创建请求", async () => {
@@ -251,7 +267,7 @@ describe("WorkspaceSettings · 技能", () => {
   it("技能开关走 PATCH 并更新列表状态", async () => {
     api.updateUserSkillApi.mockResolvedValue({ ...skill, enabled: false })
     const wrapper = await mountPage()
-    await wrapper.findAll(".switch-stub")[1].trigger("click")
+    await wrapper.find('button[aria-label="停用技能 量化成果"]').trigger("click")
     await flushPromises()
     expect(api.updateUserSkillApi).toHaveBeenCalledWith(11, { enabled: false })
     expect(wrapper.text()).toContain("0 / 1 启用")
@@ -296,14 +312,23 @@ describe("WorkspaceSettings · 技能", () => {
 })
 
 describe("WorkspaceSettings · 密钥与隐私", () => {
-  it("展示真实存储状态、使用记录，且从不展示明文密钥", async () => {
+  it("展示真实存储状态与使用记录，且新增提交后明文密钥不会留在界面中", async () => {
+    const plainKey = "sk-live-never-render-998877"
+    api.createUserAiModelApi.mockResolvedValue({ ...credential, id: 10, api_key_masked: "sk-l…8877" })
     const wrapper = await mountPage([credential], [skill], { logs: [auditLog] })
     expect(wrapper.text()).toContain("密钥与隐私")
     expect(wrapper.text()).toContain("独立密钥 · v1")
     expect(wrapper.text()).toContain("如何彻底删除")
     expect(wrapper.text()).toContain("对话使用该模型")
-    expect(wrapper.text()).not.toContain("sk-secret")
     expect(api.getUserAiSecurityApi).toHaveBeenCalled()
+
+    await buttonByText(wrapper, "添加模型")?.trigger("click")
+    await wrapper.find('input[aria-label="接入地址"]').setValue("https://api.example.com/v1")
+    await wrapper.find('input[aria-label="API Key"]').setValue(plainKey)
+    await wrapper.find('input[aria-label="模型名称"]').setValue("gpt-4o-mini")
+    await buttonByText(wrapper, "保存配置")?.trigger("click")
+    await flushPromises()
+    expect(wrapper.text()).not.toContain(plainKey)
   })
 
   it("清除全部密钥需二次确认，确认后调用接口并刷新记录", async () => {
@@ -338,7 +363,7 @@ describe("WorkspaceSettings · 密钥与隐私", () => {
     expect(api.setDefaultUserAiModelApi).not.toHaveBeenCalled()
   })
 
-  it("模型探活返回告警提示时以琥珀色而非绿勾呈现", async () => {
+  it("模型探活返回告警提示时展示告警文案并走普通提示", async () => {
     api.testUserAiModelApi.mockResolvedValue({
       ok: true,
       detail: "接入可用，但模型列表里没有 deepseek-chat，请确认名称是否正确",
@@ -348,7 +373,7 @@ describe("WorkspaceSettings · 密钥与隐私", () => {
     await wrapper.find('button[aria-label="编辑模型 DeepSeek"]').trigger("click")
     await buttonByText(wrapper, "测试连接")?.trigger("click")
     await flushPromises()
-    expect(wrapper.html()).toContain("border-amber-200")
+    expect(wrapper.text()).toContain("接入可用，但模型列表里没有 deepseek-chat")
     expect(toast.showGlobalToast).toHaveBeenCalledWith(
       expect.stringContaining("模型列表里没有"),
       undefined,

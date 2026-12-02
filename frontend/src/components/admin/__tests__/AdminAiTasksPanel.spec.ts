@@ -2,12 +2,26 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { flushPromises, mount } from "@vue/test-utils"
 
 import AdminAiTasksPanel from "@/components/admin/AdminAiTasksPanel.vue"
-import { getAdminAiConfigsApi, getAdminAiTasksApi, type AdminAiTask } from "@/api/admin"
+import { getAdminAiConfigsApi, getAdminAiTasksApi, type AdminAiConfig, type AdminAiTask } from "@/api/admin"
 
 vi.mock("@/api/admin", () => ({
   getAdminAiTasksApi: vi.fn(),
   getAdminAiConfigsApi: vi.fn(),
 }))
+
+const AI_CONFIGS: AdminAiConfig[] = [
+  {
+    id: 1,
+    name: "Claude Sonnet 4.5",
+    model_ref: "claude-sonnet-4-5",
+    context_messages: 12,
+    is_chat_selectable: true,
+    sort_order: 1,
+    is_active: true,
+    create_time: "2026-11-16T09:00:00Z",
+    update_time: "2026-11-16T09:00:00Z",
+  },
+]
 
 const TASKS: AdminAiTask[] = [
   {
@@ -32,6 +46,8 @@ const TASKS: AdminAiTask[] = [
     username: "bob",
     task_type: "section_optimize",
     status: "failed",
+    model_name: "deepseek-chat",
+    model_raw_name: "deepseek-chat",
     points_used: 0,
     tokens_used: 0,
     error_message: "上游 502",
@@ -48,6 +64,14 @@ function cloneTasks(): AdminAiTask[] {
 function lastParams(): Record<string, unknown> | undefined {
   const calls = vi.mocked(getAdminAiTasksApi).mock.calls
   return calls.length ? calls[calls.length - 1][0] : undefined
+}
+
+function findSelectByPlaceholder(wrapper: ReturnType<typeof mount>, placeholder: string) {
+  const found = wrapper
+    .findAllComponents({ name: "Select" })
+    .find((node) => node.props("placeholder") === placeholder)
+  expect(found, `missing Select with placeholder "${placeholder}"`).toBeDefined()
+  return found!
 }
 
 async function mountPanel() {
@@ -68,10 +92,12 @@ async function mountPanel() {
 
 describe("AdminAiTasksPanel", () => {
   beforeEach(() => {
-    vi.mocked(getAdminAiTasksApi).mockReset().mockResolvedValue({ items: cloneTasks(), total: 2, page: 1, page_size: 10 } as never)
-    vi.mocked(getAdminAiConfigsApi).mockReset().mockResolvedValue([
-      { name: "Claude Sonnet 4.5", model_ref: "claude-sonnet-4-5" },
-    ] as never)
+    vi.mocked(getAdminAiTasksApi)
+      .mockReset()
+      .mockResolvedValue({ items: cloneTasks(), total: 2, page: 1, page_size: 10 })
+    vi.mocked(getAdminAiConfigsApi)
+      .mockReset()
+      .mockResolvedValue(AI_CONFIGS.map((item) => ({ ...item })))
   })
 
   it("挂载即拉第一页并渲染任务行", async () => {
@@ -98,36 +124,50 @@ describe("AdminAiTasksPanel", () => {
 
   it("上限模型名与原始模型名分两行，相同时不重复显示", async () => {
     const wrapper = await mountPanel()
+    const rows = wrapper.findAll("tbody tr")
 
-    expect(wrapper.text()).toContain("claude-sonnet-4-5-20250929")
+    // 第一行展示名与原始名不同：同时显示两行
+    expect(rows[0].text()).toContain("Claude Sonnet 4.5")
+    expect(rows[0].text()).toContain("claude-sonnet-4-5-20250929")
+    // 第二行展示名与原始名相同：只显示一次，不重复输出
+    expect(rows[1].text().match(/deepseek-chat/g)).toHaveLength(1)
   })
 
-  it("切状态只传 status 并回到第 1 页", async () => {
+  it("切到全部视图后切换状态筛选会传 status 并回到第 1 页", async () => {
     const wrapper = await mountPanel()
-    const select = wrapper.findAllComponents({ name: "Select" })[0]
-    select.vm.$emit("update:modelValue", "failed")
-    select.vm.$emit("change", "failed")
+    // 默认在失败视图，状态下拉不渲染；切到全部视图后状态下拉才出现
+    expect(wrapper.findAllComponents({ name: "Select" }).some((n) => n.props("placeholder") === "全部状态")).toBe(false)
+
+    const allTab = wrapper.findAll("button").find((btn) => btn.text().trim() === "全部")
+    expect(allTab).toBeDefined()
+    await allTab!.trigger("click")
     await flushPromises()
 
-    expect(lastParams()).toMatchObject({ page: 1, status: "failed" })
+    const statusSelect = findSelectByPlaceholder(wrapper, "全部状态")
+    statusSelect.vm.$emit("update:modelValue", "success")
+    statusSelect.vm.$emit("change", "success")
+    await flushPromises()
+
+    expect(lastParams()).toMatchObject({ page: 1, status: "success" })
   })
 
   it("功能与模型筛选取值来自各自的下拉", async () => {
     const wrapper = await mountPanel()
-    const selects = wrapper.findAllComponents({ name: "Select" })
+    const typeSelect = findSelectByPlaceholder(wrapper, "全部功能")
+    const modelSelect = findSelectByPlaceholder(wrapper, "全部模型")
 
-    selects[1].vm.$emit("update:modelValue", "ai_chat")
-    selects[1].vm.$emit("change", "ai_chat")
+    typeSelect.vm.$emit("update:modelValue", "ai_chat")
+    typeSelect.vm.$emit("change", "ai_chat")
     await flushPromises()
     expect(lastParams()).toMatchObject({ task_type: "ai_chat" })
 
     // 模型选项由 useAdminModelFilter 拼出，包含已配置模型与「其他模型」哨兵。
-    const modelValues = (selects[2].props("options") as { value: string }[]).map((item) => item.value)
+    const modelValues = (modelSelect.props("options") as { value: string }[]).map((item) => item.value)
     expect(modelValues).toContain("claude-sonnet-4-5")
     expect(modelValues).toContain("__other__")
 
-    selects[2].vm.$emit("update:modelValue", "__other__")
-    selects[2].vm.$emit("change", "__other__")
+    modelSelect.vm.$emit("update:modelValue", "__other__")
+    modelSelect.vm.$emit("change", "__other__")
     await flushPromises()
     expect(lastParams()).toMatchObject({ model: "__other__" })
   })
@@ -138,7 +178,9 @@ describe("AdminAiTasksPanel", () => {
 
     expect(wrapper.text()).toContain("对话 · 润色")
     expect(wrapper.text()).not.toContain("模型接口 500")
-    const modelValues = (wrapper.findAllComponents({ name: "Select" })[2].props("options") as { value: string }[]).map((item) => item.value)
+    const modelValues = (findSelectByPlaceholder(wrapper, "全部模型").props("options") as { value: string }[]).map(
+      (item) => item.value,
+    )
     expect(modelValues).toEqual(["", "__other__"])
   })
 

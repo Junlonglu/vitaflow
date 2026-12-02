@@ -24,12 +24,6 @@ function mountCard(overrides: Record<string, unknown> = {}) {
       templateNames: { classic: "经典单栏" },
       ...overrides,
     },
-    global: {
-      stubs: {
-        // 预览是 iframe，组件测试里换成占位，只验交互与文案
-        TemplatePreview: { template: "<div class='preview-stub' />" },
-      },
-    },
   })
 }
 
@@ -49,9 +43,8 @@ describe("ResumeCard", () => {
 
   it("复制与删除按钮会阻止冒泡，只发各自事件", async () => {
     const wrapper = mountCard()
-    const buttons = wrapper.findAll("button")
-    await buttons[0].trigger("click")
-    await buttons[1].trigger("click")
+    await wrapper.find('button[aria-label="复制简历"]').trigger("click")
+    await wrapper.find('button[aria-label="删除简历"]').trigger("click")
     expect(wrapper.emitted("edit")).toBeUndefined()
     expect(wrapper.emitted("duplicate")?.[0]).toEqual([7])
     expect(wrapper.emitted("delete")?.[0]).toEqual([7])
@@ -73,7 +66,13 @@ describe("ResumeCard", () => {
   })
 
   it("标题截断时才渲染悬浮全文", () => {
-    expect(mountCard().find(".absolute.bottom-full").exists()).toBe(false)
-    expect(mountCard({ isTitleTruncated: true }).find(".absolute.bottom-full").exists()).toBe(true)
+    const normal = mountCard()
+    const truncated = mountCard({ isTitleTruncated: true })
+    // 标题容器内：未截断只有 <h2> 一处；截断后额外渲染悬浮气泡节点
+    const normalBox = normal.find("h2").element.parentElement!
+    const truncatedBox = truncated.find("h2").element.parentElement!
+    expect(normalBox.children.length).toBe(1)
+    expect(truncatedBox.children.length).toBe(2)
+    expect(truncatedBox.children[1].textContent?.trim()).toBe("后端工程师简历")
   })
 })

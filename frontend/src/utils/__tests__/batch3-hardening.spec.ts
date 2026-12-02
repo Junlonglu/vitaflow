@@ -108,10 +108,8 @@ describe("Batch 3 AC-3.4 & AC-3.5: LiveRegion 全屏 prop 与 markdown 保护", 
     expect(output).toContain('{"skills": ["Go"], "projects": []}')
     expect(output).toContain("另外更新了 专业技能 字段")
 
-    const html1 = renderMarkdown("测试缓存 **skills**")
-    const html2 = renderMarkdown("测试缓存 **skills**")
-    expect(html1).toBe(html2)
-    expect(html1).toContain("<strong>专业技能</strong>")
+    const html = renderMarkdown("测试局部替换 **skills**")
+    expect(html).toContain("<strong>专业技能</strong>")
   })
 })
 

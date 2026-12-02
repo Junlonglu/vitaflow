@@ -23,7 +23,7 @@ vi.mock("@/stores/resume", () => ({
 
 vi.mock("@/composables/useChatModels", () => ({
   useChatModels: () => ({
-    selectedKey: ref("deepseek/deepseek-flash"),
+    selectedKey: ref("p:1"),
     modelChoices: ref([]),
     supportsImages: ref(true),
     load: vi.fn(),
@@ -99,7 +99,7 @@ describe("WorkspaceHome", () => {
     expect(writeChatHandoff).toHaveBeenCalledWith({
       prompt: "帮我写一份前端简历",
       attachments: [],
-      modelKey: "deepseek/deepseek-flash",
+      modelKey: "p:1",
     })
     expect(routerPush).toHaveBeenCalledWith("/workspace/99")
   })

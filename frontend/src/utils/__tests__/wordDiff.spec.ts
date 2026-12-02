@@ -54,10 +54,13 @@ describe("diffSegments", () => {
   })
 
   it("相邻同类片段合并，不产出碎片", () => {
-    const segments = diffSegments("abc", "abcdef")
-    const types = segments.map((item) => item.type)
-    for (let i = 1; i < types.length; i += 1) {
-      expect(types[i]).not.toBe(types[i - 1])
-    }
+    // 中文逐字分词，替换连续两字会产出多 token 的同类变更，必须合并为整段而非单字碎片
+    const segments = diffSegments("甲乙丙丁", "甲戊己丁")
+    expect(segments).toEqual([
+      { text: "甲", type: "same" },
+      { text: "乙丙", type: "removed" },
+      { text: "戊己", type: "added" },
+      { text: "丁", type: "same" },
+    ])
   })
 })

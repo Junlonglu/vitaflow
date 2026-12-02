@@ -142,16 +142,19 @@ describe("useResumeChatStream cancellation", () => {
 })
 
 describe("isAbortError wiring", () => {
-  it("treats a signal-less request as normal", async () => {
+  it("silently absorbs AbortError thrown from the stream without setting an error banner", async () => {
     mockSendStream((callbacks) => {
-      expect(callbacks?.signal).toBeDefined()
-      return Promise.resolve({ assistant_message: { id: 3, content: "ok" } })
+      expect(callbacks?.signal).toBeInstanceOf(AbortSignal)
+      const err = new Error("aborted")
+      err.name = "AbortError"
+      return Promise.reject(err)
     })
 
     const { stream } = mountStream()
     await stream.send("你好")
 
-    expect(stream.messages.value.length).toBeGreaterThan(0)
+    expect(stream.error.value).toBe("")
+    expect(stream.loading.value).toBe(false)
   })
 })
 
@@ -166,16 +169,19 @@ describe("decide · 应用提案的合并基准", () => {
 
   beforeEach(() => {
     vi.mocked(decideResumeChatChangeApi).mockReset()
-    vi.mocked(decideResumeChatChangeApi).mockResolvedValue({
-      assistant_message: { id: 5, action_status: "applied" },
-    } as any)
+    vi.mocked(decideResumeChatChangeApi).mockImplementation(async (_resumeId, _msgId, action, merged) => ({
+      assistant_message: { id: 5, action_status: action === "apply" ? "applied" : "rejected" },
+      resume_data: action === "apply" ? (merged ?? { basics: { name: "AI 版" } }) : undefined,
+      revision: action === "apply" ? 2 : undefined,
+    }) as any)
   })
 
-  it("主按钮没带数据时，现场把提案合并进当前简历再提交", async () => {
+  it("主按钮没带数据时，现场把提案合并进当前简历再提交并回写快照", async () => {
     const optimized = { basics: { name: "AI 版" } }
     const merged = { basics: { name: "合并版" } }
     const buildMergedResumeData = vi.fn(() => merged)
-    const { stream } = mountStream({ ...createOptions(), buildMergedResumeData })
+    const applyResumeSnapshot = vi.fn(async () => undefined)
+    const { stream } = mountStream({ ...createOptions(), buildMergedResumeData, applyResumeSnapshot })
     stream.messages.value = [pendingMessage(optimized)]
 
     await stream.decide(stream.messages.value[0], "apply")
@@ -183,6 +189,7 @@ describe("decide · 应用提案的合并基准", () => {
     expect(buildMergedResumeData).toHaveBeenCalledWith(optimized)
     // 第 4 个参数就是 merged_resume_data：传了它，后端才不走整包快照
     expect(vi.mocked(decideResumeChatChangeApi).mock.calls[0][3]).toEqual(merged)
+    expect(applyResumeSnapshot).toHaveBeenCalledTimes(1)
   })
 
   it("审阅台显式传入的逐条勾选结果优先，不再二次合并", async () => {

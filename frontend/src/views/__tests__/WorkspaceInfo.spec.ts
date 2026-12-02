@@ -79,11 +79,23 @@ const stubs = {
     template: '<div v-if="open" class="app-dialog"><slot /><slot name="footer" /></div>',
   },
   ConfirmDialog: { props: ["open", "title", "description"], template: '<div v-if="open" class="confirm" />' },
-  Button: { template: "<button v-bind=\"$attrs\" @click=\"$emit('click')\"><slot /></button>" },
-  // 统一 Select 是 radix 组件，测试里用原生 select 顶替，保留 v-model/change 语义。
+  Button: { template: '<button v-bind="$attrs"><slot /></button>' },
+  // 统一 Select 是 radix 组件，测试里用原生 select 顶替，并按 options 还原原始值类型（如 number）。
   Select: {
     props: ["modelValue", "options"],
-    template: `<select class="ui-select" :value="modelValue" @change="$emit('update:modelValue', $event.target.value); $emit('change', $event.target.value)">
+    emits: ["update:modelValue", "change"],
+    methods: {
+      onChange(event: Event) {
+        const raw = (event.target as HTMLSelectElement).value
+        const matched = ((this as unknown as { options?: Array<{ value: unknown }> }).options || []).find(
+          (o) => String(o.value ?? o) === raw,
+        )
+        const resolved = matched ? (matched.value ?? matched) : raw
+        ;(this as unknown as { $emit: (e: string, v: unknown) => void }).$emit("update:modelValue", resolved)
+        ;(this as unknown as { $emit: (e: string, v: unknown) => void }).$emit("change", resolved)
+      },
+    },
+    template: `<select class="ui-select" :value="String(modelValue ?? '')" @change="onChange">
       <option v-for="o in options || []" :key="String(o.value ?? o)" :value="String(o.value ?? o)">{{ o.label ?? o }}</option>
     </select>`,
   },

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { flushPromises, mount } from "@vue/test-utils"
+import type { AdminMetrics, AdminReconciliation } from "@/api/admin"
 import AdminObservabilityPanel from "../AdminObservabilityPanel.vue"
 
 const adminApi = vi.hoisted(() => ({
@@ -11,30 +12,55 @@ const adminApi = vi.hoisted(() => ({
 vi.mock("@/api/admin", () => adminApi)
 vi.mock("@/utils/toast", () => ({ showGlobalToast: vi.fn() }))
 
-function makeMetrics(active = 0) {
+function makePending(total = 0): AdminMetrics["tasks"]["pending"] {
   return {
-    runtime: {
-      db_pool: { size: 10, checkedout: 1, overflow: 0, wait: { p95_ms: 0.2 } },
-      threads: { available: true, borrowed: 1, total: 40, idle: 39 },
-      pdf: { active, waiting: 0, wait: { p95_ms: 0 } },
-    },
-    tasks: {
-      pending: { total: 0, overdue: 0, no_lease: 0, longest_seconds: 0 },
-      turns: { turns: 10, delivered: 10, success_rate: 100 },
-    },
-    maintenance: null,
+    total,
+    buckets: { lt_1m: total, lt_5m: 0, lt_15m: 0, gte_15m: 0 },
+    overdue: 0,
+    no_lease: 0,
+    long_running: 0,
+    longest_seconds: 0,
   }
 }
 
-function makeReconciliation(hours: number, total: number) {
+function makeMetrics(active = 0): AdminMetrics {
+  return {
+    runtime: {
+      db_pool: {
+        status: "ok",
+        size: 10,
+        checkedout: 1,
+        checkedin: 9,
+        wait: { label: "db_pool_wait", samples: 10, count: 10, avg_ms: 0.1, p95_ms: 0.2, max_ms: 0.5 },
+      },
+      threads: { available: true, borrowed: 1, total: 40, idle: 39 },
+      pdf: {
+        active,
+        waiting: 0,
+        wait: { label: "pdf_wait", samples: 0, count: 0, avg_ms: 0, p95_ms: 0, max_ms: 0 },
+      },
+      counters: {},
+    },
+    tasks: {
+      pending: makePending(0),
+      turns: { turns: 10, delivered: 10, failed: 0, success_rate: 100 },
+      window_hours: 24,
+    },
+    maintenance: {},
+  }
+}
+
+function makeReconciliation(hours: number, total: number): AdminReconciliation {
   return {
     healthy: true,
-    window: { hours },
+    window: { hours, since: "2026-12-01T00:00:00Z", until: "2026-12-02T00:00:00Z", limit: 200 },
     unhealthy: {},
     turns: { summary: { total }, rows: [] },
     balance: { mismatched: 0, users: [] },
     missing_billing: { total: 0, items: [] },
     delivered_unbilled: { total: 0, items: [] },
+    ghost_tasks: { total: 0, items: [] },
+    pending_tasks: makePending(0),
   }
 }
 
@@ -44,8 +70,8 @@ describe("AdminObservabilityPanel", () => {
   })
 
   it("emits loading-change while fetching and ignores stale out-of-order responses", async () => {
-    let resolveFirstMetrics!: (v: unknown) => void
-    let resolveFirstRecon!: (v: unknown) => void
+    let resolveFirstMetrics!: (v: AdminMetrics) => void
+    let resolveFirstRecon!: (v: AdminReconciliation) => void
 
     adminApi.getAdminMetricsApi
       .mockImplementationOnce(() => new Promise((r) => { resolveFirstMetrics = r }))

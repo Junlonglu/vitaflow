@@ -116,6 +116,41 @@ function bodyHasText(text: string) {
   return document.body.textContent?.includes(text) === true
 }
 
+function fieldByLabel(labelText: string): HTMLInputElement | HTMLTextAreaElement {
+  const labels = Array.from(document.body.querySelectorAll("label"))
+  const label = labels.find((el) => el.textContent?.trim() === labelText)
+  if (!label) throw new Error(`未找到标签：${labelText}`)
+  const control = label.parentElement?.querySelector("input, textarea") as
+    | HTMLInputElement
+    | HTMLTextAreaElement
+    | null
+  if (!control) throw new Error(`标签「${labelText}」下未找到输入控件`)
+  return control
+}
+
+function fieldByPlaceholder(placeholder: string): HTMLInputElement | HTMLTextAreaElement {
+  const control = document.body.querySelector(
+    `input[placeholder="${placeholder}"], textarea[placeholder="${placeholder}"]`,
+  ) as HTMLInputElement | HTMLTextAreaElement | null
+  if (!control) throw new Error(`未找到 placeholder 为「${placeholder}」的控件`)
+  return control
+}
+
+async function setFieldValue(control: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  control.value = value
+  control.dispatchEvent(new Event("input", { bubbles: true }))
+  control.dispatchEvent(new Event("change", { bubbles: true }))
+  await flushPromises()
+}
+
+async function clickBodyButton(text: string) {
+  const buttons = Array.from(document.body.querySelectorAll("button"))
+  const btn = buttons.find((item) => item.textContent?.trim() === text)
+  if (!btn) throw new Error(`弹窗中未找到按钮：${text}`)
+  btn.click()
+  await flushPromises()
+}
+
 describe("AdminResumeStartersPanel", () => {
   beforeEach(() => {
     document.body.innerHTML = ""
@@ -169,44 +204,47 @@ describe("AdminResumeStartersPanel", () => {
 
   it("新增弹窗默认取首个行业并预置排序", async () => {
     const wrapper = await mountPanel()
-    const buttons = wrapper.findAll("button")
-    const addButton = buttons.find((item) => item.text().includes("新增岗位预设"))
+    const addButton = wrapper.findAll("button").find((item) => item.text().includes("新增岗位预设"))
     await addButton!.trigger("click")
     await flushPromises()
 
     expect(bodyHasText("新增岗位预设")).toBe(true)
-    const form = (wrapper.vm as any).form
-    expect(form.industry_id).toBe("tech")
-    expect(form.industry_name).toBe("技术")
-    expect(form.sort_order).toBe(102) // total(2) + 100
+    expect(fieldByLabel("行业 ID").value).toBe("tech")
+    expect(fieldByLabel("行业名称").value).toBe("技术")
+    expect(fieldByLabel("排序").value).toBe("102") // total(2) + 100
   })
 
   it("编辑回填：模块/技能/JSON 互转，关键字按行拼接", async () => {
     const wrapper = await mountPanel()
-    ;(wrapper.vm as any).openEditor(cloneStarters()[0])
+    const editButtons = wrapper.findAll("tbody button").filter((btn) => btn.text().trim() === "编辑")
+    await editButtons[0].trigger("click")
     await flushPromises()
 
-    const form = (wrapper.vm as any).form
-    expect(form.modules_text).toBe("summary|个人简介\nskills|专业技能\nwork|工作经历\nprojects|项目经历")
-    expect(form.keywords_text).toBe("Vue\nReact\nTypeScript\nCSS\n工程化")
-    expect(form.skills_text).toContain("Vue | 前端, 组件 | 构建界面")
-    expect(form.level_variants_text).toContain('"fresh"')
-    expect(form.work_position).toBe("前端")
-    expect(form.project_name).toBe("中台")
+    expect(fieldByLabel("生成模块").value).toBe("summary|个人简介\nskills|专业技能\nwork|工作经历\nprojects|项目经历")
+    expect(fieldByLabel("岗位关键词").value).toBe("Vue\nReact\nTypeScript\nCSS\n工程化")
+    expect(fieldByLabel("专业技能").value).toContain("Vue | 前端, 组件 | 构建界面")
+    expect(fieldByLabel("经验阶段配置 JSON").value).toContain('"fresh"')
+    expect(fieldByPlaceholder("职位名称").value).toBe("前端")
+    expect(fieldByPlaceholder("项目名称").value).toBe("中台")
   })
 
   it("保存新增：文本拆分/JSON 解析正确，新行插到列表头部", async () => {
+    vi.mocked(createAdminResumeStarterApi).mockResolvedValueOnce({
+      ...STARTERS[0],
+      starter_id: "new",
+      role_title: "测试岗位",
+    } as never)
     const wrapper = await mountPanel()
-    const vm = wrapper.vm as any
-    vm.openCreator()
+    const addButton = wrapper.findAll("button").find((item) => item.text().includes("新增岗位预设"))
+    await addButton!.trigger("click")
     await flushPromises()
-    vm.form.role_title = "测试岗位"
-    vm.form.starter_id = "custom-id"
-    vm.form.keywords_text = "甲, 乙\n丙"
-    vm.form.modules_text = "summary|简介\nskills|技能"
-    vm.form.level_variants_text = '{"junior":{"summary":"初级"}}'
-    await vm.save()
-    await flushPromises()
+
+    await setFieldValue(fieldByLabel("岗位名称"), "测试岗位")
+    await setFieldValue(fieldByLabel("岗位预设 ID"), "custom-id")
+    await setFieldValue(fieldByLabel("岗位关键词"), "甲, 乙\n丙")
+    await setFieldValue(fieldByLabel("生成模块"), "summary|简介\nskills|技能")
+    await setFieldValue(fieldByLabel("经验阶段配置 JSON"), '{"junior":{"summary":"初级"}}')
+    await clickBodyButton("保存")
 
     const payload = vi.mocked(createAdminResumeStarterApi).mock.calls[0][0]
     expect(payload).toMatchObject({ starter_id: "custom-id", role_title: "测试岗位" })
@@ -216,64 +254,70 @@ describe("AdminResumeStartersPanel", () => {
       { key: "skills", title: "技能" },
     ])
     expect(payload.content!.level_variants).toEqual({ junior: { summary: "初级" } })
-    expect((wrapper.vm as any).data.items[0].starter_id).toBe("new")
+    expect(wrapper.findAll("tbody tr")[0].text()).toContain("测试岗位")
     expect(showGlobalToast).toHaveBeenCalledWith("岗位预设已创建")
   })
 
   it("编辑走更新接口并就地改写目标行", async () => {
     const wrapper = await mountPanel()
-    const vm = wrapper.vm as any
-    const item = (vm.data.items as AdminResumeStarter[])[0]
-    vm.openEditor(item)
+    const editButtons = wrapper.findAll("tbody button").filter((btn) => btn.text().trim() === "编辑")
+    await editButtons[0].trigger("click")
     await flushPromises()
-    vm.form.role_title = "高级前端"
+
+    await setFieldValue(fieldByLabel("岗位名称"), "高级前端")
     // 接口回显被改字段，面板会把它并回原行。
     vi.mocked(updateAdminResumeStarterApi).mockResolvedValueOnce({ ...STARTERS[0], role_title: "高级前端" } as never)
-    await vm.save()
-    await flushPromises()
+    await clickBodyButton("保存")
 
     expect(vi.mocked(updateAdminResumeStarterApi).mock.calls[0][0]).toBe("frontend")
     expect(vi.mocked(createAdminResumeStarterApi).mock.calls.length).toBe(0)
-    expect(item.role_title).toBe("高级前端")
+    expect(wrapper.findAll("tbody tr")[0].text()).toContain("高级前端")
     expect(showGlobalToast).toHaveBeenCalledWith("岗位预设已保存")
   })
 
   it("保存失败时弹窗保持打开且不改列表", async () => {
     vi.mocked(createAdminResumeStarterApi).mockRejectedValueOnce(new Error("网络中断"))
     const wrapper = await mountPanel()
-    const vm = wrapper.vm as any
-    vm.openCreator()
+    const addButton = wrapper.findAll("button").find((item) => item.text().includes("新增岗位预设"))
+    await addButton!.trigger("click")
     await flushPromises()
-    await vm.save()
-    await flushPromises()
+    await clickBodyButton("保存")
 
-    expect((wrapper.vm as any).showEditor).toBe(true)
-    expect((wrapper.vm as any).data.items.length).toBe(2)
+    expect(bodyHasText("新增岗位预设")).toBe(true)
+    expect(wrapper.findAll("tbody tr")).toHaveLength(2)
     expect(showGlobalToast).toHaveBeenCalledWith("网络中断", "error")
   })
 
   it("经验阶段 JSON 非对象时抛错且不落库", async () => {
     const wrapper = await mountPanel()
-    const vm = wrapper.vm as any
-    vm.openCreator()
+    const addButton = wrapper.findAll("button").find((item) => item.text().includes("新增岗位预设"))
+    await addButton!.trigger("click")
     await flushPromises()
-    vm.form.level_variants_text = "[1,2,3]"
-    await vm.save()
-    await flushPromises()
+    await setFieldValue(fieldByLabel("经验阶段配置 JSON"), "[1,2,3]")
+    await clickBodyButton("保存")
 
     expect(vi.mocked(createAdminResumeStarterApi).mock.calls.length).toBe(0)
+    expect(showGlobalToast).toHaveBeenCalledWith(expect.any(String), "error")
   })
 
   it("删除确认后从列表移除并提示", async () => {
     const wrapper = await mountPanel()
-    const vm = wrapper.vm as any
-    vm.requestDelete((vm.data.items as AdminResumeStarter[])[0])
-    await vm.executeDelete()
+    const deleteButtons = wrapper.findAll("tbody button").filter((btn) => btn.text().trim() === "删除")
+    await deleteButtons[0].trigger("click")
+    await flushPromises()
+
+    expect(bodyHasText("确认删除岗位预设？")).toBe(true)
+    // ConfirmDialog 默认确认按钮文案为「删除」，它在 teleport 到 body 末尾的弹窗内
+    const confirmButtons = Array.from(document.body.querySelectorAll("button")).filter(
+      (item) => item.textContent?.trim() === "删除",
+    )
+    expect(confirmButtons.length).toBeGreaterThan(0)
+    confirmButtons[confirmButtons.length - 1].click()
     await flushPromises()
 
     expect(vi.mocked(deleteAdminResumeStarterApi).mock.calls[0][0]).toBe("frontend")
-    expect((wrapper.vm as any).data.items.length).toBe(1)
-    expect((wrapper.vm as any).data.total).toBe(1)
+    expect(wrapper.findAll("tbody tr")).toHaveLength(1)
+    expect(wrapper.text()).not.toContain("前端工程师")
     expect(showGlobalToast).toHaveBeenCalledWith("岗位预设已删除")
   })
 

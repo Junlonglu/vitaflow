@@ -78,11 +78,22 @@ def test_pdf_queue_counts_waiting_then_running_then_idle():
 
 def test_pdf_counters_never_go_negative():
     """多减一次（异常路径重复收尾）不能把队列深度做成 -1。"""
-    metrics.pdf_render_finished()
-    metrics.pdf_render_started()
-    snapshot = metrics.pdf_snapshot()
-    assert snapshot["active"] >= 0
-    assert snapshot["waiting"] >= 0
+    before = metrics.pdf_snapshot()
+    started = False
+    try:
+        metrics.pdf_render_finished()
+        after_finish = metrics.pdf_snapshot()
+        assert after_finish["active"] == max(0, before["active"] - 1)
+        assert after_finish["active"] >= 0
+
+        metrics.pdf_render_started()
+        started = True
+        after_start = metrics.pdf_snapshot()
+        assert after_start["waiting"] == max(0, before["waiting"] - 1)
+        assert after_start["waiting"] >= 0
+    finally:
+        if started:
+            metrics.pdf_render_finished()
 
 
 def test_measured_pool_records_checkout_wait(tmp_path):

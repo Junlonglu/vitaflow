@@ -139,7 +139,7 @@ class FragmentServiceTest(unittest.TestCase):
             self.db, 1, "project", {"name": "VitaFlow", "role": "全栈"}, tags=["简历", "AI"]
         )
         self.assertTrue(created)
-        self.assertEqual(row.kind_label if hasattr(row, "kind_label") else "项目经历", "项目经历")
+        self.assertEqual(row.kind, "project")
         svc.create_fragment(self.db, 1, "award", {"name": "一等奖"})
         svc.create_fragment(self.db, 2, "project", {"name": "别人的项目"})
 

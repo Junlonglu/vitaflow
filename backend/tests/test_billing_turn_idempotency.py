@@ -386,9 +386,26 @@ class TestGrantAllIdempotency:
 
         def fake_apply(db_arg, user, feature_type, delta, description, **_kwargs):
             applied.append(int(user.id))
+            db_arg.add(
+                FlowPointTransaction(
+                    id=len(applied),
+                    user_id=user.id,
+                    feature_type=feature_type,
+                    points_delta=delta,
+                    balance_after=delta,
+                    description=description,
+                )
+            )
 
         with patch.object(points_module, "add_point_transaction", side_effect=fake_apply):
-            grant_all_users_flow_points(UserPointsGrantAll(points=Decimal("10"), request_id="req-a"), db)
-            grant_all_users_flow_points(UserPointsGrantAll(points=Decimal("10"), request_id="req-b"), db)
+            first = grant_all_users_flow_points(UserPointsGrantAll(points=Decimal("10"), request_id="req-a"), db)
+            second = grant_all_users_flow_points(UserPointsGrantAll(points=Decimal("10"), request_id="req-b"), db)
 
         assert applied == [1, 2, 3, 1, 2, 3]
+        assert first["data"]["batch_no"] != second["data"]["batch_no"]
+        assert first["data"]["count"] == 3
+        assert second["data"]["count"] == 3
+        rows = db.scalars(
+            select(FlowPointTransaction).where(FlowPointTransaction.feature_type == "admin_grant_all")
+        ).all()
+        assert len(rows) == 6

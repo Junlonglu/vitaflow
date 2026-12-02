@@ -24,6 +24,7 @@ from fastapi.responses import StreamingResponse
 
 from app.api.files import router as files_router
 from app.core import contracts
+from app.core.database import get_db
 from app.core.exceptions import register_exception_handlers
 from app.core.security import create_access_token
 from app.core.signed_url import signed_query, verify_signature
@@ -37,6 +38,7 @@ def _client():
     app = FastAPI()
     register_exception_handlers(app)
     app.include_router(files_router, prefix="/api")
+    app.dependency_overrides[get_db] = lambda: None
     return TestClient(app)
 
 
@@ -47,13 +49,14 @@ def _stream(*_args, **_kwargs):
 class SignedUrlTest(unittest.TestCase):
     def setUp(self):
         self.client = _client()
+        self.valid_jwt = create_access_token(7, token_version=0)
+        valid_tokens = {"good", self.valid_jwt}
         self._patches = [
             patch.object(storage_service, "stream_uploaded_file", _stream),
             patch("app.api.files.stream_uploaded_file", _stream),
-            patch("app.core.security._token_claims", lambda token: (7, 0) if token == "good" else None),
-            patch("app.api.files.user_from_token", lambda db, token: SimpleNamespace(id=7) if token == "good" else None),
+            patch("app.core.security._token_claims", lambda token: (7, 0) if token in valid_tokens else None),
+            patch("app.api.files.user_from_token", lambda db, token: SimpleNamespace(id=7) if token in valid_tokens else None),
             patch("app.api.files.owned_object_names", lambda db, user_id, names: set(names)),
-            patch("app.api.files.get_db", lambda: None),
         ]
         for item in self._patches:
             item.start()
@@ -89,9 +92,13 @@ class SignedUrlTest(unittest.TestCase):
 
     def test_jwt_in_query_is_no_longer_accepted(self):
         """RF-025 的正题：`?token=` 必须失效，否则只是换了个地方放 JWT。"""
-        token = create_access_token(7, token_version=0)
-        resp = self._get(f"?token={token}")
-        self.assertEqual(resp.status_code, 404)
+        # 同一枚令牌放 Bearer 头能过，但放进 ?token= 必须被拒绝。
+        self.assertEqual(
+            self._get(headers={"Authorization": f"Bearer {self.valid_jwt}"}).status_code,
+            200,
+        )
+        self.assertEqual(self._get(f"?token={self.valid_jwt}").status_code, 404)
+        self.assertEqual(self._get("?token=good").status_code, 404)
 
     def test_bearer_header_still_works_for_api_clients(self):
         resp = self._get(headers={"Authorization": "Bearer good"})

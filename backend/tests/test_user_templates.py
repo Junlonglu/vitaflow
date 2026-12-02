@@ -98,9 +98,15 @@ class BuiltinTemplateSyncTest(unittest.TestCase):
     def test_hidden_templates_are_filtered_out(self):
         db = _SyncDb()
         with patch.object(template_service, "render_resume_html", return_value="<div/>"):
-            rows = template_service.ordered_template_records(db, include_hidden=False)
-        self.assertEqual(len(rows), 12)
-        for row in rows:
+            template_service.ordered_template_records(db, include_hidden=True)
+            hidden_key = db.rows[0].template_id
+            db.rows[0].is_visible = 0
+            visible_rows = template_service.ordered_template_records(db, include_hidden=False)
+            all_rows = template_service.ordered_template_records(db, include_hidden=True)
+        self.assertEqual(len(all_rows), 12)
+        self.assertEqual(len(visible_rows), 11)
+        self.assertNotIn(hidden_key, {row["template_id"] for row in visible_rows})
+        for row in visible_rows:
             self.assertTrue(row["is_visible"])
 
 

@@ -11,15 +11,17 @@ from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from app.api import resumes as resumes_module
 from app.api.resumes import router as resumes_router
 from app.core.database import get_db
 from app.core.exceptions import AppException, register_exception_handlers
 from app.core.security import get_current_user
-from app.models.ai_chat import AiChatMessage
-from app.models.resume import ResumeVersion
+from app.models.ai_chat import AiChatMessage, AiChatSession
+from app.models.resume import Resume, ResumeVersion
 from app.services.ai_chat_service import resolve_chat_change
+from tests.sqlite_support import make_sqlite_session
 
 
 def _message_stub(**overrides):
@@ -44,102 +46,107 @@ def _message_stub(**overrides):
 
 
 class _DbStub:
+    """只供 PreviewPendingMessageTest 使用的只读消息桩。"""
+
     def __init__(self, message):
         self._message = message
-        self.added = []
-        self.resume = None
 
     def get(self, model, pk):
-        return self._message if model is AiChatMessage else self.resume
-
-    def add(self, obj):
-        self.added.append(obj)
-
-    def commit(self):
-        pass
-
-    def refresh(self, obj):
-        pass
-
-    def flush(self):
-        pass
-
-    def scalars(self, _stmt):
-        # 版本快照去重要查「最新一版」；stub 里没有历史版本。
-        return SimpleNamespace(first=lambda: None)
-
-    def scalar(self, _stmt):
-        # 「有没有更新的 pending 提案」这类聚合查询：stub 里没有，返回 None。
-        return None
-
-    def execute(self, statement):
-        """把 Core UPDATE 的 SET 落到对应的假对象上——真库里这一步由数据库完成。"""
-        table = getattr(getattr(statement, "table", None), "name", "")
-        target = self._message if table == "ai_chat_messages" else self.resume
-        for raw_key, value in dict(getattr(statement, "_values", {})).items():
-            # SQLAlchemy 2.0 的 _values 以 Column 对象为键，不是列名字符串。
-            key = getattr(raw_key, "key", raw_key)
-            # 值被包在 BindParameter 里；revision 是 `revision + 1` 表达式，没有 .value。
-            value = getattr(value, "value", value)
-            if key == "revision":
-                setattr(target, key, int(getattr(target, "revision", 0) or 0) + 1)
-            else:
-                setattr(target, key, value)
-        return SimpleNamespace(rowcount=1)
-
-    def expire(self, obj, attrs=None):
-        pass
+        return self._message if model is AiChatMessage else None
 
     def rollback(self):
         pass
-
-
-def _resume_stub(resume_data=None):
-    return SimpleNamespace(
-        id=3,
-        user_id=7,
-        language="zh-CN",
-        resume_data=resume_data if resume_data is not None else {"basics": {"name": "旧名"}},
-        template_config={},
-        update_by=None,
-        revision=0,
-    )
 
 
 class ResolveChatChangeMergedTest(unittest.TestCase):
     def setUp(self):
         self.user = SimpleNamespace(id=7)
 
-    def _run(self, message, resume, merged=None, action="apply", expect_revision=None):
-        db = _DbStub(message)
-        db.resume = resume
-        out, resume_data = resolve_chat_change(
+    def _run(
+        self,
+        *,
+        resume_data=None,
+        optimized=None,
+        merged=None,
+        action="apply",
+        expect_revision=None,
+        extra_pending_id: int | None = None,
+    ):
+        engine, db = make_sqlite_session(
+            Resume.__table__,
+            AiChatSession.__table__,
+            AiChatMessage.__table__,
+            ResumeVersion.__table__,
+            auto_id_models=(ResumeVersion,),
+        )
+        self.addCleanup(engine.dispose)
+        self.addCleanup(db.close)
+        resume = Resume(
+            id=3,
+            user_id=7,
+            title="测试简历",
+            language="zh-CN",
+            resume_data=resume_data if resume_data is not None else {"basics": {"name": "旧名"}},
+            template_config={},
+            revision=0,
+        )
+        session = AiChatSession(id=11, user_id=7, resume_id=3, title="会话")
+        message = AiChatMessage(
+            id=5,
+            session_id=11,
+            user_id=7,
+            resume_id=3,
+            role="assistant",
+            content="已准备好修改方案",
+            suggestions=[],
+            optimized_resume_data=optimized if optimized is not None else {"basics": {"name": "快照名"}},
+            action_status="pending",
+        )
+        db.add_all([resume, session, message])
+        if extra_pending_id is not None:
+            db.add(
+                AiChatMessage(
+                    id=extra_pending_id,
+                    session_id=11,
+                    user_id=7,
+                    resume_id=3,
+                    role="assistant",
+                    content="另一条旧提案",
+                    suggestions=[],
+                    optimized_resume_data={"basics": {"name": "旧提案名"}},
+                    action_status="pending",
+                )
+            )
+        db.commit()
+
+        out, out_resume_data = resolve_chat_change(
             db, self.user, resume, message.id, action, merged, expect_revision=expect_revision
         )
-        return db, out, resume_data
+        db.refresh(resume)
+        return db, resume, out, out_resume_data
 
     def test_apply_with_merged_persists_merged_data(self):
-        message = _message_stub()
-        resume = _resume_stub()
-        db, out, resume_data = self._run(message, resume, merged={"basics": {"name": "合并名"}})
+        db, resume, out, resume_data = self._run(
+            merged={"basics": {"name": "合并名"}}, extra_pending_id=4
+        )
         self.assertEqual(out.action_status, "applied")
         self.assertEqual(resume.resume_data["basics"]["name"], "合并名")
         self.assertEqual(resume_data["basics"]["name"], "合并名")
-        versions = [item for item in db.added if isinstance(item, ResumeVersion)]
+        self.assertEqual(resume.revision, 1)
+        versions = db.scalars(select(ResumeVersion).where(ResumeVersion.resume_id == 3)).all()
         self.assertEqual(len(versions), 1)
+        # 同会话其他待确认提案必须被真实 SQL 标为 superseded，当前提案保持 applied
+        self.assertEqual(db.get(AiChatMessage, 4).action_status, "superseded")
+        self.assertEqual(db.get(AiChatMessage, 5).action_status, "applied")
 
     def test_apply_without_merged_falls_back_to_snapshot(self):
-        message = _message_stub()
-        resume = _resume_stub()
-        db, out, resume_data = self._run(message, resume)
+        _, resume, out, _ = self._run()
         self.assertEqual(out.action_status, "applied")
         self.assertEqual(resume.resume_data["basics"]["name"], "快照名")
 
     def test_apply_with_invalid_merged_raises(self):
-        message = _message_stub()
-        resume = _resume_stub()
         with self.assertRaises(AppException):
-            self._run(message, resume, merged={})
+            self._run(merged={})
 
     def test_merged_translation_titles_survive_normalization(self):
         # 翻译提案：简历 language 仍是 zh-CN，但 merged 的标题已是英文默认名——
@@ -147,23 +154,34 @@ class ResolveChatChangeMergedTest(unittest.TestCase):
         merged = {
             "basics": {"name": "Zhang San"},
             "summary": {"content": "Three years of backend experience."},
-            "layout": {"section_order": ["basics", "summary"], "hidden_sections": [], "section_titles": {"basics": "Basic Information", "summary": "Summary"}},
+            "layout": {
+                "section_order": ["basics", "summary"],
+                "hidden_sections": [],
+                "section_titles": {"basics": "Basic Information", "summary": "Summary"},
+            },
         }
-        message = _message_stub(optimized_resume_data=merged)
-        resume = _resume_stub({"basics": {"name": "张三"}, "summary": {"content": "三年后端经验。"}, "layout": {"section_order": ["basics", "summary"], "hidden_sections": [], "section_titles": {"basics": "基本信息", "summary": "个人简介"}}})
-        db, out, resume_data = self._run(message, resume, merged=merged)
+        initial = {
+            "basics": {"name": "张三"},
+            "summary": {"content": "三年后端经验。"},
+            "layout": {
+                "section_order": ["basics", "summary"],
+                "hidden_sections": [],
+                "section_titles": {"basics": "基本信息", "summary": "个人简介"},
+            },
+        }
+        _, resume, out, _ = self._run(resume_data=initial, optimized=merged, merged=merged)
         self.assertEqual(out.action_status, "applied")
         self.assertEqual(resume.resume_data["layout"]["section_titles"]["basics"], "Basic Information")
         self.assertEqual(resume.resume_data["layout"]["section_titles"]["summary"], "Summary")
 
     def test_reject_flips_status_without_resume_change(self):
-        message = _message_stub()
-        resume = _resume_stub()
-        db, out, resume_data = self._run(message, resume, merged={"basics": {"name": "合并名"}}, action="reject")
+        db, resume, out, resume_data = self._run(
+            merged={"basics": {"name": "合并名"}}, action="reject"
+        )
         self.assertEqual(out.action_status, "rejected")
         self.assertIsNone(resume_data)
         self.assertEqual(resume.resume_data["basics"]["name"], "旧名")
-        self.assertFalse(any(isinstance(item, ResumeVersion) for item in db.added))
+        self.assertEqual(db.scalars(select(ResumeVersion)).all(), [])
 
 
 def _make_preview_client(message, current_user_id=7):

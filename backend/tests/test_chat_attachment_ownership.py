@@ -17,9 +17,11 @@ from fastapi.testclient import TestClient
 from app.api.files import router as files_router
 from app.core.database import get_db
 from app.core.exceptions import register_exception_handlers
+from app.models.resume import UploadedFile
 from app.services import ai_chat_service
 from app.services.storage import storage_service
 from app.services.storage.storage_service import is_allowed_object_name, is_private_object_name
+from tests.sqlite_support import sqlite_session
 
 
 class _ScalarResult:
@@ -61,11 +63,48 @@ class ObjectNameGuardTest(unittest.TestCase):
         self.assertFalse(is_private_object_name("avatar/7_ab.png"))
 
     def test_owned_lookup_matches_on_user_and_object(self) -> None:
-        db = _DbStub({"ai-chat/mine.png"})
-        owned = storage_service.owned_object_names(db, 7, ["ai-chat/mine.png", "ai-chat/other.png"])
+        with sqlite_session(UploadedFile.__table__) as db:
+            db.add_all(
+                [
+                    UploadedFile(
+                        id=1,
+                        user_id=7,
+                        file_type="ai-chat",
+                        file_name="mine.png",
+                        object_name="ai-chat/mine.png",
+                        file_url="/api/files/ai-chat/mine.png",
+                        content_type="image/png",
+                        file_size=128,
+                    ),
+                    UploadedFile(
+                        id=2,
+                        user_id=99,
+                        file_type="ai-chat",
+                        file_name="other.png",
+                        object_name="ai-chat/other.png",
+                        file_url="/api/files/ai-chat/other.png",
+                        content_type="image/png",
+                        file_size=256,
+                    ),
+                    UploadedFile(
+                        id=3,
+                        user_id=7,
+                        file_type="ai-chat",
+                        file_name="unrequested.png",
+                        object_name="ai-chat/unrequested.png",
+                        file_url="/api/files/ai-chat/unrequested.png",
+                        content_type="image/png",
+                        file_size=64,
+                    ),
+                ]
+            )
+            db.commit()
 
-        self.assertEqual(owned, {"ai-chat/mine.png"}, "只返回数据库确认属于本人的对象")
-        self.assertEqual(db.queries, 1)
+            owned = storage_service.owned_object_names(
+                db, 7, ["ai-chat/mine.png", "ai-chat/other.png"]
+            )
+
+        self.assertEqual(owned, {"ai-chat/mine.png"}, "只返回同时匹配 user_id 和候选列表的对象")
 
     def test_owned_lookup_skips_the_query_for_empty_input(self) -> None:
         db = _DbStub(set())
@@ -109,7 +148,10 @@ class FileProxyAuthTest(unittest.TestCase):
     def _get(self, path: str, owned: set[str], user, headers=None, params=None):
         app = _make_client(owned, user)
         stream = patch("app.api.files.stream_uploaded_file", return_value=_ok_response())
-        user_lookup = patch("app.api.files.user_from_token", return_value=user)
+        user_lookup = patch(
+            "app.api.files.user_from_token",
+            side_effect=lambda _db, token: user if token == "good-token" else None,
+        )
         with stream, user_lookup:
             return TestClient(app).get(path, headers=headers or {}, params=params or {})
 
@@ -118,19 +160,43 @@ class FileProxyAuthTest(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
 
     def test_private_prefix_requires_login(self) -> None:
-        resp = self._get("/api/files/ai-chat/7_ab.png", {"ai-chat/7_ab.png"}, None)
+        resp = self._get("/api/files/ai-chat/7_ab.png", {"ai-chat/7_ab.png"}, SimpleNamespace(id=7))
         self.assertEqual(resp.status_code, 404, "未登录与不存在返回同一状态，避免探测")
 
     def test_private_prefix_rejects_non_owner(self) -> None:
-        resp = self._get("/api/files/ai-chat/7_ab.png", {"ai-chat/other.png"}, SimpleNamespace(id=7))
+        resp = self._get(
+            "/api/files/ai-chat/7_ab.png",
+            {"ai-chat/other.png"},
+            SimpleNamespace(id=7),
+            headers={"Authorization": "Bearer good-token"},
+        )
         self.assertEqual(resp.status_code, 404)
 
-    def test_private_prefix_allows_owner_via_query_token(self) -> None:
-        resp = self._get("/api/files/ai-chat/7_ab.png", {"ai-chat/7_ab.png"}, SimpleNamespace(id=7), params={"token": "t"})
+    def test_private_prefix_allows_owner_via_bearer_header(self) -> None:
+        resp = self._get(
+            "/api/files/ai-chat/7_ab.png",
+            {"ai-chat/7_ab.png"},
+            SimpleNamespace(id=7),
+            headers={"Authorization": "Bearer good-token"},
+        )
         self.assertEqual(resp.status_code, 200)
 
+    def test_private_prefix_rejects_query_token(self) -> None:
+        resp = self._get(
+            "/api/files/ai-chat/7_ab.png",
+            {"ai-chat/7_ab.png"},
+            SimpleNamespace(id=7),
+            params={"token": "good-token"},
+        )
+        self.assertEqual(resp.status_code, 404, "RF-025 禁止通过 query ?token= 传递登录令牌")
+
     def test_unknown_prefix_is_not_proxied(self) -> None:
-        resp = self._get("/api/files/secret/7_ab.png", {"secret/7_ab.png"}, SimpleNamespace(id=7), params={"token": "t"})
+        resp = self._get(
+            "/api/files/secret/7_ab.png",
+            {"secret/7_ab.png"},
+            SimpleNamespace(id=7),
+            headers={"Authorization": "Bearer good-token"},
+        )
         self.assertEqual(resp.status_code, 404)
 
 

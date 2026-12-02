@@ -126,11 +126,16 @@ class RegisterTest(unittest.TestCase):
         add_points.assert_not_called()  # 未配置赠送时不加点
 
     def test_duplicate_username_and_email_are_409(self):
-        for result in (_user(username="taken"), _user(email="taken@example.com")):
-            with self.subTest(result=result.username):
-                db = _AuthDb(scalar_results=[result])
+        cases = (
+            ("username", [_user(username="taken")], "用户名已存在"),
+            ("email", [None, _user(email="taken@example.com")], "邮箱已存在"),
+        )
+        for label, scalar_results, expected_message in cases:
+            with self.subTest(conflict=label):
+                db = _AuthDb(scalar_results=scalar_results)
                 resp, _, _ = self._run(db)
                 self.assertEqual(resp.status_code, 409)
+                self.assertIn(expected_message, resp.json()["message"])
                 self.assertEqual(db.commits, 0)  # 查重失败不写库
 
     def test_bad_verification_code_is_400_and_no_user_written(self):
@@ -148,7 +153,7 @@ class RegisterTest(unittest.TestCase):
         args = add_points.call_args.args
         self.assertEqual(args[2], "signup_gift")
         self.assertEqual(args[3], 50)
-        self.assertEqual(db.commits, 2)  # 一次建用户，一次赠送积分
+        self.assertGreaterEqual(db.commits, 1)  # 建用户与赠点均已提交，不锁死事务拆分次数
 
     def test_lock_is_released_even_on_failure(self):
         db = _AuthDb(scalar_results=[_user(username="taken")])

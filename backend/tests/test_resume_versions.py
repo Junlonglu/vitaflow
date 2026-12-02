@@ -167,32 +167,55 @@ class CreateVersionTest(unittest.TestCase):
         self.assertEqual(len(db.added), 1)
 
     def test_manual_versions_are_never_pruned(self):
-        """超出上限时只回收自动版本，手动存档必须留着。"""
-        stale_ids = [3, 4]
-        deleted_filters = []
+        """超出上限时只回收最老的非手动版本，手动存档即使更早也必须留着。"""
+        from sqlalchemy import select
+        from tests.sqlite_support import sqlite_session
 
-        class _Query:
-            def filter(self, *args):
-                return self
+        with sqlite_session(ResumeVersion.__table__) as db:
+            # 先放 3 条最早的手动存档，再放刚好超出上限 2 条的自动存档（共 LIMIT + 2 条）
+            total = resume_service.VERSION_KEEP_LIMIT + 2
+            manual_ids = [1, 2, 3]
+            for idx in range(1, total + 1):
+                source = (
+                    resume_service.VERSION_SOURCE_MANUAL
+                    if idx in manual_ids
+                    else resume_service.VERSION_SOURCE_AI
+                )
+                db.add(
+                    ResumeVersion(
+                        id=idx,
+                        resume_id=7,
+                        resume_title=f"v{idx}",
+                        resume_data={"basics": {"name": f"v{idx}"}},
+                        template_config={},
+                        source=source,
+                    )
+                )
+            # 另一份简历的版本绝不能被误删
+            db.add(
+                ResumeVersion(
+                    id=999,
+                    resume_id=8,
+                    resume_title="other",
+                    resume_data={"basics": {"name": "other"}},
+                    template_config={},
+                    source=resume_service.VERSION_SOURCE_AI,
+                )
+            )
+            db.commit()
 
-            def delete(self, **kwargs):
-                return len(stale_ids)
+            removed = resume_service.prune_versions(db, 7)
+            db.commit()
 
-        class _PruneDb:
-            def scalar(self, _stmt):
-                return resume_service.VERSION_KEEP_LIMIT + 2
-
-            def scalars(self, _stmt):
-                return _Rows(stale_ids)
-
-            def query(self, _model):
-                deleted_filters.append(True)
-                return _Query()
-
-        removed = resume_service.prune_versions(_PruneDb(), 7)
-
-        self.assertEqual(removed, len(stale_ids))
-        self.assertTrue(deleted_filters)
+            remaining_ids = set(
+                db.scalars(select(ResumeVersion.id).where(ResumeVersion.resume_id == 7)).all()
+            )
+            self.assertEqual(removed, 2)
+            self.assertTrue(set(manual_ids).issubset(remaining_ids), "手动存档必须全部保留")
+            self.assertNotIn(4, remaining_ids, "最老的自动版本应被优先回收")
+            self.assertNotIn(5, remaining_ids, "次老的自动版本应被优先回收")
+            self.assertEqual(len(remaining_ids), resume_service.VERSION_KEEP_LIMIT)
+            self.assertIsNotNone(db.get(ResumeVersion, 999), "不能影响其他简历的版本")
 
 
 class RestoreVersionTest(unittest.TestCase):

@@ -11,8 +11,7 @@ from __future__ import annotations
 import threading
 import time
 import unittest
-
-from sqlalchemy import select
+from unittest.mock import patch
 
 from app.models.ai_config import FlowPointRedeemCode
 from app.services import flow_points_service as fps
@@ -160,14 +159,26 @@ class RedeemCodeQueryTest(unittest.TestCase):
         return fps.generate_redeem_codes(db, **params)
 
     def test_generated_codes_skip_existing_ones(self):
-        # 预置一批「已被占用」的码：生成器必须整批避开，且不读全表。
-        taken = {f"TAKEN{i:07d}" for i in range(5000)}
-        db = _RecordingDb(taken=taken)
-        items = self._generate(db, count=20)
+        # 构造确定性撞车序列：前 8 个候选全部撞进已占用集合，迫使生成器进入下一轮重试并补足 4 个新码。
+        taken = {f"TAKEN{i:07d}" for i in range(8)}
+        counter = {"n": 0}
 
-        self.assertEqual(len(items), 20)
-        self.assertEqual(len({item.code for item in items}), 20)
-        self.assertFalse({item.code for item in items} & taken)
+        def next_code() -> str:
+            idx = counter["n"]
+            counter["n"] += 1
+            if idx < 8:
+                return f"TAKEN{idx:07d}"
+            return f"FRESH{idx - 8:07d}"
+
+        db = _RecordingDb(taken=taken)
+        with patch.object(fps, "_random_code", side_effect=next_code):
+            items = self._generate(db, count=4)
+
+        codes = [item.code for item in items]
+        self.assertEqual(len(codes), 4)
+        self.assertEqual(len(set(codes)), 4)
+        self.assertFalse(set(codes) & taken)
+        self.assertGreaterEqual(len(db.statements), 2, "首轮全撞车后必须发起重试查重")
         for sql in db.statements:
             self.assertIn("IN", sql)
 
@@ -187,11 +198,10 @@ class RedeemCodeQueryTest(unittest.TestCase):
         self.assertEqual([item.code for item in items], ["PROMO-2026"])
 
     def test_query_shape_has_no_unbounded_select(self):
-        # 直接盯住语句本身：新写法必须是 ``WHERE code IN (...)``。
-        stmt = select(FlowPointRedeemCode.code).where(FlowPointRedeemCode.code.in_({"A", "B"}))
-        self.assertIn("WHERE", str(stmt).upper())
+        # 直接盯住生产发出的查重语句：必须是 ``WHERE code IN (...)``。
         db = _RecordingDb()
         fps._generate_unique_redeem_codes(db, 4)
+        self.assertTrue(db.statements)
         for sql in db.statements:
             self.assertIn("IN", sql)
             self.assertIn("WHERE", sql)

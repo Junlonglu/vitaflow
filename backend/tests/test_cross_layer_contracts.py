@@ -261,12 +261,15 @@ def test_ai_service_port_is_bound_to_loopback():
 
 
 def test_containers_run_as_non_root():
-    """两个镜像都必须有 USER 指令（RF-037）。
+    """镜像的最终运行阶段必须以非 root USER 收尾（RF-037）。
 
     镜像里带 Chromium 与 Tesseract，以 root 运行时一次 RCE 就直接是全机权限。
     """
     for path in ("backend/Dockerfile", "ai-service/Dockerfile", "frontend/Dockerfile"):
         source = _read(path)
-        match = re.search(r"^USER\s+(\S+)", source, flags=re.MULTILINE)
-        assert match, f"{path} 没有 USER 指令，容器会以 root 运行"
-        assert match.group(1) != "root", f"{path} 显式指定了 USER root"
+        stages = re.split(r"(?im)^FROM\s+", source)
+        final_stage = stages[-1] if len(stages) > 1 else source
+        users = re.findall(r"(?im)^USER\s+(\S+)", final_stage)
+        assert users, f"{path} 的最终构建阶段没有 USER 指令，容器会以 root 运行"
+        final_user = users[-1].split(":", 1)[0].lower()
+        assert final_user not in {"root", "0"}, f"{path} 的最终 USER 显式指定了 root（{users[-1]}）"

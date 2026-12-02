@@ -234,13 +234,24 @@ class CustomTokenTest(unittest.TestCase):
         self.assertEqual(svc.normalize_custom_share_token(_Db(None), "cv-2026x"), "cv-2026x")
 
     def test_conflict_with_other_resume_is_409(self):
-        with self.assertRaises(Exception) as ctx:
-            svc.normalize_custom_share_token(_Db(_resume()), "mine-2026")
-        self.assertEqual(ctx.exception.code, 409)
+        from app.models.resume import Resume
+        from tests.sqlite_support import sqlite_session
+
+        with sqlite_session(Resume.__table__) as db:
+            db.add(Resume(id=8, user_id=1, title="已有简历", resume_data={}, template_config={}, share_token="mine-2026"))
+            db.commit()
+            with self.assertRaises(Exception) as ctx:
+                svc.normalize_custom_share_token(db, "mine-2026", resume_id=9)
+            self.assertEqual(ctx.exception.code, 409)
 
     def test_same_resume_may_keep_its_token(self):
-        db = _Db(None)  # 排除自身后查不到冲突
-        self.assertEqual(svc.normalize_custom_share_token(db, "mine-2026", resume_id=8), "mine-2026")
+        from app.models.resume import Resume
+        from tests.sqlite_support import sqlite_session
+
+        with sqlite_session(Resume.__table__) as db:
+            db.add(Resume(id=8, user_id=1, title="已有简历", resume_data={}, template_config={}, share_token="mine-2026"))
+            db.commit()
+            self.assertEqual(svc.normalize_custom_share_token(db, "mine-2026", resume_id=8), "mine-2026")
 
 
 def _make_client(resume):

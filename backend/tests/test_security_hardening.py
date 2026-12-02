@@ -96,11 +96,31 @@ class SecurityHardeningBatch1Tests(unittest.TestCase):
             mock_read.assert_not_called()
             route.abort.assert_called_once()
 
-        # 白名单字体命中本地路径（不再错打对象存储）
-        font_url = "http://127.0.0.1:8000/api/files/font-assets/NotoSansSC-Regular.woff2"
-        path = _local_font_asset_path(font_url)
-        if path is not None:
-            self.assertEqual(path.name, "NotoSansSC-Regular.woff2")
+        # 白名单字体命中本地路径（不再错打对象存储），用临时目录构造真实存在的字体文件确保分支执行
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import PropertyMock
+        from app.services import pdf_export_service
+
+        with TemporaryDirectory() as tmpdir:
+            font_dir = Path(tmpdir) / "app" / "static" / "fonts"
+            font_dir.mkdir(parents=True)
+            expected_font = font_dir / "NotoSansSC-Regular.woff2"
+            expected_font.write_bytes(b"woff2")
+            with patch.object(
+                type(pdf_export_service.settings),
+                "backend_root",
+                new_callable=PropertyMock,
+                return_value=Path(tmpdir),
+            ):
+                font_url = "http://127.0.0.1:8000/api/files/font-assets/NotoSansSC-Regular.woff2"
+                path = _local_font_asset_path(font_url)
+                self.assertIsNotNone(path)
+                self.assertEqual(path.resolve(), expected_font.resolve())
+                # 非白名单字体或穿越路径仍返回 None
+                self.assertIsNone(
+                    _local_font_asset_path("http://127.0.0.1:8000/api/files/font-assets/evil.woff2")
+                )
 
     def test_ac_1_8_url_guard_blocks_alibaba_metadata_file_scheme_and_single_label(self):
         for bad_url in [

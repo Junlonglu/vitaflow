@@ -43,7 +43,7 @@ class _Pipeline:
         return self
 
     def set(self, key, value, ex=None):
-        self.client.store[key] = value
+        self.ops.append(("set", key, value, ex))
         return self
 
     def sadd(self, key, member):
@@ -56,11 +56,16 @@ class _Pipeline:
             if op[0] == "incr":
                 results.append(self.client.incr(op[1]))
             elif op[0] == "expire":
-                self.client.ttl[op[1]] = op[2]
+                self.client._ttl[op[1]] = op[2]
                 results.append(True)
             elif op[0] == "delete":
                 self.client.delete(*op[1])
                 results.append(1)
+            elif op[0] == "set":
+                self.client.store[op[1]] = op[2]
+                if op[3] is not None:
+                    self.client._ttl[op[1]] = op[3]
+                results.append(True)
             elif op[0] == "sadd":
                 self.ops_sadd(op[1], op[2])
                 results.append(1)
@@ -75,7 +80,7 @@ class _FakeRedis:
     def __init__(self):
         self.store = {}
         self.sets = {}
-        self.ttl = {}
+        self._ttl = {}
 
     def get(self, key):
         return self.store.get(key)
@@ -88,7 +93,7 @@ class _FakeRedis:
         for key in keys:
             self.store.pop(key, None)
             self.sets.pop(key, None)
-            self.ttl.pop(key, None)
+            self._ttl.pop(key, None)
 
     def exists(self, key):
         return 1 if key in self.store else 0
@@ -96,8 +101,8 @@ class _FakeRedis:
     def smembers(self, key):
         return set(self.sets.get(key) or ())
 
-    def ttl(self, key):  # pragma: no cover - 仅被提示文案使用
-        return self._ttl.get(key, -1) if hasattr(self, "_ttl") else -1
+    def ttl(self, key):
+        return self._ttl.get(key, -1)
 
     def pipeline(self, transaction=True):
         return _Pipeline(self)
@@ -108,9 +113,13 @@ class VerificationAttemptLimitTest(unittest.TestCase):
         self.client = _FakeRedis()
         self.service = VerificationCodeService(self.client)
         self.email = "user@example.com"
-        # 手动塞一条有效验证码，模拟「已发送」。
+        # 手动写入验证码与索引集合，与真实发送流程保持一致。
         code = "123456"
-        self.client.store[self.service._code_key(self.email, self.service._code_id(self.email, code), "register")] = "1"
+        code_id = self.service._code_id(self.email, code)
+        self.code_key = self.service._code_key(self.email, code_id, "register")
+        self.index_key = self.service._key(self.email, "codes", "register")
+        self.client.store[self.code_key] = "1"
+        self.client.sets[self.index_key] = {code_id}
         self.code = code
 
     def test_wrong_codes_are_cut_off_after_the_limit(self) -> None:
@@ -122,6 +131,8 @@ class VerificationAttemptLimitTest(unittest.TestCase):
         with self.assertRaises(Exception) as ctx:
             self.service.verify_registration_code(self.email, "000000")
         self.assertEqual(ctx.exception.code, 429, "超过上限后不再继续比对，直接作废")
+        self.assertNotIn(self.code_key, self.client.store, "超限后原验证码键必须被真实删除")
+        self.assertNotIn(self.index_key, self.client.sets, "索引集合也应一并清理")
 
         with self.assertRaises(Exception) as ctx:
             self.service.verify_registration_code(self.email, self.code)

@@ -13,112 +13,152 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import pytest
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import sessionmaker
 
 from app.api import resumes as resumes_api
+from app.models.export_record import ExportRecord
+from app.models.resume import Resume
 from app.services import pdf_export_service
 
 
-class _RecordingDb:
-    """只记录「滚回了没有」以及调用顺序。"""
+def _pooled_session(tmp_path: Path):
+    """带真实连接池与 ORM 过期行为的 SQLite Session。
 
-    def __init__(self) -> None:
-        self.events: list[str] = []
-
-    def rollback(self) -> None:
-        self.events.append("rollback")
-
-    def get(self, _model, _pk):
-        return None
-
-    def add(self, obj) -> None:
-        self.events.append("add")
-
-    def commit(self) -> None:
-        self.events.append("commit")
-
-
-def _resume() -> SimpleNamespace:
-    return SimpleNamespace(
-        id=7,
-        user_id=1,
-        resume_data={"basics": {"name": "张三"}},
-        template_id="tech",
-        template_config={},
-        language="zh-CN",
+    与 SimpleNamespace 不同，真实 ORM 对象在 ``db.rollback()`` 后属性会立即过期；
+    若渲染前/中误访问任意 ORM 列，SQLAlchemy 会隐式重新借出连接触发 SELECT，
+    立刻被 ``checked_out`` 与 ``queries`` 抓出。
+    """
+    engine = create_engine(f"sqlite:///{tmp_path / 'render.db'}")
+    for table in (Resume.__table__, ExportRecord.__table__):
+        table.create(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    seed = Session()
+    seed.add(
+        Resume(
+            id=7,
+            user_id=1,
+            title="测试简历",
+            resume_data={"basics": {"name": "张三"}},
+            template_id="tech",
+            template_config={},
+            language="zh-CN",
+        )
     )
+    seed.commit()
+    seed.close()
+
+    state = {"checked_out": 0, "queries": 0}
+
+    @event.listens_for(engine, "checkout")
+    def _on_checkout(*_args):
+        state["checked_out"] += 1
+
+    @event.listens_for(engine, "checkin")
+    def _on_checkin(*_args):
+        state["checked_out"] -= 1
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def _on_sql(*_args):
+        state["queries"] += 1
+
+    db = Session()
+    next_id = {"export": 1}
+
+    @event.listens_for(db, "before_flush")
+    def _assign_export_id(session, _flush_context, _instances):
+        for obj in session.new:
+            if isinstance(obj, ExportRecord) and obj.id is None:
+                obj.id = next_id["export"]
+                next_id["export"] += 1
+
+    return engine, db, state
 
 
 def _user() -> SimpleNamespace:
     return SimpleNamespace(id=1)
 
 
-def test_preview_pdf_rolls_back_before_rendering():
-    db = _RecordingDb()
-    seen: list[list[str]] = []
+def test_preview_pdf_rolls_back_before_rendering(tmp_path):
+    engine, db, state = _pooled_session(tmp_path)
+    seen: list[tuple[bool, int]] = []
 
-    def _fake_get_pdf_path(_source):
-        # 这里就是「渲染入口」：此刻事务必须已经结束。
-        seen.append(list(db.events))
+    def _fake_get_pdf_path(source):
+        # 渲染入口处：事务已关闭且连接已还回池里；读取快照字段也不得重新触发 SQL
+        queries_before = state["queries"]
+        _ = (source.id, source.template_id, source.resume_data, source.template_config, source.language)
+        assert state["queries"] == queries_before, "渲染快照不得触发 ORM 懒加载重新借连接"
+        seen.append((db.in_transaction(), state["checked_out"]))
         return Path("unused.pdf")
 
-    with (
-        patch.object(resumes_api, "get_resume", return_value=_resume()),
-        patch.object(resumes_api, "get_pdf_path", side_effect=_fake_get_pdf_path),
-    ):
-        resumes_api.preview_pdf(7, db, _user())
+    try:
+        with patch.object(resumes_api, "get_pdf_path", side_effect=_fake_get_pdf_path):
+            resumes_api.preview_pdf(7, db, _user())
+        assert seen == [(False, 0)]
+    finally:
+        db.close()
+        engine.dispose()
 
-    assert seen == [["rollback"]]
 
-
-def test_preview_html_rolls_back_before_rendering():
-    db = _RecordingDb()
-    seen: list[list[str]] = []
+def test_preview_html_rolls_back_before_rendering(tmp_path):
+    engine, db, state = _pooled_session(tmp_path)
+    seen: list[tuple[bool, int]] = []
 
     def _fake_render(*_args, **_kwargs):
-        seen.append(list(db.events))
+        seen.append((db.in_transaction(), state["checked_out"]))
         return "<html></html>"
 
-    with (
-        patch.object(resumes_api, "get_resume", return_value=_resume()),
-        patch.object(resumes_api, "render_resume_html", side_effect=_fake_render),
-    ):
-        resumes_api.preview_html(7, None, db, _user())
+    try:
+        with patch.object(resumes_api, "render_resume_html", side_effect=_fake_render):
+            resumes_api.preview_html(7, None, db, _user())
+        assert seen == [(False, 0)]
+    finally:
+        db.close()
+        engine.dispose()
 
-    assert seen == [["rollback"]]
 
-
-def test_preview_html_by_data_rolls_back_before_rendering():
-    db = _RecordingDb()
-    seen: list[list[str]] = []
+def test_preview_html_by_data_rolls_back_before_rendering(tmp_path):
+    engine, db, state = _pooled_session(tmp_path)
+    seen: list[tuple[bool, int]] = []
 
     def _fake_render(*_args, **_kwargs):
-        seen.append(list(db.events))
+        seen.append((db.in_transaction(), state["checked_out"]))
         return "<html></html>"
 
     payload = SimpleNamespace(resume_data={"basics": {"name": "张三"}})
-    with (
-        patch.object(resumes_api, "get_resume", return_value=_resume()),
-        patch.object(resumes_api, "render_resume_html", side_effect=_fake_render),
-        patch.object(resumes_api, "normalize_resume_data", side_effect=lambda data, _ctx: data),
-    ):
-        resumes_api.preview_html_by_data(7, payload, db, _user())
+    try:
+        with (
+            patch.object(resumes_api, "render_resume_html", side_effect=_fake_render),
+            patch.object(resumes_api, "normalize_resume_data", side_effect=lambda data, _ctx: data),
+        ):
+            resumes_api.preview_html_by_data(7, payload, db, _user())
+        assert seen == [(False, 0)]
+    finally:
+        db.close()
+        engine.dispose()
 
-    assert seen == [["rollback"]]
 
+def test_export_pdf_rolls_back_before_rendering(tmp_path):
+    """导出同样在请求里渲染，必须先归还连接再渲染，渲染结束后再写导出流水。"""
+    engine, db, state = _pooled_session(tmp_path)
+    seen: list[tuple[bool, int]] = []
 
-def test_export_pdf_rolls_back_before_rendering():
-    """导出同样在请求里渲染，同样要先把连接还回去。"""
-    db = _RecordingDb()
-    seen: list[list[str]] = []
-
-    def _fake_get_pdf_path(_source):
-        seen.append(list(db.events))
+    def _fake_get_pdf_path(source):
+        queries_before = state["queries"]
+        _ = (source.id, source.template_id, source.resume_data, source.template_config, source.language)
+        assert state["queries"] == queries_before, "渲染快照不得触发 ORM 懒加载重新借连接"
+        seen.append((db.in_transaction(), state["checked_out"]))
         return Path("unused.pdf")
 
-    with patch.object(pdf_export_service, "get_pdf_path", side_effect=_fake_get_pdf_path):
-        pdf_export_service.export_pdf(db, 1, _resume())
+    try:
+        resume = db.get(Resume, 7)
+        assert db.in_transaction()
+        assert state["checked_out"] == 1
+        with patch.object(pdf_export_service, "get_pdf_path", side_effect=_fake_get_pdf_path):
+            pdf_export_service.export_pdf(db, 1, resume)
 
-    assert seen == [["rollback"]]
-    # 渲染完之后才写流水：顺序反了就意味着用一条长事务包住了整个渲染。
-    assert db.events == ["rollback", "add", "commit"]
+        assert seen == [(False, 0)]
+        assert db.query(ExportRecord).count() == 1
+    finally:
+        db.close()
+        engine.dispose()

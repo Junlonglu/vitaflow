@@ -1,10 +1,19 @@
 import asyncio
+import inspect
 import unittest
 from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from app.services.ai_chat_service import _message_out, _stream_ai_service_reply
+from app.services.ai_chat_service import _message_out, _save_assistant_message, _stream_ai_service_reply
+
+
+def _bound_tool_trace(mock_save):
+    bound = inspect.signature(_save_assistant_message).bind(
+        *mock_save.call_args.args, **mock_save.call_args.kwargs
+    )
+    bound.apply_defaults()
+    return bound.arguments["tool_trace"]
 
 
 def _event_source(*events):
@@ -71,17 +80,17 @@ class ToolTraceRelayTest(unittest.TestCase):
         result = next(event for event in events if event["type"] == "result")
         self.assertEqual(result["data"]["assistant_message"]["tool_trace"], "from-db")
         # The trace reached _save_assistant_message sanitized (list of dicts).
-        self.assertEqual(mock_save.call_args.args[-1], trace)
+        self.assertEqual(_bound_tool_trace(mock_save), trace)
 
     def test_non_list_trace_is_dropped(self) -> None:
         events, mock_save = self._run("junk")
         self.assertTrue(any(event["type"] == "result" for event in events))
-        self.assertIsNone(mock_save.call_args.args[-1])
+        self.assertIsNone(_bound_tool_trace(mock_save))
 
     def test_trace_items_must_be_dicts(self) -> None:
         events, mock_save = self._run(["not-a-dict", {"id": "tc2"}])
         self.assertTrue(any(event["type"] == "result" for event in events))
-        self.assertEqual(mock_save.call_args.args[-1], [{"id": "tc2"}])
+        self.assertEqual(_bound_tool_trace(mock_save), [{"id": "tc2"}])
 
 
 class MessageOutTraceTest(unittest.TestCase):

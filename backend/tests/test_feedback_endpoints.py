@@ -148,17 +148,39 @@ class FeedbackCreateTest(unittest.TestCase):
 
 class FeedbackListTest(unittest.TestCase):
     def test_list_is_scoped_to_current_user(self):
-        db = _FeedbackDb(items=[_feedback_item()], total=1)
-        with patch("app.api.feedback.sanitize_rich_text_html", side_effect=lambda v, **_: v):
-            resp = _make_client(db).get("/api/feedback")
-        self.assertEqual(resp.status_code, 200)
-        data = resp.json()["data"]
-        self.assertEqual(data["total"], 1)
-        self.assertEqual(data["page"], 1)
-        self.assertEqual(data["page_size"], 10)
-        # 查询条件里必须带 user_id = 7，避免看到别人的反馈。
-        self.assertIn("user_feedbacks.user_id", db.count_stmt)
-        self.assertIn("user_feedbacks.user_id", db.list_stmt)
+        from app.models.ai_config import UserFeedback
+        from tests.sqlite_support import sqlite_session
+
+        with sqlite_session(UserFeedback.__table__, static_pool=True) as db:
+            db.add_all(
+                [
+                    UserFeedback(
+                        id=1,
+                        user_id=7,
+                        category="suggestion",
+                        content="我自己的反馈",
+                        status="open",
+                    ),
+                    UserFeedback(
+                        id=2,
+                        user_id=8,
+                        category="bug",
+                        content="其他用户的私密反馈",
+                        status="open",
+                    ),
+                ]
+            )
+            db.commit()
+
+            with patch("app.api.feedback.sanitize_rich_text_html", side_effect=lambda v, **_: v):
+                resp = _make_client(db).get("/api/feedback")
+            self.assertEqual(resp.status_code, 200, resp.text)
+            data = resp.json()["data"]
+            self.assertEqual(data["total"], 1)
+            self.assertEqual(data["page"], 1)
+            self.assertEqual(data["page_size"], 10)
+            self.assertEqual([item["id"] for item in data["items"]], [1])
+            self.assertEqual(data["items"][0]["content"], "我自己的反馈")
 
     def test_page_size_above_limit_is_422(self):
         resp = _make_client(_FeedbackDb()).get("/api/feedback", params={"page_size": 51})

@@ -145,14 +145,29 @@ class TestToolWhitelist:
         )
 
     def test_overview_heading_matches_optional_search(self) -> None:
-        """总览 §7.6 标题写「N 个常驻 + M 个可选」，与代码里 web_search 是否注册对应。"""
+        """总览 §7.6 标题写「N 个常驻 + M 个可选」，两个数字必须与代码注册的工具数一致。"""
         overview = _read("docs/PROJECT-OVERVIEW.md")
-        assert re.search(r"### 7\.6 工具清单（白名单：\d+ 个常驻 \+ \d+ 个可选）", overview), (
+        match = re.search(r"### 7\.6 工具清单（白名单：(\d+) 个常驻 \+ (\d+) 个可选）", overview)
+        assert match, (
             "§7.6 标题格式变了（应形如「工具清单（白名单：5 个常驻 + 1 个可选）」）"
         )
+        doc_always, doc_optional = int(match.group(1)), int(match.group(2))
+
         agent = _read("ai-service/src/agent.ts")
-        assert "web_search" in agent and "SEARCH_PROVIDER" in _read("ai-service/src/config.ts"), (
-            "§7.6 声称有可选的第 6 个工具 web_search，但 agent.ts / config.ts 里找不到它"
+        block = re.search(r"tools:\s*\[(.*?)\n\s*\],", agent, re.S)
+        assert block, "没在 agent.ts 里找到 tools: [...] 数组"
+        declared = set(re.findall(r'"([a-z_]+)"', block.group(1)))
+        optional = {"web_search"} if "web_search" in declared else set()
+        always_on = declared - optional
+
+        assert doc_always == len(always_on), (
+            f"§7.6 常驻工具数写了 {doc_always}，但 agent.ts 里实际为 {len(always_on)}（{sorted(always_on)}）"
+        )
+        assert doc_optional == len(optional), (
+            f"§7.6 可选工具数写了 {doc_optional}，但 agent.ts 里实际为 {len(optional)}（{sorted(optional)}）"
+        )
+        assert "web_search" in declared and "SEARCH_PROVIDER" in _read("ai-service/src/config.ts"), (
+            "§7.6 声称有可选工具 web_search，但 agent.ts / config.ts 里找不到它"
         )
 
 

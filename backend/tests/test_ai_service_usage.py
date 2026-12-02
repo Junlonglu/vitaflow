@@ -7,9 +7,9 @@ rates (billing_override), and settlement runs through the SAME task +
 settle_task_flow_points ledger path the legacy LangChain chat uses, so Flow
 Points balances and transactions reconcile (对账通过).
 
-The DB is stubbed (no SQLite/MySQL, same pattern as test_ai_basics_endpoint);
-create_ai_task / finish_ai_task / the pi_model_ref lookup are patched and their
-arguments captured.
+Most tests stub the DB and patch create_ai_task / finish_ai_task / model_ref
+lookup to assert call contracts, while the RF-017 settlement-failure case runs
+against an in-memory SQLite session so real finish_ai_task persistence is tested.
 """
 import unittest
 from types import SimpleNamespace
@@ -22,7 +22,12 @@ from app.api import ai as ai_module
 from app.api.ai import router as ai_router
 from app.core.config import settings
 from app.core.database import get_db
+from app.models.ai_task import AiTask
+from app.models.ai_config import FlowPointTransaction
+from app.models.user import User
+from app.services import ai_task_service
 from tests.service_ticket_support import service_headers
+from tests.sqlite_support import sqlite_session
 from app.core.exceptions import AppException, register_exception_handlers
 
 _PI_REF = "deepseek/deepseek-v4-flash-vision-exp"
@@ -56,11 +61,18 @@ def _make_client() -> TestClient:
 
 
 class _DbStub(SimpleNamespace):
-    """Minimal session stand-in: only db.get (user lookup) is touched here —
-    the task/settle helpers are patched, so nothing else hits the DB."""
+    """Minimal session stand-in: distinguishes User vs AiTask lookups."""
 
-    def get(self, _model, _pk):
-        return SimpleNamespace(id=7, role="user", flow_points=0)
+    def __init__(self, tasks: dict | None = None):
+        super().__init__()
+        self._tasks = tasks or {}
+
+    def get(self, model, pk):
+        if model is AiTask:
+            return self._tasks.get(pk)
+        if model is User:
+            return SimpleNamespace(id=pk, role="user", flow_points=0)
+        return None
 
     def add(self, _entity):
         return None
@@ -70,7 +82,14 @@ class _DbStub(SimpleNamespace):
 
 
 def _stub_task():
-    return SimpleNamespace(id=101, points_used=0, tokens_used=0, input_data={})
+    return SimpleNamespace(
+        id=101,
+        status="pending",
+        billing_status="billed",
+        points_used=0,
+        tokens_used=0,
+        input_data={},
+    )
 
 
 class AiServiceUsageEndpointTest(unittest.TestCase):
@@ -99,8 +118,7 @@ class AiServiceUsageEndpointTest(unittest.TestCase):
         config = SimpleNamespace(
             id=5,
             name="DeepSeek V4 Flash Vision",
-            supports_multimodal=True,
-            pi_model_ref=_PI_REF,
+            model_ref=_PI_REF,
             chat_billing_override=lambda: {
                 "points_per_call": 8.0,
                 "points_per_million_input_tokens": 2000.0,
@@ -187,30 +205,40 @@ class AiServiceUsageEndpointTest(unittest.TestCase):
         self.assertIsNone(entry["model_config_id"])
         self.assertEqual(entry["points_used"], 0.5)
 
-    def test_settlement_failure_marks_task_failed_not_pending(self):
-        # 结算抛 402（余额不足以覆盖实际 token 结算）时，任务必须落成 failed
-        # 走旧链路的退款口径，而不是永远悬挂在 pending、charge 丢失。
-        task = _stub_task()
-        finished: list[str] = []
+    def test_settlement_failure_keeps_task_success_and_marks_unbilled(self):
+        # RF-017：交付结果与结算分两步落地；结算抛 402 时 finish_ai_task 内部吞错并落
+        # billing_status="failed"，绝不能把已交付用户的任务改回 failed，响应返回 billed=False。
+        with sqlite_session(
+            User.__table__, AiTask.__table__, FlowPointTransaction.__table__, static_pool=True
+        ) as db:
+            db.add(User(id=7, username="u7", email="u7@example.com", password_hash="x", flow_points=0))
+            db.commit()
 
-        def fake_finish(db, task_arg, status, error_message=None, **_kw):
-            finished.append(status)
-            if status == "success":
-                raise AppException("Flow Points 不足：本次至少需要 3.20 点", 402)
-            task_arg.points_used = 0
+            app = FastAPI()
+            register_exception_handlers(app)
+            app.include_router(ai_router, prefix="/api")
+            app.dependency_overrides[get_db] = lambda: db
 
-        with (
-            patch.object(ai_module, "get_ai_config_by_model_ref", return_value=None),
-            patch.object(ai_module, "create_ai_task", side_effect=lambda db, user_id, task_type, **kwargs: task),
-            patch.object(ai_module, "finish_ai_task", side_effect=fake_finish),
-        ):
-            resp = self._post()
+            with (
+                patch.object(ai_module, "get_ai_config_by_model_ref", return_value=None),
+                patch.object(
+                    ai_task_service,
+                    "settle_task_flow_points",
+                    side_effect=AppException("Flow Points 不足：本次至少需要 3.20 点", 402),
+                ),
+            ):
+                resp = TestClient(app).post(
+                    "/api/ai/service/usage",
+                    json=_USAGE_PAYLOAD,
+                    headers=service_headers(7, 3, token="test-token"),
+                )
 
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(finished, ["success", "failed"])
-        entry = resp.json()["data"]["entries"][0]
-        self.assertFalse(entry["billed"])
-        self.assertIn("Flow Points 不足", entry["error"])
+            self.assertEqual(resp.status_code, 200, resp.text)
+            entry = resp.json()["data"]["entries"][0]
+            self.assertFalse(entry["billed"])
+            stored = db.query(AiTask).one()
+            self.assertEqual(stored.status, "success")
+            self.assertEqual(stored.billing_status, "failed")
 
     def test_failed_turn_records_failed_task_without_billing(self):
         # 失败回合回报（usage 为空 + status=failed）：只落一条 failed 任务行让成功率

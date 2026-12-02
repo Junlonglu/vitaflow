@@ -14,6 +14,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from app.models.ai_chat import AiChatMessage, AiChatSession
+from app.models.ai_task import AiTask
+from app.services import ai_chat_service
 from app.services.ai_chat_service import (
     _compact_chat_context,
     _schedule_chat_summary,
@@ -38,10 +40,19 @@ class _FakeCompactionDb:
     def __init__(self, session_obj, rows):
         self._session = session_obj
         self._rows = rows
+        self._tasks: dict[int, SimpleNamespace] = {}
         self.commits = 0
 
-    def get(self, _model, _pk):
-        return self._session
+    def register_task(self, task):
+        self._tasks[task.id] = task
+        return task
+
+    def get(self, model, pk):
+        if model is AiChatSession:
+            return self._session if self._session.id == pk else None
+        if model is AiTask:
+            return self._tasks.get(pk)
+        return None
 
     def scalars(self, *args, **kwargs):
         # 真实查询按 id desc 取数（最新 context_limit 条保留原文）。
@@ -108,13 +119,28 @@ class ContextSummaryInjectionTest(unittest.TestCase):
 
 class ScheduleChatSummaryTest(unittest.TestCase):
     def test_triggers_background_task_over_threshold(self):
+        class _FakeTask:
+            def add_done_callback(self, cb):
+                cb(self)
+
+            def cancelled(self):
+                return False
+
+            def exception(self):
+                return None
+
+        def _fake_create_task(coro):
+            coro.close()
+            return _FakeTask()
+
         with (
             patch("app.services.ai_chat_service.list_chat_messages", return_value=[]),
-            patch("asyncio.create_task") as mock_create,
+            patch("asyncio.create_task", side_effect=_fake_create_task) as mock_create,
         ):
             # count 21 > limit 12 + 8 → compaction scheduled
             _schedule_chat_summary(_DbStub(count=21), _session(), 12, "deepseek/deepseek-v4")
         mock_create.assert_called_once()
+        self.assertEqual(ai_chat_service._BACKGROUND_TASKS, set())
 
     def test_skips_background_task_within_threshold(self):
         with (
@@ -135,9 +161,12 @@ class CompactChatContextTest(unittest.TestCase):
                 raise raise_error
             return result
 
+        def fake_create_task(*_args, **_kwargs):
+            return fake_db.register_task(SimpleNamespace(id=55, task_type="chat_summary"))
+
         with (
             patch("app.services.ai_chat_service.SessionLocal", return_value=fake_db),
-            patch("app.services.ai_chat_service.create_ai_task", return_value=SimpleNamespace(id=55)) as mock_create_task,
+            patch("app.services.ai_chat_service.create_ai_task", side_effect=fake_create_task) as mock_create_task,
             patch("app.services.ai_chat_service.ai_service_task_result", side_effect=fake_task_result),
             patch("app.services.ai_chat_service.finish_ai_task", side_effect=lambda db, t, status, **kw: finished.update(status=status, kwargs=kw, task=t)),
         ):
@@ -154,8 +183,8 @@ class CompactChatContextTest(unittest.TestCase):
         self.assertEqual(session_obj.context_summary, "用户想投后端岗")
         self.assertEqual(fake_db.commits, 1)
 
-        created_input = _create_task.call_args.args[5] if len(_create_task.call_args.args) > 5 else None
         self.assertEqual(_create_task.call_args.args[2], "chat_summary")
+        self.assertEqual(finished["task"].id, 55)
         self.assertEqual(finished["status"], "success")
         # 平台成本：摘要不计费，只记任务行
         self.assertFalse(finished["kwargs"].get("settle", True))

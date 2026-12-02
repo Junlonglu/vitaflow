@@ -233,9 +233,6 @@ def import_resume_file(
         # 释放连接池连接：避免 60-180s AI 导入期间占住数据库连接造成池耗尽。
         db.rollback()
 
-        # One-shot task via the Node AI service (ticket 09): the service parses
-        # the model JSON and echoes real token usage on the result, so the task
-        # settles synchronously without the LangChain token tracker.
         result, usage_entries = ai_service_task_result_sync(
             "import_resume",
             payload,

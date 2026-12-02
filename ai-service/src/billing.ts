@@ -1,19 +1,4 @@
-/**
- * End-of-request billing callback toward FastAPI (ticket 07).
- *
- * The AI service owns token aggregation (from the pi event stream); FastAPI
- * owns the Flow Points ledger. After a successful turn this module posts the
- * aggregated per-model usage to FastAPI's internal billing endpoint, which
- * settles the points exactly like the legacy LangChain path does
- * (points_per_call + per-million-token rates from the mapped model config).
- *
- * Reliability: the turn's response has already been sent, so a failed report
- * can only lose billing — it gets a small bounded retry (transient faults only:
- * network errors, 429, 5xx; a 4xx rejection would fail every retry) and, if all
- * attempts fail, a structured RECONCILE log so the missed charge can be replayed
- * from the provider console. Retry lives ONLY here — the rest of the call chain
- * must stay single-retry-point (多层重试会相乘放大流量).
- */
+// 全链路唯一的重试点（避免多层重试相乘放大流量）；全部失败时输出 RECONCILE 结构化日志供人工补账。
 import type { TurnTiming } from "./agent.js";
 import type { ToolQualityStep } from "./tools/labels.js";
 import type { ModelUsage } from "./usage.js";
@@ -22,31 +7,23 @@ export interface UsageReportDeps {
   fetch: typeof globalThis.fetch;
   fastapiBaseUrl: string;
   serviceToken: string;
-  /** 回合票据（RF-008）：后端据此确认「这条 usage 属于这个用户」，缺失即 401。 */
+  /** 回合票据：绑定用户与回合身份，缺失即 401。 */
   turnTicket: string;
 }
 
 export interface UsageReportPayload {
   user_id: number;
   resume_id: number;
-  /** Id of the user message this turn answered. FastAPI uses it as the billing
-   * idempotency key: a retried report for the same turn returns the first
-   * settlement instead of creating a second task and charging again. */
+  /** 被回复的用户消息 id，后端作为计费幂等键避免重试重复扣点。 */
   turn_id?: number;
   usage: ModelUsage[];
-  /** Quick command the turn ran (polish/translate/…), or "chat" for free-form. */
   feature?: string;
-  /** Tool steps executed this turn; recorded on the task row for the admin console. */
   tool_calls?: number;
-  /** Content-free quality steps; persisted on the AiTask row so quality stats survive resume deletion. */
   tool_quality?: ToolQualityStep[];
-  /** Per-turn latency breakdown in ms; same fact-row persistence rule as tool_quality. */
   turn_timing?: TurnTiming;
-  /** "failed" records a failed turn without billing (no usage is reported then). */
   status?: "failed";
   error_message?: string;
-  /** The model ref the request asked for before routing — a group ref like
-   * "group/x" survives here so FastAPI can settle against the group's config. */
+  /** 路由解析前的原始引用（如 group/x），供后端按组策略结算。 */
   requested_ref?: string;
 }
 
@@ -59,7 +36,6 @@ function delay(ms: number): Promise<void> {
 
 const MAX_RETRY_AFTER_MS = 10_000;
 
-/** Exponential backoff with jitter; a server-provided Retry-After wins (capped). */
 function backoffMs(attempt: number, retryAfterHeader: string | null): number {
   const retryAfterSeconds = retryAfterHeader ? Number(retryAfterHeader) : NaN;
   if (Number.isFinite(retryAfterSeconds) && retryAfterSeconds >= 0) {
@@ -72,7 +48,6 @@ function retryableStatus(status: number): boolean {
   return status === 429 || status >= 500;
 }
 
-/** Compact per-model token summary for the reconcile log (no payload dump). */
 function usageSummary(usage: ModelUsage[]): string {
   return usage
     .map((entry) => `${entry.provider}/${entry.model}:in=${entry.input_tokens},out=${entry.output_tokens},total=${entry.total_tokens}`)
@@ -92,8 +67,7 @@ export async function reportUsage(deps: UsageReportDeps, payload: UsageReportPay
           "x-turn-ticket": deps.turnTicket,
         },
         body: JSON.stringify(payload),
-        // The chat response is already sent; never let a hung FastAPI hold the
-        // Express handler open indefinitely.
+        // 对话流已发完，限定超时避免挂起占住请求收尾。
         signal: AbortSignal.timeout(10_000),
       });
     } catch (err) {
@@ -108,7 +82,7 @@ export async function reportUsage(deps: UsageReportDeps, payload: UsageReportPay
       continue;
     }
     if (resp.ok) return true;
-    // 4xx (auth/shape rejection) would fail every retry — give up immediately.
+    // 4xx 属鉴权或结构错误，重试无意义，直接放弃。
     if (!retryableStatus(resp.status)) {
       console.error(`[vitaflow-ai] usage report rejected by FastAPI (status ${resp.status})`);
       return false;

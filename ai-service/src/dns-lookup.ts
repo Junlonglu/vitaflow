@@ -1,17 +1,5 @@
-/**
- * Bypass the flaky Docker Desktop DNS path for outbound connections.
- *
- * Symptom: after an idle period the first chat turn stalls 5-13s before the
- * provider's first token. Measured root cause: `dns.lookup` (getaddrinfo →
- * Docker's embedded resolver 127.0.0.11, which forwards to the host resolver)
- * intermittently times out with EAI_AGAIN after 8-18s, while a direct UDP
- * query (`dns.resolve4` → the configured nameservers) answers in ~10ms.
- *
- * Fix: install a process-wide `dns.lookup` that resolves via resolve4/resolve6
- * (the fast path) with a short TTL cache, falling back to the system lookup
- * for Docker-special names, localhost and IP literals. Node's net/undici/OpenAI
- * SDK all resolve through `dns.lookup`, so one install covers every client.
- */
+// 绕开 Docker Desktop 内置 DNS（127.0.0.11）空闲后偶发 8-18s EAI_AGAIN 超时：
+// 进程级替换 dns.lookup，优先走 resolve4/resolve6 + 短 TTL 缓存，覆盖 net/undici/OpenAI SDK。
 import { lookup as systemLookup, promises as dnsPromises } from "node:dns";
 import { createRequire } from "node:module";
 import { BlockedTargetError, isGuardedHost, isPrivateAddress } from "./ssrf.js";

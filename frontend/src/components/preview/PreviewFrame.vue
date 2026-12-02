@@ -147,8 +147,7 @@ function getMeasuredContentHeight(doc: Document, page: HTMLElement, metrics: Pag
   let contentBottom = 0
 
   page.querySelectorAll<HTMLElement>("*").forEach((element) => {
-    // Layout wrappers often include the configured bottom padding. Measuring
-    // them would count that margin twice, so use their visible leaf content.
+    // 布局容器可能自带底部 padding，直接量容器会重复计入页边距，因此只量可见叶子节点。
     if (element.children.length > 0) return
     const rect = element.getBoundingClientRect()
     if (rect.width <= 0 || rect.height <= 0) return
@@ -157,9 +156,7 @@ function getMeasuredContentHeight(doc: Document, page: HTMLElement, metrics: Pag
     contentBottom = Math.max(contentBottom, rect.bottom - pageRect.top)
   })
 
-  // Some rich-text blocks contain direct text alongside child elements. Range
-  // rectangles capture those text nodes without counting structural grid
-  // borders or wrapper padding as printable content.
+  // 富文本块可能同时含直接文本节点与子元素，用 Range 测量文本矩形避免漏算或把容器边框算进正文。
   const walker = doc.createTreeWalker(page, NodeFilter.SHOW_TEXT)
   let textNode = walker.nextNode()
   while (textNode) {
@@ -185,9 +182,7 @@ function getMeasuredContentHeight(doc: Document, page: HTMLElement, metrics: Pag
 
 function buildPageSlices(contentHeight: number, metrics: PageMetrics): PageSlice[] {
   const effectiveHeight = Math.max(contentHeight - metrics.firstBottomPx, 0)
-  // Browser millimetre conversion, font metrics and the page-break guards can
-  // leave a tiny amount of synthetic overflow. Do not turn that rounding
-  // residue into a completely blank trailing page.
+  // 留 2mm 容差，防止 mm/px 换算与字体度量误差导致多切出一页空白尾页。
   const overflowTolerancePx = metrics.mmPx * 2
   const toMm = (px: number) => px / metrics.mmPx
   const slices: PageSlice[] = [

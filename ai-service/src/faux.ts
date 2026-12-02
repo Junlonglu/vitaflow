@@ -1,57 +1,24 @@
-/**
- * Faux Provider wiring for the skeleton.
- *
- * The Faux Provider is a fully local, deterministic stand-in for a real LLM.
- * It never opens a TCP connection, so the skeleton's tests and the end-to-end
- * demo run with zero real-model dependency and zero non-determinism — this is
- * the isolation seam the spec calls for ("Faux Provider 模式下测试不依赖真实模型").
- *
- * IMPORTANT (pi-agent pitfall): passing `model: faux.getModel()` is NOT enough.
- * createAgentSession's streamFn resolves auth through the ModelRuntime, so the
- * faux provider must be registered there too or the first prompt throws
- * "Provider is not configured: faux".
- */
 import { registerFauxProvider, fauxAssistantMessage, fauxToolCall, getApiProvider } from "@earendil-works/pi-ai/compat";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { ImageContent, Model } from "@earendil-works/pi-ai/compat";
 import type { TaskType } from "./taskPrompts.js";
 
-/** A canned tool call the deterministic faux model should make this turn. */
 export interface FauxToolPlan {
   name: string;
   args: Record<string, unknown>;
 }
 
-/** A sequence of canned tool calls a real model would make for one turn (e.g. /优化). */
 export type FauxToolPlanStep = FauxToolPlan | FauxToolPlan[];
 
 export interface FauxRuntime {
   kind: "faux";
   model: Model<string>;
   modelRuntime: ModelRuntime;
-  /**
-   * Reprogram the response queue for the next agent turn. When a change is
-   * detected in ``message`` (or an explicit ``toolPlan`` is passed), the faux
-   * model emits one tool call per plan step, then a follow-up reply; a multi-step
-   * plan (e.g. /优化 reads context then proposes a change) drives the agent loop
-   * through each tool in turn. Otherwise it emits plain deterministic prose.
-   * ``images`` (ticket 06) feeds the image-aware plan so an attachment rides the
-   * same read-then-propose tool chain as a typed change.
-   */
   prepare: (systemPrompt: string, message?: string, toolPlan?: FauxToolPlanStep, images?: ImageContent[]) => void;
-  /**
-   * Program the response queue for a one-shot task turn (ticket 09): the faux
-   * model answers with a single minimal-but-legal task JSON, exercising the same
-   * accumulate → parse → result path a real model drives. ``replyOverride``
-   * queues arbitrary text instead — the seam that lets tests exercise runTask's
-   * unparseable-output error path. An array queues one reply per agent turn, so
-   * tests can drive the parse-fail → repair-regeneration path end to end.
-   */
   prepareTask: (task: TaskType, replyOverride?: string | string[]) => void;
   dispose: () => void;
 }
 
-/** Extract plain text from a message content block (string or block array). */
 function contentText(content: unknown): string {
   if (typeof content === "string") return content.trim();
   if (Array.isArray(content)) {
@@ -63,11 +30,6 @@ function contentText(content: unknown): string {
   return "";
 }
 
-/**
- * Build the deterministic reply from the last user message. The Faux provider
- * passes the caller's full context to the factory, so it behaves exactly like a
- * real provider would for the agent loop — only the model output is canned.
- */
 function replyFactory(systemPrompt: string) {
   return (context: { messages: Array<{ role: string; content: unknown }> }) => {
     const lastUser = [...context.messages].reverse().find((m) => m.role === "user");
@@ -81,11 +43,6 @@ function replyFactory(systemPrompt: string) {
   };
 }
 
-/**
- * Reply factory fed to the faux model AFTER it emitted a tool call. Reads the
- * tool result the agent loop just injected back and reflects it in prose, so the
- * fake reply stays coherent with whatever the FastAPI validation returned.
- */
 function toolAdviceFactory() {
   return (context: { messages: Array<{ role: string; content: unknown }> }) => {
     const lastToolMessage = [...context.messages].reverse().find((m) => {
@@ -101,14 +58,8 @@ function toolAdviceFactory() {
   };
 }
 
-/**
- * Heuristic used only by the Faux demo to decide whether to exercise a tool with a
- * real model absent. A real model emits the tool call on its own; this maps common
- * phrasings to the same tools so the deterministic provider drives the same code path.
- * 技能轮的默认请求（如「帮我诊断这份简历」）不写数据，因此这里不给计划，走纯文本回复。
- */
+// 仅用于 faux 演示模式触发工具链；技能轮默认请求不写数据，留空走纯文本回复。
 function detectToolPlan(message: string): FauxToolPlanStep | null {
-  // "把X改成Y" → basics 字段级修改（对象模块用 fields）。
   const basicsMatch = message.match(/把([^，。！？\s]+)改成([^，。！？\s]+)/);
   if (basicsMatch) {
     const subject = basicsMatch[1];
@@ -126,7 +77,6 @@ function detectToolPlan(message: string): FauxToolPlanStep | null {
     }
   }
 
-  // "把...经历改成实习" → 列表模块按 id 改一条。
   if (/(?:经历|项目|简历中|公司|项目经历)[^。！？]*(改成|改为)实习/.test(message)) {
     return {
       name: "update_resume",
@@ -134,7 +84,6 @@ function detectToolPlan(message: string): FauxToolPlanStep | null {
     };
   }
 
-  // 提到信息库 → 检索（只读）。
   if (message.includes("信息库") || message.includes("以前做过")) {
     return { name: "search_library", args: { query: "" } };
   }
@@ -142,7 +91,6 @@ function detectToolPlan(message: string): FauxToolPlanStep | null {
   return null;
 }
 
-/** Check whether the last user message in pi's context actually carries an ImageContent block. */
 function contextHasUserImage(context: { messages: Array<{ role: string; content: unknown }> }): boolean {
   const lastUser = [...context.messages].reverse().find((m) => m.role === "user");
   if (!Array.isArray(lastUser?.content)) return false;
@@ -151,7 +99,6 @@ function contextHasUserImage(context: { messages: Array<{ role: string; content:
   );
 }
 
-/** The deterministic single-step tool call an image attachment drives. */
 function imageChangePlan(): FauxToolPlan {
   return {
     name: "update_resume",
@@ -161,7 +108,6 @@ function imageChangePlan(): FauxToolPlan {
   };
 }
 
-/** Deterministic minimal task result; _normalize_resume_data fills locale defaults. */
 function taskReply(task: TaskType): string {
   const base = {
     resume_data: {
@@ -180,19 +126,13 @@ function taskReply(task: TaskType): string {
 }
 
 export async function createFauxRuntime(): Promise<FauxRuntime> {
-  // Single provider instance shared across requests. The response queue is
-  // re-programmed per agent turn via prepare(); the factory is stateless, so a
-  // late-arriving request still gets the same deterministic answer.
   const faux = registerFauxProvider();
   const modelRuntime = await ModelRuntime.create({ modelsPath: null, allowModelNetwork: false });
 
   const m = faux.models[0];
   const providerId = m.provider;
-  // Capture the faux provider's streamSimple from the api-registry and inject it
-  // directly into the ModelRuntime. The agent resolves auth through the
-  // ModelRuntime, and the api-registry lookup that the default path relies on is
-  // fragile (it can be cleared by a session reload). Injecting streamSimple makes
-  // the runtime hand off to the faux core directly.
+  // createAgentSession 通过 ModelRuntime 解析鉴权，必须显式注册 faux provider 并直接注入
+  // streamSimple（api-registry 查找可能在会话 reload 时失效）。
   const fauxApi = getApiProvider(faux.api)!;
   modelRuntime.registerProvider(providerId, {
     baseUrl: m.baseUrl,
@@ -221,9 +161,6 @@ export async function createFauxRuntime(): Promise<FauxRuntime> {
     prepare: (systemPrompt: string, message = "", toolPlan?: FauxToolPlanStep, images?: ImageContent[]) => {
       const textPlan = toolPlan ?? detectToolPlan(message);
       if (textPlan) {
-        // One tool-call step per plan step, then a follow-up reply that reads the
-        // LAST tool result the loop injects back. A multi-step plan (e.g. /优化:
-        // get_resume_context then propose_change) advances the queue once per tool.
         const steps = Array.isArray(textPlan) ? textPlan : [textPlan];
         faux.setResponses([
           ...steps.map((step) => fauxAssistantMessage([fauxToolCall(step.name, step.args)])),
@@ -232,10 +169,7 @@ export async function createFauxRuntime(): Promise<FauxRuntime> {
         return;
       }
       if (images?.length) {
-        // Inspect the actual pi-agent context so the image path is only taken
-        // when session.prompt really delivered an ImageContent block. Every
-        // turn calls prepare() before prompting, which overwrites this queue
-        // even when the non-image fallback ends without consuming step 2.
+        // 检查 pi 上下文里是否真有图片块，确保仅在 session.prompt 实际送达图片时走工具路径。
         const step = imageChangePlan();
         faux.setResponses([
           (context: { messages: Array<{ role: string; content: unknown }> }) =>

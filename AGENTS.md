@@ -7,7 +7,7 @@
 - ResumeFlow 是前后端分离的智能简历平台。
 - 后端位于 `backend/`，使用 FastAPI、SQLAlchemy、Alembic、MySQL、Redis、Jinja2、Playwright/WeasyPrint、python-docx。
 - 前端位于 `frontend/`，使用 Vue 3、TypeScript、Vite、Vue Router、Pinia、Tailwind CSS。
-- AI 服务位于 `ai-service/`，是承载 pi-agent 运行时的 Node 旁路服务（`@earendil-works/pi-coding-agent@0.83.0` 锁版）。FastAPI 通过 HTTP/SSE 代理调用它，认证、数据库、计费仍归 FastAPI。详见 `docs/architecture/pi-agent重构设计.md`。
+- AI 服务位于 `ai-service/`，是承载 pi-agent 运行时的 Node 旁路服务（`@earendil-works/pi-coding-agent@0.83.0` 锁版）。FastAPI 通过 HTTP/SSE 代理调用它，认证、数据库、计费仍归 FastAPI。详见 `docs/PROJECT-OVERVIEW.md`。
 - 后端接口统一挂载在 `/api` 下，响应结构应保持 `{ code, message, data }`。
 - 简历预览和 PDF 导出共用后端 HTML 渲染服务，改模板、样式或预览逻辑时要同时考虑浏览器预览与 PDF 的一致性。Word 导出已下线（`/api/resumes/{id}/export/word` 返回 410），`word_export_service` 仅为待恢复而保留，不要把它当成在用功能。
 - 运行分两种模式：手动开发（默认）`docker compose up -d` 只启动 mysql/redis/minio/ai-service，后端 8000 与前端 5173 需在宿主机分别启动；全栈 `docker compose --profile full up -d --build` 额外启动 backend/frontend(Nginx)，入口为 `http://localhost:8080`。排查「页面打不开 / 502 / 接口 500」时，先确认当前模式以及对应进程是否真的在监听。
@@ -19,6 +19,7 @@
 - 工作区可能已有用户改动。不要回滚、覆盖或清理未由自己产生的变更。
 - 不提交 `.env`、密钥、用户简历、上传文件、导出文件、日志或本地缓存。
 - 新增配置必须同步更新对应的 `.env.example` 和文档说明。
+- 调整依赖、运行版本或下线配置/工具/代码时，同步核对 CI、Dockerfile、`.env.example`、前端映射与旧单测，不留死配置和失效代码。
 - 新增或修改接口时，前后端 API 类型、调用路径、错误提示和鉴权逻辑要同步。
 
 ## 后端约束
@@ -94,13 +95,14 @@ cd frontend
 npm run dev
 npm run build
 npm run preview
+npm test
 ```
 
 依赖安装：
 
 ```bash
 cd backend
-pip install -r requirements.txt
+pip install -r requirements-dev.txt   # 含 requirements.txt 与 pytest；生产环境只装 requirements.txt
 python -m playwright install chromium
 ```
 
@@ -116,12 +118,14 @@ cd ai-service
 npm install
 npm run dev        # tsx watch，端口 8300；env 见 .env.example
 npm run typecheck  # TypeScript 类型检查
+npm test           # Node 内置测试套件
 ```
 
 ## 验证要求
 
-- 前端改动至少运行 `npm run build`，除非环境缺依赖或用户明确要求跳过。
+- 前端改动至少运行 `npm run build` 与 `npm test`，除非环境缺依赖或用户明确要求跳过。
 - 后端改动至少运行 `python -m pytest tests -q`；涉及数据库时运行 migration 检查。
+- `ai-service/` 改动至少运行 `npm run typecheck` 与 `npm test`。
 - 涉及预览、模板或 PDF 导出时，除了构建检查，还要人工或脚本验证预览/导出结果没有空白、分页错位或资源缺失。
 - 涉及认证、权限、管理员后台、分享链接或文件访问时，必须检查未登录、普通用户、管理员三个路径的行为。
 - 把大文件按资源域拆成多个模块后，必须验证每个路由函数引用的全局符号都能解析（`backend/tests/` 已有字节码反射检查）；导入成功或启动成功不能替代这一步。
@@ -131,7 +135,7 @@ npm run typecheck  # TypeScript 类型检查
 
 ## 文档维护
 
-- 根目录 `README.md` 是项目总入口；后端细节写入 `backend/README.md`，前端细节写入 `frontend/README.md`；`docs/` 下文档由 `docs/README.md` 索引管理。
+- 根目录 `README.md` 是项目总入口；后端细节写入 `backend/README.md`，前端细节写入 `frontend/README.md`，AI 服务细节写入 `ai-service/README.md`；`docs/` 下文档由 `docs/README.md` 索引管理。
 - 新增、重命名或移动 `docs/` 下的文档时，必须同步更新 `docs/README.md`，并用 `grep -rn "<旧文件名>" --include="*.md" --include="*.py" --include="*.ts" .` 修正全部引用（**代码注释里也有文档路径和 `ADR-000N` 标注**）。
 - 新增环境变量、启动步骤、外部服务、定时任务、导出依赖或管理后台能力时，需要同步文档。
 - 文档里的事实数字有断言兜底：模块数、迁移 head、模板数、工具白名单、提示词章节、简历字段表、z-index 档位、索引完整性由 `backend/tests/test_doc_consistency.py` 比对（全量 `pytest` 已包含）。改了代码或文档任一侧都会红，失败信息会指出该改哪一句。
@@ -144,7 +148,7 @@ npm run typecheck  # TypeScript 类型检查
 | 要改什么 | 先读 | 关键约束 |
 | --- | --- | --- |
 | 整体架构、模块边界、API 总表 | `docs/PROJECT-OVERVIEW.md` | 架构与功能的单一事实源；连 §11 开发约束与 §12 技术债一起看 |
-| AI 对话链路、提示词、技能、工具 | `docs/ai/resume-agent.md` → `docs/ai/ai-call-flows.md` | 工具白名单共 5 个，加工具需同时改 ai-service 与 Python 校验端点 |
+| AI 对话链路、提示词、技能、工具 | `docs/ai/resume-agent.md` → `docs/ai/ai-call-flows.md` | 工具白名单为 5 个常驻 + 1 个可选（`web_search`），加工具需同时改 ai-service 与 Python 校验端点 |
 | 待确认变更（pending-change） | `docs/ai/ai-chat-pending-change.md` | apply/reject 决策流跨前后端，改动要两端同步 |
 | Agent 轨迹 | `docs/ai/ai-trajectory.md` | P0 已落地，P1/P2 待定 |
 | 用轨迹做改进（RSI）、评测集设计 | `docs/ai/rsi-plan.md` | 七阶段落点与"不做什么"都在里面；改动前先看 §5 评估纪律 |
@@ -168,6 +172,6 @@ npm run typecheck  # TypeScript 类型检查
 
 - Python 代码保持类型清晰、函数职责单一，复杂流程放到 service 层。
 - TypeScript 代码避免 `any` 扩散；确需使用时，限制在接口边界或兼容旧数据的位置。
-- 注释只解释不明显的业务规则、迁移原因或安全边界，不写重复代码含义的注释。
+- 注释统一用中文，只写光看代码看不出来的业务规则或边界，不写大段文件头综述、历史过程或旧架构对照。
 - 优先复用现有工具函数、类型、组件和服务，不新增平行实现。
 

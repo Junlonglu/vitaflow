@@ -774,9 +774,7 @@ def _resolve_user_ai(
 
 
 def _turn_image_attachments(attachments: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
-    # Match the proxy's drop predicate (_attachment_image_blocks): only a real
-    # image (url + image content_type) counts, so a stray non-image attachment
-    # never rejects what is otherwise a text-only turn.
+    # 与代理层 _attachment_image_blocks 保持同一筛选条件，避免非图片附件误触多模态拦截。
     return [
         item
         for item in (attachments or [])
@@ -787,20 +785,14 @@ def _turn_image_attachments(attachments: list[dict[str, Any]] | None) -> list[di
 
 
 def _reject_turn_images(model_config, supports_images: bool, image_attachments: list[dict[str, Any]]) -> str | None:
-    # Multimodal guard: only forward uploaded images when the selected model can
-    # see them (ADR-0005: capability derives from the AI service catalog). A
-    # text-only model silently drops image blocks, which would make the user
-    # think their picture was used — so refuse up front instead.
+    # 纯文本模型会静默丢弃图片块，前置拒绝以免用户误以为模型已识图。
     if image_attachments and model_config and not supports_images:
         return "当前模型未开启多模态能力，暂不支持在对话中上传图片"
     return None
 
 
 def _precheck_turn_points(db: Session, user: User, model_config, *, byok_active: bool = False) -> None:
-    # Charge_on_finish parity: precheck the points_per_call floor up front so an
-    # empty balance fails the turn before any model call; the exact token-based
-    # charge settles later via the /service/usage callback.
-    # BYOK turns consume the user's own quota: never gate them on platform points.
+    # 提前校验按次起步积分，精确 token 扣费在回合结束后的 /service/usage 回调结算；BYOK 不扣平台积分。
     if byok_active:
         return
     precheck_flow_points(
@@ -823,29 +815,19 @@ async def _stream_ai_service_reply(
     skills: list[dict[str, str]] | None = None,
     trigger: str = "free_text",
 ) -> AsyncIterator[dict[str, Any]]:
-    """Relay one AI-service turn for an already-persisted user message.
-
-    Builds the context from MySQL (resume snapshot, recent history, pending
-    change), relays the AI service's NDJSON stream, accumulates the assistant
-    text and, on ``result``, persists the assistant message and rewrites
-    ``result.data.assistant_message`` with the DB row. MySQL stays the single
-    source of truth and the AI service stays stateless. Shared by send and
-    regenerate (ticket 09).
-    """
+    """代理单轮对话流并在 result 事件时落库助手消息（发送与重新生成共用）。"""
     context_limit = _context_message_limit(model_config)
     context = build_ai_service_context(
         db,
         user,
         resume,
-        # 历史注入条数跟随所选模型策略；未选策略时回退全局默认。
         limit=context_limit,
         summary=session.context_summary,
         summary_message_id=session.summary_message_id,
         session_id=session.id,
     )
     text_parts: list[str] = []
-    # 转发前再按归属收一次：历史消息里可能残留早期未校验的 object_name，
-    # 代理层只允许读这个集合内的对象。
+    # 转发前按归属再收一次，防止历史消息残留未校验的 object_name。
     attachment_names = [
         item["object_name"]
         for item in (_attachment_data(raw) for raw in (user_message.attachments or []))
@@ -857,8 +839,7 @@ async def _stream_ai_service_reply(
     session_id_val = getattr(session, "id", None)
     user_content = user_message.content or ""
     user_attachments = list(user_message.attachments or [])
-    # 关键（连接池防自死锁）：在进入 30-300s LLM 流之前立即回滚空事务、把连接还回连接池，
-    # 否则并发流耗尽连接池并导致 ai-service 反向回调 FastAPI 时死锁。
+    # 进入长流前释放数据库连接，防止并发流耗尽连接池导致 ai-service 回调时自死锁。
     if db is not None:
         db.rollback()
     events = ai_service_chat_events(
@@ -883,21 +864,12 @@ async def _stream_ai_service_reply(
                 yield event
             elif event_type == "result":
                 reply = "".join(text_parts)
-                # The agent called update_basics_field and the Node side echoed the
-                # validated payload back on the result event. Persist it as a pending
-                # change so the existing /decision route can apply/reject it.
                 data = event.get("data") or {}
                 pending = data.get("pending_change")
-                # Tool steps the agent executed this turn (curated labels only) are
-                # persisted with the message so history shows the same steps the
-                # user watched live.
                 trace = data.get("tool_trace")
                 tool_trace = [item for item in trace if isinstance(item, dict)] if isinstance(trace, list) else None
-                # Structured gap questions (ask_user_questions tool) ride the result
-                # event too and are persisted so the answer dialog survives reloads.
                 questions = data.get("pending_questions")
                 pending_questions = [item for item in questions if isinstance(item, dict)] if isinstance(questions, list) else None
-                # 回合环节耗时（首字/工具/总时长）只保留数值字段，供看板聚合。
                 raw_timing = data.get("timing")
                 timing = (
                     {key: value for key, value in raw_timing.items() if isinstance(value, (int, float)) or value is None}
@@ -1359,89 +1331,15 @@ def _unverified_numeric_claims(payload: dict[str, Any], optimized_data: dict[str
     return _numeric_claims(optimized_data) - _numeric_claims(source)
 
 
-def _validated_optimized_data(
-    payload: dict[str, Any],
-    current_data: dict[str, Any] | None,
-    optimized_data: dict[str, Any] | None,
-    replace_sections: set[str] | None = None,
-) -> tuple[dict[str, Any] | None, str]:
-    if not optimized_data:
-        return None, ""
-
-    merged = _merge_confirmed_resume_data(
-        current_data,
-        optimized_data,
-        replace_sections=replace_sections,
-    )
-    if merged == (current_data or {}):
-        return None, "模型没有生成实际内容变化，未创建待确认修改。"
-    if _unverified_numeric_claims(payload, merged):
-        return None, "检测到方案包含简历和对话中未提供的量化结果，已阻止写入。"
-    return merged, ""
-
-
 def tool_issue_category(issue: str) -> str:
-    """Classify a tool-validation issue for the error envelope (统一错误信封).
-
-    - ``business``：反幻觉拦截 / 无实际变化——模型原样重试没有意义，必须换数据或问用户；
-    - ``validation``：字段、模块、结构问题——模型修正参数后可以重新调用。
-    """
+    """将工具校验失败原因归类为统一错误信封的 category（business / validation）。"""
     if "量化结果" in issue or "没有生成实际内容变化" in issue:
         return "business"
     return "validation"
 
 
-def validate_basics_field_update(
-    current_data: dict[str, Any] | None,
-    basics: dict[str, Any] | None,
-    history: list[dict[str, Any]] | None = None,
-    user_message: str = "",
-    search_evidence: list[str] | None = None,
-    known_basics: dict[str, Any] | None = None,
-) -> tuple[dict[str, Any] | None, list[str], str]:
-    """Validate a field-level basics change proposed by ``update_basics_field``.
-
-    The AI service calls this through the ``/api/ai/service/tool/update-basics-field``
-    endpoint. The tool proposes only the changed basics *fields* (e.g. ``{location:
-    "深圳"}``) rather than a whole resume, so the guard is the same numeric
-    anti-hallucination the LangChain path uses: a quantified result the model
-    proposes must already appear in the resume or conversation, otherwise the
-    pending change is blocked.
-
-    Returns ``(optimized_data, suggestions, issue)``:
-
-    - ``issue`` empty: ``optimized_data`` is the FULL merged resume (safe to persist
-      as a pending change) with a human-readable ``suggestions`` list.
-    - ``issue`` set: ``optimized_data`` is ``None`` and the change must be blocked.
-    """
-    if not isinstance(basics, dict) or not any(str(value or "").strip() for value in basics.values()):
-        return None, [], "未提供需要修改的基本信息字段"
-
-    payload: dict[str, Any] = {
-        "resume": {"resume_data": current_data or {}},
-        "history": history or [],
-        "user_message": user_message,
-        "attachments": [],
-        "search_evidence": search_evidence or [],
-        "known_basics": known_basics or {},
-    }
-    # The tool submits only the changed fields; merge them into the current basics
-    # (leaving the rest of the basics section intact) rather than replacing it.
-    merged, issue = _validated_optimized_data(
-        payload,
-        current_data,
-        {"basics": basics},
-        replace_sections=set(),
-    )
-    if issue:
-        return None, [], issue
-    suggestions = _actual_change_suggestions(current_data, merged)
-    return merged, suggestions, ""
-
-
 _LIST_SECTION_KEYS = {"education", "skills", "work", "projects", "awards", "custom_sections"}
 _DICT_SECTION_KEYS = {"basics", "summary", "layout"}
-# Prefix used when minting a fresh id for a list entry the model introduced without one.
 _SECTION_ITEM_ID_PREFIX = {
     "education": "edu",
     "skills": "skill",
@@ -1452,25 +1350,19 @@ _SECTION_ITEM_ID_PREFIX = {
 }
 
 
-# Fields a list-section entry may carry (kept in sync with the resume template's
-# renderers and the starter data). The tool schema accepts arbitrary fields, and
-# models occasionally invent shapes the template silently renders as nothing (e.g.
-# a skills entry with `items` instead of `keywords`, an award with `title` instead
-# of `name`) — block them at this trust boundary so bad shapes never reach storage.
+# 列表模块允许字段白名单：拦住模型自造模板不渲染的字段名（如 skills.items / awards.title）。
 SECTION_ITEM_ALLOWED_FIELDS: dict[str, frozenset[str] | None] = {
     "education": frozenset({"school", "major", "degree", "start_date", "end_date", "description"}),
     "skills": frozenset({"name", "keywords", "description"}),
     "work": frozenset({"company", "position", "start_date", "end_date", "description", "highlights"}),
     "projects": frozenset({"name", "role", "start_date", "end_date", "tech_stack", "description", "highlights"}),
     "awards": frozenset({"name", "date", "description"}),
-    # custom_sections entries vary by preset type; the template renders a wide
-    # field superset, so stay permissive there.
+    # custom_sections 因 preset_type 不同字段各异，不做白名单拦截。
     "custom_sections": None,
 }
 
 
 def _section_item_field_issue(section: str, proposed: Any) -> str:
-    """Reject list entries carrying fields outside the section's canonical shape."""
     allowed = SECTION_ITEM_ALLOWED_FIELDS.get(section)
     if allowed is None or not isinstance(proposed, list):
         return ""
@@ -1490,17 +1382,7 @@ def _section_item_id(section: str, n: int) -> str:
 
 
 def _merge_list_section(section: str, current: list, proposed: list, removed_ids: list[str] | None) -> list:
-    """Merge a list section by item id, preserving untouched entries and position.
-
-    - A current item whose id matches a proposed item is patched in place (its own
-      id and untnamed fields survive); it stays where it was.
-    - A current item not named by the model is untouched.
-    - An id in ``removed_ids`` is dropped.
-    - A proposed item with a model-supplied id that does not exist in the current
-      section (or with no id at all) is appended as a NEW entry with a freshly
-      generated id — the model cannot claim a known entry under a different id, so it
-      cannot reorder or renumber existing work/projects.
-    """
+    """按条目 id 就地合并列表模块，保留未提及条目及其顺序；未知 id 一律作为新条目追加并重编 id。"""
     if not isinstance(proposed, list):
         return deepcopy(current)
 
@@ -1508,8 +1390,7 @@ def _merge_list_section(section: str, current: list, proposed: list, removed_ids
     result: list = []
     for item in current:
         if not isinstance(item, dict):
-            # Non-dict legacy entries are preserved verbatim instead of silently
-            # dropped — a drop here could empty a section the user still sees.
+            # 保留旧数据里的非 dict 条目，避免静默清空模块。
             result.append(deepcopy(item))
             continue
         item_id = item.get("id")
@@ -1529,7 +1410,6 @@ def _merge_list_section(section: str, current: list, proposed: list, removed_ids
             merged_item[key] = value
         result.append(merged_item)
 
-    # Second pass: append genuinely new items the model introduced.
     existing_ids = {
         str(item.get("id"))
         for item in result
@@ -1557,13 +1437,7 @@ def merge_section_update(
     proposed: Any,
     removed_ids: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Reconcile a section-level update against the current resume snapshot.
-
-    ``section`` is a top-level resume key (basics/summary/education/skills/work/
-    projects/awards/custom_sections/layout). Dict sections merge field-level; list
-    sections merge by item id via :func:`_merge_list_section`, so a change touches
-    only the named entries. The returned value is the full merged resume data.
-    """
+    """将单模块增量改动合并到当前简历快照（对象模块字段级合并，列表模块按 id 合并）。"""
     current = deepcopy(current_data or {})
     if section in _LIST_SECTION_KEYS:
         current_section = current.get(section)
@@ -1581,7 +1455,6 @@ def merge_section_update(
 
 
 def _section_update_has_content(section: str, proposed: Any, removed_ids: list[str] | None) -> bool:
-    """Is there any real content to stage, or is the proposal effectively empty?"""
     if section in _LIST_SECTION_KEYS:
         if removed_ids:
             return True
@@ -1595,58 +1468,6 @@ def _section_update_has_content(section: str, proposed: Any, removed_ids: list[s
     return isinstance(proposed, dict) and any(str(value or "").strip() for value in proposed.values())
 
 
-def validate_section_update(
-    current_data: dict[str, Any] | None,
-    section: str,
-    proposed: Any,
-    history: list[dict[str, Any]] | None = None,
-    user_message: str = "",
-    removed_ids: list[str] | None = None,
-    search_evidence: list[str] | None = None,
-    known_basics: dict[str, Any] | None = None,
-    attachments: list[dict[str, Any]] | None = None,
-    library_evidence: list[dict[str, Any]] | None = None,
-) -> tuple[dict[str, Any] | None, list[str], str]:
-    """Validate a section-level change proposed by the AI service's ``update_section`` tool.
-
-    ``proposed`` is scoped to a single top-level resume section (basics/summary/education/
-    skills/work/projects/awards/custom_sections/layout). List sections are merged by item
-    id (:func:`merge_section_update`) so only the named entries change; dict sections merge
-    field-level. The same numeric anti-hallucination guard as :func:`validate_basics_field_update`
-    then applies to the merged snapshot, and the full merged resume is returned to be staged
-    as a pending change (it is NOT persisted here).
-
-    Returns ``(merged, suggestions, issue)`` — ``merged`` is ``None`` when ``issue`` is set.
-    """
-    if section not in _LIST_SECTION_KEYS and section not in _DICT_SECTION_KEYS:
-        return None, [], f"不支持修改的简历模块：{section}"
-    if not _section_update_has_content(section, proposed, removed_ids):
-        return None, [], "未提供需要修改的模块内容"
-    field_issue = _section_item_field_issue(section, proposed)
-    if field_issue:
-        return None, [], field_issue
-
-    merged = merge_section_update(current_data, section, proposed, removed_ids)
-    if merged == (current_data or {}):
-        return None, [], "模型没有生成实际内容变化，未创建待确认修改。"
-
-    payload: dict[str, Any] = {
-        "resume": {"resume_data": current_data or {}},
-        "history": history or [],
-        "user_message": user_message,
-        "attachments": list(attachments or []),
-        "search_evidence": search_evidence or [],
-        "known_basics": known_basics or {},
-        "library_evidence": library_evidence or [],
-    }
-    unverified = _unverified_numeric_claims(payload, merged)
-    if unverified:
-        sample = "、".join(sorted(unverified)[:5])
-        return None, [], f"检测到方案包含简历和对话中未提供的量化结果（{sample}），已阻止写入。"
-    suggestions = _actual_change_suggestions(current_data, merged)
-    return merged, suggestions, ""
-
-
 def validate_propose_change(
     current_data: dict[str, Any] | None,
     updates: list[dict[str, Any]] | None,
@@ -1657,17 +1478,7 @@ def validate_propose_change(
     attachments: list[dict[str, Any]] | None = None,
     library_evidence: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any] | None, list[str], str]:
-    """Validate an atomic change spanning several sections (``propose_change`` tool).
-
-    ``updates`` is a list of ``{section, proposed, removed_ids?}`` entries covering the
-    whole scope the agent wants to stage. Each is id-bounded-merged onto the SAME running
-    snapshot, then a single numeric anti-hallucination guard runs over the final result.
-    This lets the agent declare a change to multiple modules at once (the "change scope")
-    without the model re-emitting an entire resume — and without one section's change
-    being validated against a stale snapshot.
-
-    Returns ``(merged, suggestions, issue)`` — ``merged`` is ``None`` when ``issue`` is set.
-    """
+    """校验并合并 update_resume 提交的多模块提案，执行数值防幻觉守卫后返回待确认快照。"""
     if not isinstance(updates, list) or not updates:
         return None, [], "未提供需要修改的内容"
 
@@ -1708,24 +1519,6 @@ def validate_propose_change(
         return None, [], f"检测到方案包含简历和对话中未提供的量化结果（{sample}），已阻止写入。"
     suggestions = _actual_change_suggestions(current_data, merged)
     return merged, suggestions, ""
-
-
-def get_section_context(current_data: dict[str, Any] | None, section: str) -> dict[str, Any]:
-    """Return the requested section(s) from the resume, safely.
-
-    ``section`` may be a single top-level key or a comma-separated list. Returns the
-    matched sections keyed by section name so the AI service can read a section on demand
-    without shipping the whole resume. Unknown keys are omitted.
-    """
-    data = current_data or {}
-    wanted = [part.strip() for part in str(section).split(",") if part.strip()]
-    result: dict[str, Any] = {}
-    for key in wanted:
-        if key in _LIST_SECTION_KEYS and isinstance(data.get(key), list):
-            result[key] = data.get(key)
-        elif key in _DICT_SECTION_KEYS and isinstance(data.get(key), dict):
-            result[key] = data.get(key)
-    return result
 
 
 def _actual_change_suggestions(

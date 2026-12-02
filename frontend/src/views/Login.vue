@@ -38,14 +38,12 @@ const DEFAULT_AGREEMENT_HTML = `
   <p>请妥善保管账号密码及公开分享链接。AI 生成内容仅供参考，投递前请自行核对所有时间、数据与项目事实。</p>
 `
 
-// Login State
 const loginEmail = ref("")
 const loginPassword = ref("")
 const loginError = ref("")
 const loginSuccess = ref("")
 const loggingIn = ref(false)
 
-// Register State
 const regForm = ref({ username: "", email: "", password: "", verification_code: "" })
 const regError = ref("")
 const regSuccess = ref("")
@@ -54,7 +52,6 @@ const codeSeconds = ref(0)
 const sendingCode = ref(false)
 let countdownTimer: number | undefined
 
-// Password Reset State
 const resetForm = ref({ email: "", verification_code: "", new_password: "" })
 const resetError = ref("")
 const resetSuccess = ref("")

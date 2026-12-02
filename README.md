@@ -7,77 +7,94 @@ ResumeFlow 是一个面向求职者的智能简历生成与优化平台，提供
 ## 主要功能
 
 - 账号注册、邮箱验证码、JWT 登录与个人资料管理
-- 简历列表、创建、复制、版本保存、文件导入与公开分享
-- 三栏式简历编辑器（模块侧栏 + 表单/AI 对话 + A4 预览），支持模块化编辑、拖拽排序、头像裁剪上传和自动保存
-- 多套简历模板，支持字体、颜色、间距、头像显示等样式配置
-- 后端 HTML 预览，浏览器预览与 PDF 导出共用渲染服务
-- AI 统一对话入口：修改、润色、翻译、JD 优化、生成都在同一条对话里完成，AI 产出需用户确认后才写入简历
-- 简历中英互译：自动识别原文语言，保持模块结构与富文本格式，翻译轮次在「AI 记录」中可见并按 `feature=translate` 单独计费（注意「生成历史」页里的翻译页签只聚合 LangChain 旧链路记录，新链路轮次请到 AI 记录查看）
+- 简历列表、创建（空白模板 / 行业起手式 / AI 生成 / 文件导入）、复制、版本保存、头像库与公开分享
+- 三栏式工作区（侧栏简历与会话 + 表单/AI 对话 + A4 预览），支持模块化编辑、拖拽排序、头像裁剪上传和自动保存
+- 信息库（原子信息）：用户级跨简历事实池，支持从简历提取、按分类管理、导入任意简历，以及对话中由 Agent 检索与提案入库
+- 12 套简历模板，支持字体、颜色、间距、头像显示等样式配置
+- 后端 HTML 预览，浏览器预览、分享页与 PDF 导出共用渲染服务
+- AI 统一对话入口：内置 6 个技能（`/诊断` `/JD匹配` `/重写经历` `/润色` `/翻译` `/开场白`），支持多模态识图、联网搜索（可选）与逐条审阅，AI 产出需用户确认后才写入简历
+- 用户自带模型（BYOK）与自定义技能：支持多模型配置、推理强度调节、单文件/ZIP/文件夹导入技能包，密钥采用独立 Fernet 口令加密并留存使用审计
+- 模型目录管理台与路由组：后台维护上游服务商、拉取模型列表、models.dev 资料补全、探活、查余额/套餐用量与多模型故障转移
 - Flow Points 点数、AI 使用记录、兑换码与点数流水
-- PDF 导出，默认使用 Playwright + Chromium，支持 WeasyPrint 兜底（Word 导出已下线，见下文）
+- PDF 导出（默认 Playwright + Chromium，支持 WeasyPrint 兜底；Word 导出已下线，见下文）
 - JSON 导出：完整快照（标题、语言、模板与样式配置、简历数据），可再导入回填成一份新简历，不消耗点数
 - MinIO / 阿里云 OSS 对象存储，支持代理访问或公开 URL
-- 用户反馈、站内公告、模板管理和管理后台
+- 用户反馈、站内公告、操作审计日志、模板管理和管理后台
 
 ## 技术栈
 
-- 后端：FastAPI、SQLAlchemy、Alembic、MySQL、Redis
+- 后端：FastAPI、SQLAlchemy 2.x、Alembic、MySQL 8、Redis 7
 - 前端：Vue 3、TypeScript、Vite、Vue Router、Pinia、Tailwind CSS
 - PDF 导出：Playwright、Chromium、WeasyPrint
 - 存储：MinIO、阿里云 OSS
-- AI 服务：Node.js 旁路服务，承载 pi-agent 运行时（`ai-service/`，见 `docs/architecture/pi-agent重构设计.md`）
+- AI 服务：Node.js 22 旁路服务，承载 pi-agent 运行时（`ai-service/`，见 `docs/PROJECT-OVERVIEW.md` §7）
 
 ## 项目结构
 
 ```text
-VitaFlow/
-├── backend/                         # FastAPI 后端
+vitaflow/
+├── backend/                         # FastAPI 后端（:8000）
 │   ├── app/
-│   │   ├── api/                     # 认证、简历、AI、分享、导出及管理端接口
-│   │   ├── core/                    # 配置、数据库、Redis、安全、日志和统一响应
+│   │   ├── api/                     # 认证、简历、AI、信息库、头像库、自带模型、分享、导出及管理端接口
+│   │   ├── core/                    # 配置、数据库、Redis、安全/加密、契约上限、启动自检与简历 Schema
 │   │   ├── models/                  # SQLAlchemy 数据模型
 │   │   ├── schemas/                 # Pydantic 请求与响应结构
 │   │   ├── services/                # 核心业务服务
 │   │   │   ├── ai/                  # 仅 token_usage.py：Token 计量工具
-│   │   │   └── storage/             # MinIO / 阿里云 OSS 统一存储层
+│   │   │   └── storage/             # MinIO / 阿里云 OSS / 本地统一存储层
 │   │   ├── static/                  # 字体及简历预览、打印公共样式
 │   │   ├── templates/resume/        # Jinja2 简历模板与模板片段
 │   │   └── main.py                  # FastAPI 应用入口
 │   ├── alembic/
 │   │   └── versions/                # 数据库迁移版本
+│   ├── scripts/                     # 运维与轨迹导出脚本（export_traces.py）
+│   ├── tests/                       # 后端单元、接口与文档一致性测试（pytest）
 │   ├── .env.example                 # 后端环境变量示例
 │   ├── alembic.ini                  # Alembic 配置
-│   ├── requirements.txt             # Python 依赖
+│   ├── requirements.txt             # Python 运行依赖（已锁定版本）
+│   ├── requirements-dev.txt         # Python 测试依赖（pytest）
 │   └── README.md                    # 后端开发与部署说明
 ├── ai-service/                      # Node AI 服务（pi-agent 运行时，:8300）
-│   ├── src/                         # server / agent / prompt / skills / tools / billing / catalog
+│   ├── src/                         # server / agent / prompt / skills / tools / billing / catalog / router / trace
+│   ├── .env.example                 # AI 服务环境变量示例
+│   ├── models.json.example          # 模型目录与路由组示例
 │   └── README.md                    # AI 服务说明与运行方式
-├── frontend/                        # Vue 3 前端
+├── frontend/                        # Vue 3 前端（:5173）
 │   ├── src/
-│   │   ├── api/                     # Axios 封装及各业务 API
+│   │   ├── api/                     # Axios 封装、AI 流式客户端及各业务 API
 │   │   ├── components/
 │   │   │   ├── admin/               # 管理后台组件
 │   │   │   ├── ai/                  # 对话面板、思考过程、工具进度与变更确认组件
+│   │   │   ├── announcement/        # 公告弹窗与提示组件
+│   │   │   ├── common/              # 跨业务通用状态与展示组件
 │   │   │   ├── editor/              # 简历编辑器及字段表单
+│   │   │   ├── home/                # 首页与落地页组件
+│   │   │   ├── layout/              # 公开页布局与工作区外壳（WorkspaceShell / Sidebar）
 │   │   │   ├── preview/             # A4、HTML 与 PDF 预览组件
 │   │   │   ├── resume/              # 简历列表、创建、导入与分享组件
 │   │   │   ├── templates/           # 模板缩略预览（TemplatePreview）
-│   │   │   └── ui/                  # 通用基础 UI 组件
+│   │   │   ├── ui/                  # 通用基础 UI 组件
+│   │   │   └── workspace/           # 工作区首页、模板中心、全部简历、密钥隐私面板
+│   │   ├── composables/             # 可复用组合式函数（useXxx）
+│   │   ├── lib/                     # Markdown 渲染、富文本清理与信息库映射
 │   │   ├── router/                  # 路由定义与访问守卫
-│   │   ├── stores/                  # 用户、简历和编辑器 Pinia 状态
-│   │   ├── styles/                  # 全局样式
-│   │   ├── types/                   # API、用户、简历和 AI 类型定义
+│   │   ├── stores/                  # 用户、简历、编辑器与会话 Pinia 状态
+│   │   ├── styles/                  # 全局样式与设计 token（wb-theme.css）
+│   │   ├── types/                   # API、用户、简历和对话类型定义
 │   │   ├── utils/                   # Diff、分页、预设与本地化工具
 │   │   ├── views/                   # 页面级视图
 │   │   ├── App.vue                  # 根组件
 │   │   └── main.ts                  # 前端应用入口
 │   ├── .env.example                 # 前端环境变量示例
 │   ├── package.json                 # 前端依赖与脚本
-│   ├── components.json              # shadcn-vue 生成器配置
 │   ├── vite.config.ts               # Vite 配置
 │   └── README.md                    # 前端开发说明
 ├── docs/                            # 架构、AI 专题、设计规范与决策记录（索引见 docs/README.md）
+├── scripts/audit/                   # 前端视觉与交互回归脚本（npm run audit:ui）
+├── .env.example                     # Docker Compose 根目录环境变量示例
+├── docker-compose.yml               # 开发态 / 全栈态编排配置
 ├── AGENTS.md                        # 代码代理与协作约束
+├── CONTEXT.md                       # 项目领域术语表
 ├── LICENSE                          # PolyForm Noncommercial 许可证
 └── README.md                        # 项目总览
 ```
@@ -96,14 +113,14 @@ VitaFlow/
 | 简历 JSON 结构与字段表 | [`docs/data/resume-schema.md`](docs/data/resume-schema.md) |
 | 为什么这样设计（关键技术取舍） | [`docs/PROJECT-OVERVIEW.md`](docs/PROJECT-OVERVIEW.md) §14 |
 
-> `docs/learning/` 是开发过程的学习笔记，01～04 写于 LangChain 时代，仅作参考，不代表当前实现。
+> `docs/learning/` 仅保留两篇 pi-agent 时代的复盘笔记（06、07），供原理参考，不代表当前完整实现；现状一律以 `docs/PROJECT-OVERVIEW.md` 为准。
 
 ## 环境要求
 
-- Python 3.9+
-- Node.js 18+
+- Python 3.11+
+- Node.js 22+（`ai-service` 与前端构建均基于 Node 22）
 - MySQL 8+
-- Redis 6+
+- Redis 7+
 - MinIO 或阿里云 OSS，头像、公告图片、AI 对话图片等上传能力需要对象存储
 - Chromium 或 Playwright 浏览器，PDF 导出需要
 
@@ -139,7 +156,7 @@ CREATE DATABASE vitaflow DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_c
 cd backend
 python -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.txt      # 需要跑 pytest 时改用 requirements-dev.txt
 cp .env.example .env
 ```
 
@@ -179,7 +196,9 @@ npm run dev
 
 完整配置示例见：
 
+- [.env.example](.env.example)（Docker Compose 根目录配置）
 - [backend/.env.example](backend/.env.example)
+- [ai-service/.env.example](ai-service/.env.example)
 - [frontend/.env.example](frontend/.env.example)
 
 常用配置：
@@ -189,13 +208,15 @@ npm run dev
 | `APP_ENV`、`APP_DEBUG` | 应用环境与调试模式 |
 | `CORS_ORIGINS` | 允许访问后端的前端地址 |
 | `TRUSTED_PROXY_NETWORKS` | 采信 `X-Forwarded-For` 的反向代理网段，默认回环 + Docker 私网。超范围时一律以 TCP 对端地址为准 |
-| `DB_*` | MySQL 连接 |
+| `DB_*` | MySQL 连接与连接池配置 |
 | `REDIS_URL`、`REDIS_KEY_PREFIX` | Redis 连接、验证码、限频、缓存和并发锁 |
 | `JWT_SECRET_KEY`、`JWT_ACCESS_TOKEN_EXPIRE_MINUTES` | 登录令牌签名与过期时间。生产环境必须 ≥32 字节且不能是示例默认值，否则服务拒绝启动 |
 | `ADMIN_EMAILS` | 管理员邮箱白名单，多个邮箱用英文逗号分隔 |
 | `SMTP_*` | 邮箱验证码和反馈回复邮件 |
 | `AI_SERVICE_URL`、`AI_SERVICE_TOKEN` | ai-service 旁路地址与共享调用令牌 |
 | `AI_SERVICE_CONTEXT_MESSAGES` | 每轮注入模型的历史消息条数上限（默认 12，硬顶 40） |
+| `AI_TURN_TIMEOUT_MS`、`AI_PROXY_READ_TIMEOUT_MS` | AI 回合超时链（需满足 Node ≤ 后端代理 ≤ Nginx，启动自检会校验） |
+| `SEARCH_PROVIDER`、`SEARCH_API_KEY` | ai-service 联网搜索开关（`none` / `bocha` / `tavily`），配置后才注册 `web_search` 工具 |
 | `BYOK_ENCRYPTION_KEYS`、`BYOK_ALLOW_PRIVATE_NETWORK` | 用户自带 API Key 的加密密钥与内网探测开关 |
 | `STORAGE_PROVIDER` | `minio` 或 `aliyun_oss` |
 | `STORAGE_PUBLIC_URL_MODE` | `proxy` 或 `public` |
@@ -294,12 +315,16 @@ ADMIN_EMAILS=admin@example.com
 
 - `/api/auth`：注册、登录、验证码、用户资料
 - `/api/resumes`：简历 CRUD、版本、预览、分享、导出
-- `/api/templates`：模板列表和模板详情
-- `/api/ai`：AI 对话（NDJSON 流式）、能力查询、任务记录与 Flow Points
+- `/api/info-fragments`：信息库（原子信息）CRUD、提取与导入简历
+- `/api/avatars`：账号级头像库管理
+- `/api/user-ai`：用户自带模型（BYOK）、自定义技能与安全审计
+- `/api/templates`、`/api/resume-starters`：模板列表与行业起手式
+- `/api/shares`：公开分享页读取（无需登录）
+- `/api/ai`：AI 对话（NDJSON 流式）、会话管理、能力查询、任务记录与 Flow Points
 - `/api/files`：头像、公告图片、AI 对话图片和文件代理
 - `/api/announcements`：站内公告
 - `/api/feedback`：用户反馈
-- `/api/admin`：管理后台
+- `/api/admin`：管理后台（含模型目录代理与操作审计日志）
 
 前端主要页面（完整路由表含守卫逻辑见 [`docs/PROJECT-OVERVIEW.md`](docs/PROJECT-OVERVIEW.md) §8.1）：
 
@@ -307,7 +332,7 @@ ADMIN_EMAILS=admin@example.com
 - `/login`、`/register`：登录与注册（两个路由共用 `Login.vue`）
 - `/workspace`：工作区首页（左侧栏为简历与会话入口，中间为对话）
 - `/workspace/:id`：工作区内的简历编辑器与预览
-- `/workspace/{templates,resumes,help,profile,announcements,ai-records,admin}`：模板中心、全部简历、帮助中心、个人中心、公告历史、Flow Points 与记录、管理后台
+- `/workspace/{templates,resumes,info,settings,help,profile,announcements,ai-records,admin}`：模板中心、全部简历、信息库、模型与技能设置、帮助中心、个人中心、公告历史、Flow Points 与记录、管理后台
 - `/templates`、`/share/:token`：访客公开模板页与公开分享页
 - 旧链接（`/resumes*`、`/help`、`/profile`、`/announcements`、`/ai-records`、`/admin`）保留重定向到对应的 `/workspace/*`
 

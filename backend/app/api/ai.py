@@ -127,16 +127,12 @@ class UpdateResumeRequest(BaseModel):
 
 
 class SearchEvidenceItem(BaseModel):
-    """One normalized web_search hit (tools/searchAdapters.ts SearchHit)."""
-
     title: str = ""
     url: str = ""
     snippet: str = ""
 
 
 class SearchEvidenceRequest(BaseModel):
-    """Search results reported by the AI service's web_search tool for guard evidence."""
-
     user_id: int
     resume_id: int
     query: str
@@ -151,8 +147,6 @@ AI_CHAT_FEATURES = frozenset(
 
 
 class AiServiceUsageEntry(BaseModel):
-    """One model's aggregated usage for a finished chat turn (ticket 07)."""
-
     provider: str
     model: str
     requests: int = Field(default=1, ge=1)
@@ -164,15 +158,7 @@ class AiServiceUsageEntry(BaseModel):
 
 
 class ToolQualityStep(BaseModel):
-    """Content-free per-tool-step quality line (name/outcome/duration/category).
-
-    The AI service strips ``label``/``detail``/``id`` before posting — those may
-    echo resume content, so they keep dying with the chat message. These
-    aggregates ride onto the AiTask fact row and survive resume deletion, keeping
-    the admin tool-quality panel aligned with the feature breakdown. The single
-    exception is ``reason``: a failed step's validation verdict (curated, never a
-    resume payload), kept so the dashboard can group failures by cause.
-    """
+    """写入 AiTask 事实表的无内容工具质量步骤（删简历后仍保留，不含简历正文）。"""
 
     name: str = Field(max_length=60)
     status: Literal["end"]
@@ -184,17 +170,12 @@ class ToolQualityStep(BaseModel):
     @field_validator("reason", mode="after")
     @classmethod
     def _clamp_reason(cls, value: str | None) -> str | None:
-        # 与 tool_quality 上限同口径：辅助字段超限截断即可，不拒整份计费上报
+        # 辅助字段超限仅截断，不拒整份计费上报。
         return value[:60] if value else value
 
 
 class TurnTiming(BaseModel):
-    """Content-free per-turn latency breakdown in ms (对话环节质量看板的回合样本).
-
-    Deliberately permissive (floats allowed, no sign/total checks): this is
-    auxiliary data and must never 422 the billing report — sanity filtering
-    happens at aggregation time in the admin dashboard.
-    """
+    """回合耗时分解（毫秒）；辅助数据放宽校验，避免因异常值导致计费上报 422。"""
 
     first_token_ms: float | None = None
     tool_ms: float | None = None
@@ -205,19 +186,11 @@ class TurnTiming(BaseModel):
 
 
 class AiServiceUsageRequest(BaseModel):
-    """End-of-request usage report the Node AI service posts to FastAPI.
-
-    ``feature`` is the quick command the turn ran (polish/translate/optimize/
-    generate/greeting) or "chat" for free-form messages — it powers the admin
-    feature breakdown. ``status="failed"`` turns carry no usage: they only
-    record a failed turn so the success rate reflects real failures instead of
-    silently dropping them (failed turns are never billed).
-    """
+    """ai-service 回合结束后上报的用量与质量统计；status="failed" 仅记失败不计费。"""
 
     user_id: int
     resume_id: int | None = None
-    # 被回复的用户消息 id（与轨迹上报同一个键）。有它就能判定「这条上报是不是
-    # 已经结算过的回合」，重试与丢包不会二次建任务、二次扣点（RF-007）。
+    # 被回复的用户消息 id，兼作计费幂等键，防止重试重复建任务扣点。
     turn_id: int | None = Field(default=None, ge=1)
     feature: str | None = None
     tool_calls: int = Field(default=0, ge=0)
@@ -226,24 +199,17 @@ class AiServiceUsageRequest(BaseModel):
     usage: list[AiServiceUsageEntry] = Field(default_factory=list)
     tool_quality: list[ToolQualityStep] = Field(default_factory=list)
     turn_timing: TurnTiming | None = None
-    # 路由组场景：usage 里的 provider/model 是解析后的具体成员，结算时若成员
-    # 自身没有映射配置，回退到请求原始引用（group/<id>）对应的配置计费。
+    # 路由组解析前的原始引用：成员模型未单独定价时回退到组策略结算。
     requested_ref: str | None = None
 
     @field_validator("tool_quality", mode="after")
     @classmethod
     def _cap_tool_quality(cls, value: list[ToolQualityStep]) -> list[ToolQualityStep]:
-        # 质量摘要是辅助数据：超限只截断，绝不能把整份计费上报顶成 422
         return value[:50]
 
 
 class AiServiceTraceRequest(BaseModel):
-    """Agent 轨迹（L1）上报体，见 docs/ai/ai-trajectory.md。
-
-    刻意不做严格的事件模型：轨迹 schema 会随分析需求加字段，用 dict 接住
-    才不会让一次字段扩展把整条上报顶成 422。长度做上限保护即可 —— 事件数
-    是回合内工具次数的量级，200 条已远超正常值。
-    """
+    """Agent L1 轨迹上报体；events 保持 dict 结构以便扩展字段而不触发 422。"""
 
     trace_id: str = Field(min_length=8, max_length=64)
     turn_id: int | None = None
@@ -262,7 +228,6 @@ class AiServiceTraceRequest(BaseModel):
 
 
 def require_ai_service_token(request: Request) -> None:
-    """Gate the internal tool-callback endpoints to the Node AI service only."""
     supplied = request.headers.get("x-ai-service-token") or ""
     expected = settings.ai_service_token
     if not expected or not supplied or not hmac.compare_digest(supplied, expected):
@@ -1075,13 +1040,7 @@ def service_search_evidence(
     payload: SearchEvidenceRequest,
     _: TurnTicket = Depends(require_turn_ticket),
 ):
-    """Internal tool callback: record web_search results as guard evidence.
-
-    The Node AI service's ``web_search`` tool posts its normalized hits here
-    (best-effort — a failed POST must not fail the search). Stored memory-only
-    with a TTL; the numeric anti-hallucination guard reads them back as a fourth
-    evidence source when validating this user/resume's pending changes.
-    """
+    """记录 web_search 结果作为本轮数值防幻觉守卫的外部证据（仅内存 TTL）。"""
     stored = store_search_evidence(
         payload.user_id,
         payload.resume_id,
@@ -1195,19 +1154,8 @@ def report_ai_service_usage(
     request: Request,
     db: Session = Depends(get_db),
 ):
-    """Settle Flow Points for a finished AI-service chat turn (ticket 07).
-
-    The Node AI service aggregates provider-reported token usage per model from
-    the pi event stream and posts it here once the turn ends. Each entry is
-    billed at its own model granularity: the config mapped by ``model_ref``
-    supplies the chat rates (points_per_call + per-million-token), and the
-    settlement goes through ``settle_task_flow_points`` — the exact ledger path
-    the legacy LangChain chat uses, so balances and transactions reconcile.
-
-    An unmapped ref still bills (never lose a charge) at the default ai_chat
-    rule. Failed turns are never reported, matching the legacy refund rule.
-    """
-    # 记账是最值得防的一步：令牌泄漏时，一张为别人签的票据也不该能改这里的余额。
+    """按模型粒度结算对话回合 Flow Points；未映射 ref 按默认 ai_chat 规则兜底，失败回合不计费。"""
+    # 记账必须校验回合票据，防止服务令牌泄漏时越权改动他人余额。
     guard_turn_scope(
         _verify_service_ticket(request),
         user_id=payload.user_id,

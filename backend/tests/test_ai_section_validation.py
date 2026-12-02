@@ -1,17 +1,7 @@
-"""Pure-unit tests for validate_section_update — the section-level validation seam.
-
-Mirrors validate_basics_field_update but generalizes to any section: the AI service's
-update_section tool proposes a section change (merged by item id), and this guard runs
-the numeric anti-hallucination check and returns a merged resume snapshot to stage as a
-pending change. Pure/DB-free by design.
-"""
+"""模块级与多模块简历提案校验单测（validate_propose_change / merge_section_update）。"""
 import unittest
 
-from app.services.ai_chat_service import (
-    get_section_context,
-    validate_propose_change,
-    validate_section_update,
-)
+from app.services.ai_chat_service import validate_propose_change
 
 
 CURRENT = {
@@ -32,18 +22,40 @@ def _history():
     ]
 
 
+def _validate_single(
+    current_data,
+    section,
+    proposed,
+    history=None,
+    user_message="",
+    *,
+    removed_ids=None,
+    known_basics=None,
+):
+    entry = {"section": section, "proposed": proposed}
+    if removed_ids is not None:
+        entry["removed_ids"] = removed_ids
+    return validate_propose_change(
+        current_data,
+        [entry],
+        history,
+        user_message,
+        known_basics=known_basics,
+    )
+
+
 class ValidateSectionUpdateTest(unittest.TestCase):
     def test_field_level_location_change_via_basics_section(self):
-        merged, suggestions, issue = validate_section_update(
+        merged, suggestions, issue = _validate_single(
             CURRENT, "basics", {"location": "深圳"}, _history(), "把地点改成深圳"
         )
         self.assertEqual(issue, "")
         self.assertEqual(merged["basics"]["location"], "深圳")
-        self.assertEqual(merged["basics"]["name"], "张三")  # untouched basics survive
+        self.assertEqual(merged["basics"]["name"], "张三")
         self.assertIn("基本信息", suggestions[0])
 
     def test_list_item_patched_by_id_keeps_siblings(self):
-        merged, suggestions, issue = validate_section_update(
+        merged, suggestions, issue = _validate_single(
             CURRENT,
             "work",
             [{"id": "work_1", "position": "实习"}],
@@ -53,13 +65,10 @@ class ValidateSectionUpdateTest(unittest.TestCase):
         self.assertEqual(issue, "")
         self.assertEqual(len(merged["work"]), 2)
         self.assertEqual(merged["work"][0]["position"], "实习")
-        self.assertEqual(merged["work"][1]["company"], "B 公司")  # sibling untouched
+        self.assertEqual(merged["work"][1]["company"], "B 公司")
 
     def test_entry_with_unknown_field_is_blocked(self):
-        # The model invented `items` for a skills entry (the template renders
-        # `keywords`) — a shape the template silently renders as nothing. It must be
-        # blocked with the supported fields named so the model can self-correct.
-        merged, suggestions, issue = validate_section_update(
+        merged, suggestions, issue = _validate_single(
             {}, "skills", [{"name": "大模型应用", "items": ["RAG", "LangChain"]}], _history(), "补一下技能"
         )
         self.assertIsNone(merged)
@@ -68,9 +77,7 @@ class ValidateSectionUpdateTest(unittest.TestCase):
         self.assertIn("keywords", issue)
 
     def test_award_with_title_field_is_blocked(self):
-        # Same failure class: awards render `name`, not `title` (a mismatch that
-        # produced an empty-looking 荣誉奖项 section in production).
-        merged, suggestions, issue = validate_section_update(
+        merged, suggestions, issue = _validate_single(
             {}, "awards", [{"title": "国家奖学金"}], _history(), "加个奖项"
         )
         self.assertIsNone(merged)
@@ -78,17 +85,13 @@ class ValidateSectionUpdateTest(unittest.TestCase):
         self.assertIn("name", issue)
 
     def test_contact_fields_from_library_count_as_evidence(self):
-        """信息库里的手机号/邮箱是既有事实，不应被当成「未提供的量化结果」。
-
-        真实故障：Agent 从信息库补基本信息时，手机号和邮箱里的数字不在简历与
-        对话里，整次 basics 更新被拒，模型连续重试 8 次仍失败。
-        """
+        """信息库里的手机号/邮箱是既有事实，不应被当成「未提供的量化结果」。"""
         known = {
             "fragment_id": 62,
             "title": "卢俊隆",
             "payload": {"name": "卢俊隆", "phone": "13727784150", "email": "lujunlong631@163.com"},
         }
-        merged, suggestions, issue = validate_section_update(
+        merged, suggestions, issue = _validate_single(
             CURRENT,
             "basics",
             {"phone": "13727784150", "email": "lujunlong631@163.com", "location": "广州"},
@@ -103,7 +106,7 @@ class ValidateSectionUpdateTest(unittest.TestCase):
 
     def test_contact_number_not_in_library_is_still_blocked(self):
         known = {"fragment_id": 62, "payload": {"name": "卢俊隆", "phone": "13727784150"}}
-        merged, suggestions, issue = validate_section_update(
+        merged, suggestions, issue = _validate_single(
             CURRENT,
             "basics",
             {"phone": "13999999999"},
@@ -115,7 +118,7 @@ class ValidateSectionUpdateTest(unittest.TestCase):
         self.assertIn("量化", issue)
 
     def test_fabricated_number_in_prose_is_still_blocked(self):
-        merged, suggestions, issue = validate_section_update(
+        merged, suggestions, issue = _validate_single(
             CURRENT,
             "summary",
             {"content": "主导秒杀系统，支撑 12 万 QPS"},
@@ -126,9 +129,7 @@ class ValidateSectionUpdateTest(unittest.TestCase):
         self.assertIn("量化", issue)
 
     def test_hallucinated_quantified_result_is_blocked(self):
-        # The model invents a time range that appears ONLY in its proposal (never in the
-        # resume or the user's own words), so the numeric anti-hallucination guard blocks it.
-        merged, suggestions, issue = validate_section_update(
+        merged, suggestions, issue = _validate_single(
             CURRENT,
             "work",
             [{"id": "work_1", "start_date": "2023-2024"}],
@@ -140,7 +141,7 @@ class ValidateSectionUpdateTest(unittest.TestCase):
         self.assertIn("量化", issue)
 
     def test_no_actual_change_is_reported(self):
-        merged, suggestions, issue = validate_section_update(
+        merged, suggestions, issue = _validate_single(
             CURRENT, "summary", {"content": "五年前端经验"}, _history()
         )
         self.assertIsNone(merged)
@@ -148,7 +149,7 @@ class ValidateSectionUpdateTest(unittest.TestCase):
         self.assertIn("变化", issue)
 
     def test_unknown_section_is_rejected(self):
-        merged, suggestions, issue = validate_section_update(CURRENT, "hobbies", [{"id": "x"}], _history())
+        merged, suggestions, issue = _validate_single(CURRENT, "hobbies", [{"id": "x"}], _history())
         self.assertIsNone(merged)
         self.assertEqual(suggestions, [])
         self.assertTrue(issue)
@@ -156,13 +157,13 @@ class ValidateSectionUpdateTest(unittest.TestCase):
     def test_empty_proposal_is_rejected(self):
         for proposed in (None, [], {}, [{"id": "work_999", "company": ""}]):
             with self.subTest(proposed=proposed):
-                merged, suggestions, issue = validate_section_update(CURRENT, "work", proposed, _history())
+                merged, suggestions, issue = _validate_single(CURRENT, "work", proposed, _history())
                 self.assertIsNone(merged)
                 self.assertEqual(suggestions, [])
                 self.assertTrue(issue)
 
     def test_explicit_removal_is_a_valid_change(self):
-        merged, suggestions, issue = validate_section_update(
+        merged, suggestions, issue = _validate_single(
             CURRENT, "work", [], _history(), "删除 A 公司的经历", removed_ids=["work_1"]
         )
         self.assertEqual(issue, "")
@@ -170,9 +171,7 @@ class ValidateSectionUpdateTest(unittest.TestCase):
         self.assertTrue(suggestions)
 
     def test_appending_a_new_list_entry_survives_validation(self):
-        # A brand-new entry (no id) is minted by the merge; the numeric anti-hallucination
-        # guard must NOT flag the generated id's trailing digit. Locks the append path end-to-end.
-        merged, suggestions, issue = validate_section_update(
+        merged, suggestions, issue = _validate_single(
             {"education": [{"id": "edu_1", "school": "甲大学"}]},
             "education",
             [{"school": "乙大学", "degree": "硕士"}],
@@ -331,26 +330,6 @@ class ValidateProposeChangeTest(unittest.TestCase):
         )
         self.assertIsNone(merged)
         self.assertIn("88%", issue)
-
-
-class GetSectionContextTest(unittest.TestCase):
-    def test_reads_requested_section_on_demand(self):
-        ctx = get_section_context(CURRENT, "work")
-        self.assertIn("work", ctx)
-        self.assertEqual(ctx["work"], CURRENT["work"])
-        self.assertNotIn("basics", ctx)
-
-    def test_reads_comma_separated_sections(self):
-        ctx = get_section_context(CURRENT, "work,summary,basics")
-        self.assertEqual(set(ctx.keys()), {"work", "summary", "basics"})
-
-    def test_omits_unknown_or_invalid_sections(self):
-        ctx = get_section_context(CURRENT, "nope,work,hobbies")
-        self.assertEqual(set(ctx.keys()), {"work"})
-
-    def test_empty_section_string_returns_nothing(self):
-        self.assertEqual(get_section_context(CURRENT, ""), {})
-        self.assertEqual(get_section_context(CURRENT, "   "), {})
 
 
 if __name__ == "__main__":

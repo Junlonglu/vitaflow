@@ -1,14 +1,3 @@
-/**
- * web_search tool: fetch public web facts (industry norms, job requirements,
- * company background) the resume/conversation cannot supply. Pure Node — results
- * come straight from the provider adapter; the only FastAPI contact is a
- * best-effort evidence POST so the backend's numeric anti-hallucination guard
- * can treat this round's search results as a fourth evidence source. That POST
- * must never fail the search itself.
- *
- * Registration is gated by config (SEARCH_PROVIDER + SEARCH_API_KEY): with
- * provider "none" the tool simply does not exist for the model.
- */
 import { Type } from "typebox";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { toolHttpSignal } from "./http.js";
@@ -16,17 +5,14 @@ import { bochaSearch, tavilySearch, type SearchHit, type SearchProviderName } fr
 
 export interface SearchToolDeps {
   fetch: typeof globalThis.fetch;
-  /** FastAPI base URL for the evidence callback. */
   fastapiBaseUrl: string;
   serviceToken: string;
-  /** 回合票据（RF-008）。 */
   turnTicket: string;
   userId: number;
   resumeId: number;
   provider: SearchProviderName;
   apiKey: string;
   baseUrl?: string;
-  /** Hard ceiling for results per call (the model's count may only lower it). */
   maxResults: number;
 }
 

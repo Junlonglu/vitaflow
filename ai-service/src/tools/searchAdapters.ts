@@ -1,8 +1,3 @@
-/**
- * Web-search provider adapters behind the web_search tool: each provider is a
- * ~30-line REST call normalized to SearchHit[], so swapping providers never
- * touches the tool or the agent. The injected fetch keeps tests deterministic.
- */
 export interface SearchHit {
   title: string;
   url: string;
@@ -27,7 +22,6 @@ function str(value: unknown): string {
   return String(value ?? "").trim();
 }
 
-/** 博查（Bocha）：POST /v1/web-search，响应 data.webPages.value[].name/url/summary。 */
 export function bochaSearch(deps: SearchAdapterDeps) {
   return async (query: string, count: number, signal?: AbortSignal): Promise<SearchHit[]> => {
     const base = (deps.baseUrl || "https://api.bochaai.com").replace(/\/+$/, "");
@@ -51,7 +45,6 @@ export function bochaSearch(deps: SearchAdapterDeps) {
   };
 }
 
-/** Tavily：POST /search，响应 results[].title/url/content。 */
 export function tavilySearch(deps: SearchAdapterDeps) {
   return async (query: string, count: number, signal?: AbortSignal): Promise<SearchHit[]> => {
     const base = (deps.baseUrl || "https://api.tavily.com").replace(/\/+$/, "");

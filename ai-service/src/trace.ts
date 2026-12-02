@@ -1,23 +1,7 @@
-/**
- * Agent 轨迹采集（docs/ai/ai-trajectory.md 的 P0 落地）。
- *
- * 一次对话回合在别处只留下"结果"（回复文本、用户看得到的策展步骤行），
- * 而 RSI 要的是"决策过程"：模型调了哪个工具、改了哪些模块、改了几条、
- * 失败了属于哪类错误、这一轮用的是哪一版提示词。这些信息在 ai-service
- * 里全都出现过一遍，随后被丢弃 —— 本模块在丢弃前把它们抄成事件流。
- *
- * L1 原则：只记结构与计数，不记任何简历内容、用户原话、工具入参原文。
- * 唯一的例外是 `use_skill` 的技能 id 与 `args_digest.keys`（参数名，不是值），
- * 两者都不构成 PII，因此可以永久留存。
- *
- * 写入策略：回合结束时整包 POST 一次（而不是逐事件推）。理由是 P0 只做 L1，
- * 事件量是个位数、丢失窗口等于"回合本身失败"，而多次 HTTP 反而会把链路
- * 复杂度抬到计费上报那个级别。逐事件实时写留给 P1 的 L2 通道。
- */
+// L1 隐私边界：只记录结构与计数，不记录任何简历内容、用户原话或工具入参原文。
 import { createHash, randomUUID } from "node:crypto";
 import type { ModelUsage } from "./usage.js";
 
-/** 事件流 schema 版本；新增字段不涨版本，改语义才涨。 */
 export const TRACE_SCHEMA_VERSION = 1;
 
 export type TraceEventType = "turn_start" | "tool_call" | "tool_result" | "turn_end";
@@ -27,17 +11,11 @@ export interface TraceEvent {
   seq: number;
   type: TraceEventType;
   trace_id: string;
-  /** 绝对毫秒，便于和别处日志对齐。 */
   ts: number;
-  /** 相对回合开始的毫秒偏移，分析主用这个。 */
   t_ms: number;
   [key: string]: unknown;
 }
 
-/**
- * 分段版本号。整份 systemPrompt 的 hash 没有意义 —— 它含当前简历，每轮都变。
- * rules / schema / skill 三段各自稳定，组合起来才能回答"效果变化是谁引起的"。
- */
 export interface TraceVersions {
   rules: string;
   schema: string;
@@ -66,7 +44,6 @@ export interface TraceMeta {
   input: { chars: number; attachments: number };
 }
 
-/** 工具参数的结构摘要：模块、条目数、字段数、长度 —— 不含任何字段值。 */
 export interface ArgsDigest {
   keys: string[];
   args_chars: number;
@@ -122,18 +99,11 @@ export interface TurnTracer {
   readonly traceId: string;
   toolCall(input: ToolCallInput): void;
   toolResult(input: ToolResultInput): void;
-  /**
-   * 真实模型要到 agent 解析后才确定（平台没配 model_ref 时会回落到默认模型），
-   * server 创建轨迹时只能猜。这里补写进 turn_start —— 整包是回合末尾才发的，
-   * 所以最终落盘的那一版永远是准确值。
-   */
   setModel(provider: string, model: string): void;
   end(input: TurnEndInput): void;
-  /** 未结束时返回 null：只有 turn_end 已经补齐的轨迹才值得落盘。 */
   snapshot(): TurnTracePayload | null;
 }
 
-/** 10 位十六进制足够区分部署内的版本，又短到能直接放在日志里人眼比对。 */
 export function versionTag(prefix: "r" | "s", text: string): string {
   return `${prefix}${createHash("sha256").update(text, "utf8").digest("hex").slice(0, 10)}`;
 }
@@ -142,10 +112,6 @@ function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 
-/**
- * 按工具语义抽取结构特征。刻意按工具名分支而不是通用遍历：通用摘要看不出
- * "改的是 basics 还是 work"，而模块分布正是 RSI 最想要的那一维。
- */
 export function argsDigest(toolName: string, args: unknown): ArgsDigest {
   const record = asRecord(args);
   const digest: ArgsDigest = {
@@ -179,7 +145,7 @@ export function argsDigest(toolName: string, args: unknown): ArgsDigest {
   if (toolName === "save_library") {
     const items = Array.isArray(record.items) ? record.items : [];
     digest.items = items.length;
-    // 带 id 的是"更新已有条目"，不带 id 的是"新事实"——两者的质量含义不同。
+    // 带 id 表示更新已有条目，用于区分新增与更新。
     digest.from_library = items.filter((item) => {
       const id = asRecord(item).id;
       return id !== undefined && id !== null && id !== "";
@@ -201,7 +167,6 @@ export function argsDigest(toolName: string, args: unknown): ArgsDigest {
   }
 
   if (toolName === "use_skill") {
-    // 技能 id 本身就是计费 feature key，不属于内容。
     digest.skill = String(record.name ?? "").slice(0, 30) || undefined;
     return digest;
   }
@@ -220,10 +185,6 @@ function sumUsage(usage: ModelUsage[]): { input: number; output: number; cache_r
   );
 }
 
-/**
- * 收集一整个回合的三个决策点（调用、结果、收尾）。`startedAt` 由调用方给出，
- * 保证 `t_ms` 与计时口径（agent 的 turnStart）一致。
- */
 export function createTurnTrace(meta: TraceMeta, startedAt = Date.now()): TurnTracer {
   const traceId = randomUUID();
   const events: TraceEvent[] = [];
@@ -280,7 +241,7 @@ export function createTurnTrace(meta: TraceMeta, startedAt = Date.now()): TurnTr
         const current = (start.model ?? {}) as Record<string, unknown>;
         start.model = { ...current, provider, model };
       }
-      // 已收尾的 payload 里存的是快照副本，必须一并改写，否则补写白做。
+      // 同步更新已生成的终态快照。
       if (finished) finished.model = `${provider}/${model}`;
     },
     end({ outcome, error, timing, usage, replyChars, steps }) {
@@ -314,17 +275,13 @@ export interface TraceReportDeps {
   fetch: typeof globalThis.fetch;
   fastapiBaseUrl: string;
   serviceToken: string;
-  /** 回合票据（RF-008）。 */
   turnTicket: string;
 }
 
 const MAX_ATTEMPTS = 2;
 const RETRY_DELAY_MS = 200;
 
-/**
- * 轨迹是分析数据，丢了不退款也不影响用户，所以只做一次廉价重试（对比计费的
- * 三次退避）：避免把分析通道的抖动放大成对 FastAPI 的压力。
- */
+// 轨迹属分析数据，仅做一次轻重试，避免放大后端压力。
 export async function reportTrace(deps: TraceReportDeps, payload: TurnTracePayload): Promise<boolean> {
   const url = `${deps.fastapiBaseUrl.replace(/\/+$/, "")}/api/ai/service/trace`;
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {

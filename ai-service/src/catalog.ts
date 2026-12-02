@@ -1,39 +1,21 @@
-/**
- * Model catalog (ticket 11, ADR-0005).
- *
- * The AI service owns the model catalog: `.pi-agent/models.json` is the single
- * source of truth for which models exist, their capabilities and their API
- * keys. The admin console reaches it through FastAPI-proxied CRUD routes below
- * (server.ts). Keys entered in the admin console are written to the file in
- * plaintext — they never pass through the backend DB or backend .env.
- *
- * Writes are serialized through a promise-chain mutex and land via tmp-file +
- * rename, so a concurrent chat turn never observes a half-written file.
- */
+// 模型目录唯一事实源（.pi-agent/models.json，ADR-0005）；写入经串行锁 + 临时文件原子 rename。
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { detectPlan } from "./planusage.js";
 
 export interface CatalogModelCost {
-  /** $ per million tokens, models.dev convention. */
+  /** 美元 / 百万 token（models.dev 口径）。 */
   input: number;
   output: number;
   cacheRead: number;
   cacheWrite: number;
 }
 
-/** Provenance written by models.dev sync (see modelsdev.ts). */
 export interface CatalogModelMeta {
   models_dev?: { provider: string; updated_at: string | null; synced_at: string };
 }
 
-/**
- * Reasoning strength written per model, in the same spelling the provider gets
- * (`reasoning_effort`) — magpie's effort tokens, lowest first. "auto" keeps the
- * runtime default (medium for reasoning models, off otherwise), which is what
- * models without this field do.
- */
 export const MODEL_EFFORTS = ["auto", "off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export type ModelEffort = (typeof MODEL_EFFORTS)[number];
 
@@ -49,13 +31,11 @@ export interface CatalogModel {
   input?: string[];
   contextWindow?: number;
   maxTokens?: number;
-  /** 推理强度；缺省等于 auto（跟随模型默认）。 */
   reasoningEffort?: ModelEffort;
   cost?: CatalogModelCost;
   meta?: CatalogModelMeta;
 }
 
-/** Per-provider balance query declaration (see balance.ts); file-only config. */
 export interface CatalogBalanceConfig {
   url?: string;
   path?: string;
@@ -68,7 +48,7 @@ export interface CatalogProvider {
   baseUrl: string;
   apiKey?: string;
   api?: string;
-  /** Vendor account access key pair for plan-usage queries (see planusage.ts). */
+  /** 账号级 AK/SK，仅用于云厂商控制台套餐用量查询，不随推理请求发送。 */
   access_key_id?: string;
   secret_access_key?: string;
   balance?: CatalogBalanceConfig;
@@ -88,7 +68,6 @@ export interface CatalogFile {
   routing_groups?: CatalogRoutingGroup[];
 }
 
-/** Shape returned to the admin console: keys are masked, never echoed. */
 export interface CatalogProviderView {
   key: string;
   name: string;
@@ -96,7 +75,6 @@ export interface CatalogProviderView {
   api: string;
   api_key_masked: string | null;
   editable: boolean;
-  /** Vendor plan detected from the endpoint URL, if any (see planusage.ts). */
   plan_vendor: string | null;
   plan_label: string | null;
   has_access_key: boolean;
@@ -107,7 +85,6 @@ export interface CatalogProviderView {
     input: string[];
     context_window: number | null;
     max_tokens: number | null;
-    /** 推理强度；null = 没设过（等同 auto）。 */
     reasoning_effort: ModelEffort | null;
     price_input: number | null;
     price_output: number | null;
@@ -203,7 +180,6 @@ export async function readCatalog(agentDir: string): Promise<CatalogFile> {
   return parsed as CatalogFile;
 }
 
-/** Mutate-then-persist helper: runs `mutate` against the parsed file and saves atomically. */
 export async function mutateCatalog(
   agentDir: string,
   mutate: (catalog: CatalogFile) => void,
@@ -211,8 +187,6 @@ export async function mutateCatalog(
   const run = writeMutex.then(async () => {
     const catalog = await readCatalog(agentDir);
     mutate(catalog);
-    // routing_groups may be absent — omit the key so legacy files stay unchanged
-    // on disk instead of growing an empty array.
     const serialized = `${JSON.stringify(
       catalog.routing_groups?.length
         ? { providers: catalog.providers, routing_groups: catalog.routing_groups }
@@ -230,7 +204,7 @@ export async function mutateCatalog(
       throw err;
     }
   });
-  // Keep the chain alive even when a mutation fails, so later writes still run.
+  // 单次写入失败不阻断后续队列。
   writeMutex = run.then(
     () => undefined,
     () => undefined,
@@ -249,18 +223,12 @@ export function maskApiKey(key: string | undefined): string | null {
 
 const API_KEY_ENV_RE = /^[A-Z][A-Z0-9_]*_API_KEY$/;
 
-/** Names (never values) of *_API_KEY env vars, offered to the admin UI for $VAR references. */
 export function listApiKeyEnvNames(env: NodeJS.ProcessEnv = process.env): string[] {
   return Object.keys(env)
     .filter((name) => API_KEY_ENV_RE.test(name))
     .sort();
 }
 
-/**
- * 某个模型在目录里配的推理强度（`provider/model`）。
- *
- * 不在目录里、或没配过，都返回 undefined：调用方据此保持运行时默认档位。
- */
 export function modelEffortOf(catalog: CatalogFile, modelRef: string | undefined): ModelEffort | undefined {
   const ref = (modelRef ?? "").trim();
   const slash = ref.indexOf("/");
@@ -440,12 +408,6 @@ export interface ModelDelta {
   patches: ModelDeltaPatch[];
 }
 
-/**
- * The model half of a provider write (magpie's provider/save carries `models`
- * too): picks, metadata edits and unpicks arrive together with the provider, so
- * one mutateCatalog applies all of it. Without it a card's save was 1–4 writes
- * and a failure halfway left a provider saved with half its models.
- */
 export function parseModelDelta(body: Record<string, unknown>): ModelDelta {
   const raw = (body.models ?? {}) as Record<string, unknown>;
   const ids = (value: unknown): string[] => (Array.isArray(value) ? value.map((id) => validateModelId(id)) : []);
@@ -462,7 +424,6 @@ export function parseModelDelta(body: Record<string, unknown>): ModelDelta {
   return { added: ids(raw.added), removed: ids(raw.removed), patches };
 }
 
-/** Edits first, then the new ids (carrying their typed metadata), then the unpicked. */
 export function applyModelDelta(provider: CatalogProvider, delta: ModelDelta): void {
   provider.models = provider.models || [];
   const patchOf = new Map(delta.patches.map((patch) => [patch.id, patch.data]));

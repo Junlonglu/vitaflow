@@ -1,21 +1,7 @@
-/**
- * Curated user-facing labels for tool execution steps (surfaced as `tool` stream
- * events and persisted as the assistant message's tool_trace).
- *
- * Raw args/result never leave ai-service — they carry the full resume payload —
- * so the chat UI only ever sees these labels plus ok/error status. Model-supplied
- * fragments (section keys, field names) are mapped through the canonical label
- * tables and clamped before display.
- */
 import { SECTION_LABELS } from "./resume.js";
 
-/**
- * 活动行的类别。工具与技能在 UI 上是同一种「这一步做了什么」的行，
- * 只有图标不同，所以共用一条 trace；缺省（历史数据）按 tool 处理。
- */
 export type TraceKind = "tool" | "skill";
 
-/** One persisted/executed tool step; `status:"start"` rows carry no ok yet. */
 export interface ToolTraceEntry {
   id: string;
   name: string;
@@ -23,40 +9,25 @@ export interface ToolTraceEntry {
   kind?: TraceKind;
   status: "start" | "end";
   ok?: boolean;
-  /** Curated outcome line (failure reason / change summary) — never raw payloads. */
   detail?: string;
-  /** Error envelope category on failure (validation/business/infra) — trace aggregation. */
   category?: string;
-  /** Wall-clock execution time of the tool call in ms (end rows only). */
   duration_ms?: number;
 }
 
-/**
- * Content-free quality step for the end-of-turn usage report: name/outcome/
- * duration/error-category only. label/detail/id stay out — they may echo resume
- * content, which must keep dying with the chat message; these aggregates are
- * meant to survive resume deletion on the AiTask fact row.
- */
+/** 写入 AiTask 事实表的无内容质量摘要（删除简历后仍保留），不得包含简历正文或成功摘要。 */
 export interface ToolQualityStep {
   name: string;
   status: "end";
   ok: boolean;
   duration_ms?: number;
   category?: string;
-  /**
-   * Failure reason only (ok=false): the curated envelope verdict from
-   * toolStepEnd — a validation message, never a resume payload — so the admin
-   * dashboard can group failures by cause. Success summaries stay out: they may
-   * echo resume content and must keep dying with the chat message.
-   */
+  /** 仅在 ok=false 时保留校验失败原因，用于后台按原因聚类。 */
   reason?: string;
 }
 
-/** Drop unsettled and content-bearing fields from the trace; keeps report shape tight.
- * 超长回合截断到 50 步——质量摘要是辅助数据，超限不能把整份计费上报顶成 422。 */
+// 截断至 50 步避免超长回合导致计费上报 422；排除技能行，只统计真实工具执行。
 export function toolQualitySteps(trace: ToolTraceEntry[]): ToolQualityStep[] {
   return trace
-    // 技能加载行和工具调用同构，但它不是一次工具执行：计费口径与失败率只统计真正的工具。
     .filter((entry) => entry.status === "end" && (entry.kind ?? "tool") === "tool")
     .slice(0, 50)
     .map((entry) => ({
@@ -69,7 +40,6 @@ export function toolQualitySteps(trace: ToolTraceEntry[]): ToolQualityStep[] {
     }));
 }
 
-/** Truncate a free-text fragment for display (defensive against prompt junk). */
 function clamp(text: string, max = 12): string {
   const clean = text.replace(/[\s「」]+/g, "").trim();
   return clean.length > max ? `${clean.slice(0, max)}…` : clean;
@@ -79,7 +49,6 @@ function sectionLabel(key: string): string {
   return SECTION_LABELS[key] ?? clamp(key);
 }
 
-/** 「工作经历、项目经历」——按 changes 里出现的模块，最多 3 个。 */
 function changeLabels(raw: unknown, max = 3): { labels: string[]; items: number } {
   const changes = Array.isArray(raw) ? raw : [];
   const labels: string[] = [];
@@ -96,15 +65,10 @@ function changeLabels(raw: unknown, max = 3): { labels: string[]; items: number 
   return { labels: shown, items };
 }
 
-/**
- * 本轮技能生效行。用户点技能卡 / 输入 `/名称` 时技能正文直接被注入提示词，
- * 没有任何工具调用，但对话里必须能看见「这一步用了哪个技能」——所以补一条
- * 与工具步骤同构的 trace：同一套行样式，只换图标，不再另开一种事件。
- */
 export function skillTraceEntry(skill: { id: string; name: string }): ToolTraceEntry {
   return {
     id: `skill-${skill.id}`,
-    // name 保持 use_skill：模型自己调工具加载技能时也是这一行，两条路径同一个名字。
+    // 与模型自行调用 use_skill 共用 name，保证两条路径 UI 展示一致。
     name: "use_skill",
     kind: "skill",
     label: `加载技能「${skill.name}」`,
@@ -113,7 +77,6 @@ export function skillTraceEntry(skill: { id: string; name: string }): ToolTraceE
   };
 }
 
-/** Map a tool call to the step label the chat UI renders; unknown tools fall back to their name. */
 export function toolStepLabel(toolName: string, args: unknown): string {
   const raw = (args ?? {}) as Record<string, unknown>;
   switch (toolName) {
@@ -161,12 +124,6 @@ function firstText(result: unknown): string {
   return hit?.text ?? "";
 }
 
-/**
- * Curate the end-of-execution state: business ok/fail (the tool returning
- * details.ok=false is a failure even though it did not throw) plus a short
- * outcome line. Raw payloads (resume content) are never forwarded — failures
- * surface their reason, mutating tools surface the first change summary.
- */
 export function toolStepEnd(toolName: string, result: unknown, isError: boolean): { ok: boolean; detail?: string; category?: string } {
   const details = (result as { details?: Record<string, unknown> } | null)?.details ?? {};
   if (isError) {

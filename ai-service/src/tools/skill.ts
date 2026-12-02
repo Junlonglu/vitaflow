@@ -1,9 +1,3 @@
-/**
- * use_skill — 按需加载一个内置技能的做法。
- *
- * 系统提示词里只有技能清单（名称 + 一句话）；用户没有明确点技能、只是用自然语言
- * 描述需求时，模型先调用它拿到具体做法，再动手。技能正文因此不必常驻上下文。
- */
 import { Type } from "typebox";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { RESUME_SKILLS, findSkill } from "../skills.js";

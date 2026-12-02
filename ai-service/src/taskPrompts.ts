@@ -1,12 +1,3 @@
-/**
- * One-shot task prompts (ticket 09): AI resume generation and file import.
- *
- * Ported verbatim from the retired LangChain ``prompts.py`` (braces un-escaped
- * from ChatPromptTemplate ``{{}}`` syntax). The system prompt carries the rules;
- * the user message carries the rendered input. The model must answer with a
- * single JSON object the agent runtime parses into the task result.
- */
-
 const JSON_RULES = `
 输出要求：
 1. 只输出合法 JSON，不要使用 Markdown 代码块。

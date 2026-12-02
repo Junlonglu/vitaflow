@@ -1,20 +1,3 @@
-/**
- * Resume-assistant system prompt for the ResumeFlow AI service.
- *
- * 分工是刻意的：
- *   - 这里只写「身份 + 改动怎么走 + 事实底线 + 回复风格」，即每轮都必须成立的东西；
- *   - 「某种任务怎么做」写在 skills.ts，用到才注入；
- *   - 「参数长什么样」写在工具 schema 与字段表里，不重复叙述。
- *
- * 旧版把同一批规则在系统提示词、工具 description、promptGuidelines 里各写一遍，
- * 每轮上下文里还有一份完整字段表（约 1.5k tokens）。现在字段表只给一行紧凑版，
- * 简历本身随上下文下发，模型照着已有结构写即可。
- *
- * 章节顺序按「稳定 → 易变」严格排：常驻规则 → 字段结构 → 用户写作偏好 → 本轮技能
- * 正文 → 简历 JSON → 摘要 → 历史 → 待确认。供应商的前缀缓存按 token 逐位匹配，
- * 稳定内容排在前面，改简历或换技能时只失效尾段；把稳定内容放到易变内容之后，
- * 会让它在每轮重算。
- */
 import { skillCatalogLine } from "./skills.js";
 
 export const DEFAULT_SYSTEM_PROMPT = `你是 ResumeFlow 的简历助手。你的活是把用户的真实经历写成能过筛选、经得起面试追问的简历。
@@ -38,49 +21,31 @@ export const DEFAULT_SYSTEM_PROMPT = `你是 ResumeFlow 的简历助手。你的
 简体中文，先给结论再列要点，一般不超过 8 行；不复述工具返回的原始内容，不用代码块。
 只聊简历与求职，其它话题一句话带回。`;
 
-/** 上下文注入结构：FastAPI 从 MySQL 读取后传入（简历 + 滚动摘要 + 最近对话 + 待确认变更）。 */
 export interface AiServiceContext {
   resume?: {
     id?: number;
     title?: string;
-    /** 当前简历 JSON 全文。字段名以内置结构为准，模型照着它写。 */
     data?: Record<string, unknown>;
   };
-  /** 每个模块的字段名清单（后端 core/resume_schema.py 生成，一行一个模块）。 */
   resume_fields?: string;
-  /** 信息库里的默认个人信息（后端 resolve_default_basic 产出），agent 不必再去检索。 */
   known_basics?: {
     fragment_id?: number;
     title?: string;
     payload?: Record<string, string>;
   };
-  /** 当前简历 basics 里仍是模板示例的字段名。 */
   basics_placeholder_fields?: string[];
-  /** 整份 basics 是否还是模板（姓名未改，或占位字段 ≥2 个）。 */
   basics_looks_like_template?: boolean;
-  /** 窗口外历史消息的滚动摘要（后台摘要压缩任务产出，可为空）。 */
   context_summary?: string;
   history?: Array<{ role?: string; content?: string }>;
   pending_change?: { exists?: boolean; message_id?: number | null; summary?: string[] };
 }
 
-/**
- * 拼装时可选的、仍然属于「规则区」的两块内容。放在这里而不是由调用方预先拼进
- * basePrompt，是因为它们的稳定度低于常驻规则：字段结构必须排在它们之前。
- */
 export interface ContextPromptOptions {
-  /** 用户自建技能（写作偏好），随启用状态变化。 */
   skills?: UserSkillPayload[] | null;
-  /** 本轮技能正文，已渲染成 `# 本轮技能：X` 一节；每换一个技能就变。 */
   skillBody?: string;
 }
 
-/**
- * 把 FastAPI 注入的结构化 context 渲染进系统提示词。检索服务保持无状态：历史、
- * 简历正文和待确认变更都在每次请求时重新注入，模型因此能引用之前轮次的内容。
- *
- * 所有章节顺序都在这里一处决定，避免调用方各自拼接导致稳定度错序。
- */
+// 章节顺序按「稳定 → 易变」排列以命中供应商前缀缓存：常驻规则 → 字段结构 → 写作偏好 → 技能正文 → 默认信息 → 简历 → 摘要 → 历史 → 待确认。
 export function buildContextPrompt(
   basePrompt: string,
   context?: AiServiceContext | null,
@@ -88,7 +53,6 @@ export function buildContextPrompt(
 ): string {
   const parts: string[] = [basePrompt];
 
-  // 1. 字段结构：整个部署期内恒定（字段定义不变它就不变），紧跟常驻规则之后。
   const fields = (context?.resume_fields ?? "").trim();
   if (fields) {
     parts.push(
@@ -96,19 +60,15 @@ export function buildContextPrompt(
     );
   }
 
-  // 2. 用户写作偏好：用户改技能设置才变。
   const preferences = skillsSection(options?.skills);
   if (preferences) parts.push(preferences);
 
-  // 3. 本轮技能正文：换技能就变，但仍在简历之前——它属于「这一轮怎么做」。
   const skillBody = (options?.skillBody ?? "").trim();
   if (skillBody) parts.push(skillBody);
 
-  // 3.5 默认个人信息：信息库里的「我」。只在用户改默认条目时变，排在简历之前。
   const knownBasics = knownBasicsSection(context);
   if (knownBasics) parts.push(knownBasics);
 
-  // 4. 以下每轮都可能变：简历 → 摘要 → 历史 → 待确认。
   const resume = context?.resume;
   const data = resume?.data;
   if (data && Object.keys(data).length) {
@@ -137,7 +97,6 @@ export function buildContextPrompt(
   return parts.join("\n\n");
 }
 
-/** 渲染「已知个人信息」一节；没有默认条目时返回空串。 */
 function knownBasicsSection(context?: AiServiceContext | null): string {
   const payload = context?.known_basics?.payload;
   if (!payload) return "";
@@ -158,7 +117,6 @@ function knownBasicsSection(context?: AiServiceContext | null): string {
   };
   const lines = entries.map(([key, value]) => `- ${labels[key] ?? key}：${value}`);
   const placeholders = (context?.basics_placeholder_fields ?? []).filter(Boolean).map((key) => labels[key] ?? key);
-  // 简历还带着模板示例值时，这一段是「先动手补齐」的指令，不是参考资料。
   const note =
     context?.basics_looks_like_template || placeholders.length
       ? `当前简历的基本信息还是模板示例${placeholders.length ? `（${placeholders.join("、")}）` : ""}。` +
@@ -169,7 +127,6 @@ function knownBasicsSection(context?: AiServiceContext | null): string {
   return ["# 已知个人信息", "信息库里的默认个人信息，用户已确认过：", ...lines, "", note].join("\n");
 }
 
-/** 用户上传并启用的技能：FastAPI 每轮只下发启用中的、且已按总长度截断。 */
 export interface UserSkillPayload {
   name: string;
   description?: string;
@@ -178,7 +135,6 @@ export interface UserSkillPayload {
 
 const MAX_TOTAL_SKILL_CHARS = 8_000;
 
-/** 只接受结构完整的技能条目，并限制数量与单条长度，避免异常 payload 撑爆提示词；总长度在渲染时按 8000 字截断。 */
 export function parseSkills(value: unknown, max = 20): UserSkillPayload[] {
   if (!Array.isArray(value)) return [];
   return value
@@ -192,7 +148,6 @@ export function parseSkills(value: unknown, max = 20): UserSkillPayload[] {
     }));
 }
 
-/** 渲染「用户的写作偏好」一节；没有有效技能时返回空串。 */
 function skillsSection(skills?: UserSkillPayload[] | null): string {
   const valid = (skills ?? []).filter(
     (item) => item && typeof item.instructions === "string" && item.instructions.trim(),
@@ -203,6 +158,7 @@ function skillsSection(skills?: UserSkillPayload[] | null): string {
   let remaining = MAX_TOTAL_SKILL_CHARS;
   valid.forEach((item, index) => {
     if (remaining <= 0) return;
+    // 清洗换行，防止用户输入伪造系统提示词章节标题。
     const title = (item.name || `技能 ${index + 1}`).replace(/[\r\n]+/g, " ").trim().slice(0, 60);
     const description = (item.description || "").replace(/[\r\n]+/g, " ").trim().slice(0, 255);
     const body = item.instructions.trim().slice(0, remaining);
@@ -224,13 +180,7 @@ function skillsSection(skills?: UserSkillPayload[] | null): string {
   ].join("\n\n");
 }
 
-/**
- * 把用户自建技能追加到给定提示词之后。它是用户自己的写作偏好，随启用状态常驻；
- * 标注为「不得覆盖上方平台规则」，并清洗标题换行，避免伪造新的章节边界。
- *
- * 正常路径由 buildContextPrompt 的 options 传入（顺序更靠前），这个函数只用于
- * `system_prompt` 覆盖模式的兜底拼装。
- */
+// 仅用于 system_prompt 覆盖模式；正常路径走 buildContextPrompt 以保证前缀缓存顺序。
 export function appendSkillsToPrompt(basePrompt: string, skills?: UserSkillPayload[] | null): string {
   const section = skillsSection(skills);
   return section ? `${basePrompt}\n\n${section}` : basePrompt;

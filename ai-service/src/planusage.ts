@@ -1,22 +1,4 @@
-/**
- * Plan-usage queries for subscription-style vendor plans (magpie's
- * volcengine_usage.go / alibaba_usage.go / tencent_usage.go, ported).
- *
- * These plans tell their usage only to the account's control plane — the
- * inference key knows nothing. The provider therefore carries an account
- * access key pair (models.json: access_key_id / secret_access_key, $ENV
- * references allowed) on top of the inference API key:
- *
- *  - Volcengine Ark Coding/Agent Plans: POST open.volcengineapi.com,
- *    HMAC-SHA256 V4 signature (scope date/region/ark/request).
- *  - Alibaba Cloud Token Plan (bailian): ACS3-HMAC-SHA256 mints a console
- *    token, then the console gateway returns per-window percentages.
- *  - Tencent Cloud Token Hub: TC3-HMAC-SHA256 on tokenhub.tencentcloudapi.com.
- *
- * Detection mirrors magpie: the plan comes from the endpoint URL (ark host +
- * /api/coding|/api/plan, token-plan.*.maas.aliyuncs.com, tencentmaas.com/plan),
- * never from a config flag, so pay-as-you-go providers are never asked.
- */
+// 套餐型厂商（火山方舟 / 阿里云百炼 / 腾讯云 TokenHub）只能通过账号控制面查用量，因此独立使用 AK/SK 签名。
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { CatalogProvider } from "./catalog.js";
 import { resolveApiKey } from "./probe.js";
@@ -24,9 +6,7 @@ import { resolveApiKey } from "./probe.js";
 export interface PlanWindow {
   name: string;
   span_hours: number;
-  /** Share used, 0–100. */
   used_percent: number;
-  /** Tencent plans report absolute credits/tokens too. */
   amount?: number;
   limit?: number;
   unit?: string;
@@ -76,7 +56,6 @@ function num(value: unknown): number | null {
   return null;
 }
 
-/** Reset timestamps arrive as epoch seconds, milliseconds or RFC 3339. */
 function resetTime(value: unknown): string | null {
   if (typeof value === "string") {
     const parsed = Date.parse(value.trim());
@@ -84,7 +63,7 @@ function resetTime(value: unknown): string | null {
   }
   const n = num(value);
   if (n === null || n <= 0) return null;
-  // 1e11 seconds is the year 5138, 1e11 ms is 1973: nothing resets across it.
+  // 1e11 用作秒与毫秒时间戳的分界阈值。
   return new Date(n > 1e11 ? n : n * 1000).toISOString();
 }
 
@@ -100,10 +79,6 @@ async function postJson(url: string, headers: Record<string, string>, body: stri
   return { status: res.status, text };
 }
 
-// ---------------------------------------------------------------------------
-// Volcengine Ark (Coding Plan / Agent Plan)
-// ---------------------------------------------------------------------------
-
 export function volcSign(
   ak: string,
   sk: string,
@@ -114,7 +89,6 @@ export function volcSign(
 ): { authorization: string; xDate: string; contentSha: string } {
   const host = "open.volcengineapi.com";
   const contentType = "application/json";
-  // volc-sdk-golang's X-Date format: 20261009T083015Z, always UTC.
   const pad = (n: number) => String(n).padStart(2, "0");
   const stamp = `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}T${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}${pad(now.getUTCSeconds())}Z`;
   const date = stamp.slice(0, 8);
@@ -149,7 +123,6 @@ interface VolcPlan {
   region: string;
 }
 
-/** Coding (/api/coding) and Agent (/api/plan) plans only; pay-as-you-go has none. */
 export function volcPlanOf(provider: CatalogProvider): VolcPlan | null {
   const base = provider.baseUrl || "";
   let url: URL;
@@ -265,10 +238,6 @@ function volcReadAFP(result: unknown): { windows: PlanWindow[]; tier: string | n
   return { windows: out, tier: tier || null };
 }
 
-// ---------------------------------------------------------------------------
-// Alibaba Cloud Token Plan (Bailian)
-// ---------------------------------------------------------------------------
-
 interface AliSite {
   region: string;
   mint: string;
@@ -290,7 +259,6 @@ const ALI_RAM_HINT =
   "RAM 子账号的 AccessKey 需要主账号授予：AliyunTokenPlanReadOnlyAccess 与 AliyunBSSReadOnlyAccess 两个系统策略，以及在模型服务控制台「账号管理」页为本 RAM 用户授予 Administrator 或 Subscribe Plan 权限；或改用主账号自己的 AccessKey";
 const ALI_TOKEN_TTL_MS = 20 * 60_000;
 
-/** Token Plan endpoints only: token-plan.<region>.maas.aliyuncs.com. */
 export function aliPlanSite(provider: CatalogProvider): AliSite | null {
   const base = (provider.baseUrl || "").toLowerCase();
   if (!base.includes("maas.aliyuncs.com")) return null;
@@ -384,7 +352,7 @@ async function aliGateway(token: string, site: AliSite): Promise<Record<string, 
     const msg = String(env.errorMsg ?? "").trim();
     throw new PlanUsageError(`Alibaba Cloud 控制台：${code}${msg && msg !== "null" ? `：${msg}` : ""}`);
   }
-  // The business payload hides one or two `data` envelopes deep.
+  // 控制台响应的业务数据可能套 1-2 层 data 信封。
   let node: unknown = env.DataV2;
   for (let i = 0; i < 2; i += 1) {
     const inner = (node as { data?: unknown } | undefined)?.data;
@@ -450,10 +418,6 @@ async function aliReadUsage(ak: string, sk: string, site: AliSite): Promise<Plan
     }
   }
 }
-
-// ---------------------------------------------------------------------------
-// Tencent Cloud Token Hub (Token Plan 企业版)
-// ---------------------------------------------------------------------------
 
 const TC_API_HOST = "tokenhub.tencentcloudapi.com";
 const TC_API_VERSION = "2026-03-22";
@@ -617,10 +581,6 @@ async function tencentPlanCards(secretId: string, secretKey: string, region: str
   return entries;
 }
 
-// ---------------------------------------------------------------------------
-// Unified entry
-// ---------------------------------------------------------------------------
-
 export type PlanVendor = "volcengine" | "alibaba" | "tencent";
 
 export interface DetectedPlan {
@@ -629,7 +589,6 @@ export interface DetectedPlan {
   region: string;
 }
 
-/** Which vendor plan the endpoint belongs to, if any. */
 export function detectPlan(provider: CatalogProvider): DetectedPlan | null {
   const volc = volcPlanOf(provider);
   if (volc) return { vendor: "volcengine", plan: volc.plan, region: volc.region };

@@ -18,7 +18,6 @@ const selectedDate = ref(new Date())
 const hour = ref(9)
 const minute = ref(0)
 
-// Initialize from modelValue
 watch(() => props.modelValue, (val) => {
   if (val) {
     const d = new Date(val)
@@ -30,7 +29,6 @@ watch(() => props.modelValue, (val) => {
       return
     }
   }
-  // Default to 7 days later 09:00 if empty
   const tmrw = new Date()
   tmrw.setDate(tmrw.getDate() + 7)
   tmrw.setHours(9, 0, 0, 0)
@@ -41,7 +39,7 @@ watch(() => props.modelValue, (val) => {
 }, { immediate: true })
 
 const currentYear = computed(() => currentDate.value.getFullYear())
-const currentMonth = computed(() => currentDate.value.getMonth()) // 0-11
+const currentMonth = computed(() => currentDate.value.getMonth())
 
 const monthDays = computed(() => {
   const year = currentYear.value
@@ -51,21 +49,18 @@ const monthDays = computed(() => {
   const daysInPrevMonth = new Date(year, month, 0).getDate()
   
   const days = []
-  // Previous month days
   for (let i = firstDay - 1; i >= 0; i--) {
     days.push({
       date: new Date(year, month - 1, daysInPrevMonth - i),
       isCurrentMonth: false,
     })
   }
-  // Current month days
   for (let i = 1; i <= daysInMonth; i++) {
     days.push({
       date: new Date(year, month, i),
       isCurrentMonth: true,
     })
   }
-  // Next month days to complete grid (42 cells)
   const remaining = 42 - days.length
   for (let i = 1; i <= remaining; i++) {
     days.push({

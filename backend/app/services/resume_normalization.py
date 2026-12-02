@@ -1,9 +1,4 @@
-"""Pure text / resume-structure normalization helpers.
-
-Rescued from the retired LangChain ``chains.py`` (ticket 09): these are plain
-data-shaping utilities with no LLM dependency, still used by the pi-agent chat
-path, the AI-service generate/import proxy and the file-import endpoint.
-"""
+"""简历结构规范化与 AI 文本清理工具。"""
 from __future__ import annotations
 
 import json

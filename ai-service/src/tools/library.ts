@@ -1,12 +1,3 @@
-/**
- * 信息库工具：search_library / save_library。
- *
- * 信息库是用户级、跨简历的事实池。两个工具各管一个方向：
- *   - search_library 只读检索，供模型「想起」用户以前做过什么；
- *   - save_library 把对话里新出现的事实整理成待确认条目，用户确认后才入库。
- *
- * 写入简历不在这里——那是 update_resume 的 from_library。
- */
 import { Type } from "typebox";
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { categoryGuidance, envelopeCategory, fetchFailureDetail, toolHttpSignal } from "./http.js";
@@ -16,7 +7,6 @@ export interface LibraryToolsDeps {
   fetch: typeof globalThis.fetch;
   fastapiBaseUrl: string;
   serviceToken: string;
-  /** 回合票据（RF-008）：证明「这一轮属于这个用户」，回调必须带上。 */
   turnTicket: string;
   userId: number;
   resumeId: number;

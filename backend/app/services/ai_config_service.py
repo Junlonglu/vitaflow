@@ -153,13 +153,7 @@ def resolve_chat_ai_config(
     user: Any,
     model_config_id: int | None = None,
 ) -> AiRuntimeConfig:
-    """Resolve the chat model config for one request (ticket 07).
-
-    Mirrors the legacy ``new_task`` chat selection: an explicitly requested
-    chat-selectable model wins (admins may pick any model), otherwise the
-    default chat model. The result drives the multimodal guard, the pi model
-    mapping (``model_ref``) and the chat billing override.
-    """
+    """解析本轮对话的模型策略：显式指定优先（管理员不限上架状态），否则回退默认模型。"""
     is_admin = getattr(user, "role", "") == "admin"
     if model_config_id:
         return get_ai_config_by_id(db, int(model_config_id), require_chat_selectable=not is_admin)
@@ -167,18 +161,7 @@ def resolve_chat_ai_config(
 
 
 def get_ai_config_by_model_ref(db: Session, model_ref: str) -> AiRuntimeConfig | None:
-    """Find the model config mapped to a catalog model ref (billing granularity).
-
-    The Node AI service reports usage as ``"provider/model"``; the matching
-    config supplies the per-model chat rates. Unmapped refs return None and
-    the caller falls back to the default ai_chat rule instead of losing the
-    charge.
-
-    这里**不能**再过滤 ``is_active``：``is_active`` 的语义是「默认对话模型」，
-    全局只有一行；以前按它过滤，等于只有默认模型的自定义价格生效，用户在
-    选择器里选的其他模型一律按全局兜底价扣——运营改完价账单不变，原因就在这。
-    一个 ref 现在最多一行（0041 唯一索引），直接取即可。
-    """
+    """按目录 model_ref 反查模型定价；不能过滤 is_active（该列仅标记默认模型，过滤会让非默认模型全走兜底价）。"""
     ref = (model_ref or "").strip()
     if not ref:
         return None
@@ -222,12 +205,7 @@ def _capabilities_from_groups(
     capabilities: dict[str, dict[str, Any]],
     groups: list[dict[str, Any]],
 ) -> dict[str, dict[str, Any]]:
-    """Derive "group/<id>" capability entries from their members.
-
-    A group is multimodal only if every known member is (an unknown member —
-    e.g. catalog unreachable at cache time — is skipped rather than vetoing);
-    the usable context window is the smallest member's, since any turn may
-    land on the weakest member."""
+    """按成员交集推导路由组能力：多模态取全员支持，上下文窗口取最小值。"""
     for group in groups:
         ref = f"group/{group.get('id', '')}".strip()
         members = [str(m or "").strip() for m in group.get("members") or [] if str(m or "").strip()]
@@ -255,13 +233,7 @@ def _read_capabilities_cache() -> dict[str, dict[str, Any]] | None:
 
 
 async def get_catalog_capabilities() -> dict[str, dict[str, Any]]:
-    """Map of model ref -> capability flags from the AI service catalog.
-
-    Backs the derived ``supports_multimodal`` (ADR-0005): the catalog's
-    ``input`` array is the authority. Cached in Redis for 60s; a failed fetch
-    returns an empty map so callers fall back to permissive behavior instead of
-    hard-failing chat because the catalog is briefly unreachable.
-    """
+    """从 AI 服务目录拉取模型能力并缓存 60s；拉取失败回空表以宽容降级，不阻断对话。"""
     cached = _read_capabilities_cache()
     if cached is not None:
         return cached
@@ -278,7 +250,6 @@ async def get_catalog_capabilities() -> dict[str, dict[str, Any]]:
 
 
 def get_catalog_capabilities_sync() -> dict[str, dict[str, Any]]:
-    """Sync twin of :func:`get_catalog_capabilities` for sync routes (new_task)."""
     cached = _read_capabilities_cache()
     if cached is not None:
         return cached
@@ -316,7 +287,7 @@ def _cache_capabilities(capabilities: dict[str, dict[str, Any]]) -> None:
 
 
 def capability_supports_images(capabilities: dict[str, dict[str, Any]], model_ref: str | None) -> bool:
-    """Whether a model ref accepts images; unknown refs stay permissive."""
+    """未知模型默认放行，避免目录缓存缺失误拒图片。"""
     entry = capabilities.get((model_ref or "").strip())
     if entry is None:
         return True

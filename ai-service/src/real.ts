@@ -1,16 +1,3 @@
-/**
- * Real provider wiring (ticket 07).
- *
- * Unlike the faux mode, no model output is canned here: models and credentials
- * come from `<agentDir>/models.json` (openai-completions providers, apiKey with
- * $ENV expansion), so the operator configures providers without code changes.
- * Per-request model selection uses the pi model ref the FastAPI proxy sends
- * (AiModelConfig.pi_model_ref, e.g. "deepseek/deepseek-v4-flash-vision-exp").
- *
- * ModelRuntime.create() is offline by default (allowModelNetwork: false), so
- * startup never touches the network; models.json missing or empty only means
- * every per-request lookup fails with a clear error.
- */
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
@@ -20,14 +7,13 @@ import { assertPublicTarget } from "./ssrf.js";
 export interface RealRuntime {
   kind: "real";
   modelRuntime: ModelRuntime;
-  /** Per-runtime BYOK LRU + active-turn refcount so rebuildRuntime resets cleanly and in-flight turns cannot be evicted. */
+  /** 随实例绑定的 BYOK LRU 与在途引用计数：rebuildRuntime 时自然重置，且淘汰时跳过在途回合。 */
   byokRegistry?: Map<string, string>;
   byokActive?: Map<string, number>;
 }
 
 export interface ResolvedRealModel {
   model?: Model<string>;
-  /** Set when the requested pi model ref is missing — surfaced to the caller as a chat error. */
   error?: string;
 }
 
@@ -45,8 +31,6 @@ export function resolveRealModel(runtime: RealRuntime, modelRef: string | undefi
     }
     return { model };
   }
-  // No ref (config not mapped yet): fall back to the first model with
-  // configured auth so the turn still runs under the operator's default.
   const available = runtime.modelRuntime.getAvailableSnapshot();
   if (!available.length) {
     return { error: "models.json 中没有已配置认证的模型，无法开始对话" };
@@ -59,17 +43,7 @@ export async function createRealRuntime(agentDir: string): Promise<RealRuntime> 
   return { kind: "real", modelRuntime, byokRegistry: new Map(), byokActive: new Map() };
 }
 
-/**
- * Per-user "bring your own key" override (BYOK).
- *
- * The proxy resolves the encrypted credential and sends it per turn. Rather
- * than writing it into models.json (shared, operator-owned), register an
- * ephemeral extension provider on the in-memory ModelRuntime. The provider id
- * includes a hash of the whole config, so changing the key/URL/model registers
- * a new id instead of racing an in-flight turn that still uses the old one.
- */
 export interface ByokOverride {
-  /** Opaque owner tag from the proxy, e.g. "byok-42". */
   provider?: string;
   model: string;
   base_url: string;
@@ -78,13 +52,10 @@ export interface ByokOverride {
   context_window?: number;
   max_tokens?: number;
   supports_image?: boolean;
-  /** Per-model reasoning strength; "auto"/"off" send no reasoning_effort. */
   reasoning_effort?: ReasoningEffort;
 }
 
-/** Mirrors backend REASONING_EFFORTS and catalog MODEL_EFFORTS; junk falls back to "auto". */
 export type ReasoningEffort = "auto" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
-/** Anything but "auto" is a level we hand to createAgentSession ("off" included). */
 export type ThinkingLevelSetting = Exclude<ReasoningEffort, "auto">;
 const REASONING_LEVELS: readonly ReasoningEffort[] = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
@@ -96,12 +67,10 @@ export function normalizeReasoningEffort(value: unknown): ReasoningEffort {
 
 export interface ByokResolution {
   modelRef?: string;
-  /** Only set when the provider needs an explicit thinking level this turn. */
   thinkingLevel?: ThinkingLevelSetting;
   error?: string;
 }
 
-/** Validate untrusted JSON from the proxy before it reaches ModelRuntime. */
 export function parseByokOverride(value: unknown): ByokOverride | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const raw = value as Record<string, unknown>;
@@ -136,7 +105,6 @@ function byokMaps(runtime: RealRuntime): { registry: Map<string, string>; active
   return { registry: runtime.byokRegistry, active: runtime.byokActive };
 }
 
-/** Acquire/release a BYOK provider lease around an in-flight turn so eviction skips active providers. */
 export function acquireByokLease(runtime: RealRuntime, modelRef: string | undefined): () => void {
   if (!modelRef) return () => {};
   const providerId = modelRef.slice(0, modelRef.indexOf("/"));
@@ -158,11 +126,7 @@ function clampInt(value: unknown, fallback: number, min: number, max: number): n
   return Number.isFinite(num) ? Math.min(max, Math.max(min, Math.trunc(num))) : fallback;
 }
 
-/**
- * Escape a user-supplied BYOK API key so `pi-coding-agent`'s config value
- * resolver treats it strictly as a literal string: never `!command` shell
- * execution and never `$ENV` / `${ENV}` interpolation.
- */
+// 转义用户 API Key，防止 pi-coding-agent 把 !command 或 $ENV 当成命令/环境变量展开。
 export function escapeConfigLiteral(raw: string): string {
   const escapedDollar = raw.replace(/\$/g, () => "$$");
   return escapedDollar.startsWith("!") ? `$${escapedDollar}` : escapedDollar;
@@ -182,8 +146,7 @@ export async function registerByokModel(
   if (!/^https?:\/\//i.test(baseUrl)) {
     return { error: "自定义模型接入地址必须以 http(s):// 开头" };
   }
-  // 每轮都解析一次（RF-012）：保存时的字面量校验拦不住「域名解析到内网」。
-  // 顺带把主机登记进 outbound guard，连接时的解析与重定向策略都由它兜住。
+  // 每轮重解析并登记主机，拦住保存后域名切到内网（DNS rebinding）。
   const target = await assertPublicTarget(baseUrl);
   if (!target.ok) {
     return { error: target.error ?? "自定义模型接入地址不可用" };
@@ -195,20 +158,16 @@ export async function registerByokModel(
   const contextWindow = clampInt(override.context_window, 32_000, 1_024, 2_000_000);
   const maxTokens = clampInt(override.max_tokens, 4_096, 256, 65_536);
   const supportsImage = override.supports_image === true;
-  // Capability params & effort all change the registered model shape, so they
-  // belong in the signature: editing supports_image/window/effort registers a
-  // fresh providerId instead of serving a stale cached shape or racing turns.
+  // 全部配置项参与哈希：改 Key/能力/强度注册新 id，避免与在途回合竞态。
   const signature = `${baseUrl}|${model}|${apiKey}|${effort}|${supportsImage ? 1 : 0}|${contextWindow}|${maxTokens}`;
   const digest = createHash("sha256").update(signature).digest("hex").slice(0, 10);
   const providerId = `${owner}-${digest}`;
   const { registry, active } = byokMaps(runtime);
 
   if (runtime.modelRuntime.getProvider(providerId)) {
-    // Refresh LRU order on cache hit.
     registry.delete(providerId);
     registry.set(providerId, signature);
   } else {
-    // Evict the least-recently-used idle registration (never evict an in-flight turn).
     if (registry.size >= MAX_CACHED_BYOK_PROVIDERS) {
       for (const candidate of registry.keys()) {
         if ((active.get(candidate) ?? 0) > 0) continue;
@@ -232,8 +191,7 @@ export async function registerByokModel(
             cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
             contextWindow,
             maxTokens,
-            // Explicitly opt in: pi-ai would otherwise auto-detect support from
-            // the base URL and silently drop reasoning_effort for custom hosts.
+            // 显式声明：否则 pi-ai 会按 baseUrl 自动探测，导致自定义网关丢弃 reasoning_effort。
             ...(reasoning
               ? { compat: { supportsReasoningEffort: true, thinkingFormat: "openai" as const } }
               : {}),

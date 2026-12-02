@@ -1,13 +1,3 @@
-/**
- * Per-model token usage aggregation (ticket 07).
- *
- * One agent turn can make several LLM calls (one per tool round). Each
- * assistant message on the pi event stream carries provider-reported usage;
- * this module sums it per (provider, model) so the end-of-request billing
- * callback can charge every model at its own rate.
- */
-
-/** The usage fields pi reports on an assistant message (pi-ai `Usage`). */
 export interface UsageSample {
   provider: string;
   model: string;
@@ -18,7 +8,6 @@ export interface UsageSample {
   totalTokens: number;
 }
 
-/** One aggregated bucket, shaped for the FastAPI billing endpoint. */
 export interface ModelUsage {
   provider: string;
   model: string;
@@ -35,7 +24,6 @@ function toInt(value: number | undefined): number {
 }
 
 export interface AggregatedMessageMeta {
-  /** Error messages carry zero usage; skipping them keeps a failed call from billing points_per_call. */
   stopReason?: string;
 }
 
@@ -48,6 +36,7 @@ export function createUsageAggregator(): UsageAggregator {
   const buckets = new Map<string, ModelUsage>();
   return {
     add(sample, meta) {
+      // 错误消息的 usage 为 0，跳过以避免失败调用被按次计费。
       if (meta?.stopReason === "error") return;
       const key = `${sample.provider}/${sample.model}`;
       const bucket = buckets.get(key) ?? {

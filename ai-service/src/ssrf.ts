@@ -1,30 +1,8 @@
-/**
- * BYOK 出站目标守卫（RF-012）。
- *
- * 用户填的 `base_url` 是不可信输入。保存时后端只拦「字面量是内网 IP」，
- * 拦不住「域名解析到内网」——那正是 DNS rebinding：`attacker.example` 第一次
- * 解析到公网、真正拨号时解析到 127.0.0.1 或 169.254.169.254，AI 服务就成了
- * 一个能读内网、并把响应塞进模型上下文的代理。
- *
- * 三层收口：
- *
- * 1. `assertPublicTarget`：每轮注册 BYOK 模型前解析一次，命中内网立即报错，
- *    用户看到的是一句人话而不是「连接超时」；
- * 2. `guardHost` + `dns-lookup`：登记过的 BYOK 主机在**建立连接时**再查一遍，
- *    这一次用的是真正拨号用的那次解析结果，所以 rebinding 也没有第二次机会；
- * 3. `installOutboundFetchGuard`：给登记过的主机强制 `redirect: "error"`，
- *    公网主机不能用 302 把请求跳到内网（重定向目标不会再走上面的解析检查）。
- *
- * **不拦平台自己的 provider**：自托管模型跑在 192.168.x / 127.0.0.1 是正常部署，
- * 拦了就等于不支持企业内网模型。这条线只对「用户在浏览器里填的地址」生效。
- *
- * **已知豁免**：`localhost` / `*.local` / `*.internal` / `*.lan` 走系统解析器
- * （mDNS、企业内网 DNS），不经过第 2 层的地址过滤——这类名字本来就解析不出
- * 公网地址。它们由第 1 层（每轮注册前解析并拒绝内网）兜住。
- */
+// BYOK 出站 SSRF 防护（不拦截平台自托管内网 provider）：
+// 1. assertPublicTarget：每轮注册前解析并登记主机；2. dns-lookup 拨号期复核（防 DNS rebinding）；
+// 3. installOutboundFetchGuard：对已登记主机禁用重定向（防 302 跳内网）。
 import { promises as dnsPromises } from "node:dns";
 
-/** 已登记的 BYOK 主机（小写、不含端口）。全局集合：解析层与 fetch 层共用。 */
 const guardedHosts = new Set<string>();
 
 const IPV4_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
@@ -120,7 +98,7 @@ export function isPrivateAddress(address: string): boolean {
   return false;
 }
 
-/** 解析层拒绝连接时抛这个，而不是普通 Error：调用方要能区分「策略拒绝」与「解析失败」。 */
+/** 区分「策略拒绝」与「解析失败」，避免 dns-lookup 在策略拒绝时回落未过滤的 systemLookup。 */
 export class BlockedTargetError extends Error {
   constructor(message: string) {
     super(message);
@@ -145,7 +123,6 @@ export function isGuardedHost(hostname: string): boolean {
   return guardedHosts.has((hostname || "").trim().toLowerCase());
 }
 
-/** 测试用：清空登记，避免用例之间互相影响。 */
 export function resetGuardedHosts(): void {
   guardedHosts.clear();
 }
@@ -157,7 +134,6 @@ export interface TargetCheck {
   error?: string;
 }
 
-/** 可注入的解析器：单测不该依赖真实 DNS，也不该为了跑测试去连网。 */
 let resolveTarget: (hostname: string) => Promise<string[]> = defaultResolve;
 
 export function setTargetResolver(fn: (hostname: string) => Promise<string[]>) {
@@ -170,7 +146,7 @@ export function resetTargetResolver() {
 
 async function defaultResolve(hostname: string): Promise<string[]> {
   if (IPV4_RE.test(hostname) || hostname.includes(":")) return [hostname];
-  // 绕过被替换的 dns.lookup：这里要的是「真实解析结果」，而不是过滤后的。
+  // 绕过被替换的 dns.lookup，拿到未过滤的真实解析结果再校验。
   const results = await Promise.allSettled([
     dnsPromises.resolve4(hostname),
     dnsPromises.resolve6(hostname),
@@ -180,19 +156,12 @@ async function defaultResolve(hostname: string): Promise<string[]> {
     if (result.status === "fulfilled") addresses.push(...result.value);
   }
   if (!addresses.length) {
-    // 解析不出来时交回系统解析器（`localhost`、容器别名等），拿到什么判什么。
     const looked = await dnsPromises.lookup(hostname, { all: true }).catch(() => [] as { address: string }[]);
     addresses.push(...looked.map((item) => item.address));
   }
   return addresses;
 }
 
-/**
- * 校验一个 URL 是否指向公网。`allowPrivate=false` 用于 BYOK 地址。
- *
- * 只要**任一**解析结果落在内网就拒绝：DNS 轮询返回公私混杂时，攻击者总能让
- * 客户端选中那个内网地址。
- */
 export async function assertPublicTarget(rawUrl: string): Promise<TargetCheck> {
   let url: URL;
   try {
@@ -211,6 +180,7 @@ export async function assertPublicTarget(rawUrl: string): Promise<TargetCheck> {
   if (!addresses.length) {
     return { ok: false, host, addresses, error: `接入地址的域名无法解析：${host}` };
   }
+  // 任一解析结果落在内网即拒绝，防止 DNS 轮询公私混杂绕过。
   const bad = addresses.find((address) => isPrivateAddress(address));
   if (bad) {
     return {
@@ -226,33 +196,20 @@ export async function assertPublicTarget(rawUrl: string): Promise<TargetCheck> {
 
 let installed = false;
 
-/**
- * 只计算「这次请求要不要被改写成 redirect:error」，不真的发请求。
- *
- * 单独暴露出来是为了可测：`installOutboundFetchGuard` 只能装一次，测试没法
- * 反复重装去观察行为。
- */
 export function redirectGuardInit(input: unknown, init?: RequestInit): RequestInit | undefined {
   try {
     const raw =
       typeof input === "string" ? input : input instanceof URL ? input.toString() : (input as { url?: string })?.url ?? "";
     const host = new URL(raw).hostname.replace(/^\[|\]$/g, "").toLowerCase();
-    // 对已登记的 BYOK 主机无条件强制 redirect: "error"，即使调用方显式传了 follow。
     if (guardedHosts.has(host)) {
       return { ...(init ?? {}), redirect: "error" };
     }
   } catch {
-    // URL 解析失败交给原始的 fetch 去报错，这里不改变行为。
+    // 非法 URL 交给原始 fetch 报错。
   }
   return init;
 }
 
-/**
- * 给登记过的 BYOK 主机强制 `redirect: "error"`。
- *
- * 不这么做的话：公网主机返回 302 → 目标变成内网地址 → 这一次跳转既不过解析
- * 检查（不是域名的解析），也不在票据范围内。禁掉重定向是最省事也最彻底的解。
- */
 export function installOutboundFetchGuard(): void {
   if (installed) return;
   installed = true;

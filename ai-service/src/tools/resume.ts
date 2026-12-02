@@ -1,14 +1,3 @@
-/**
- * update_resume — 唯一写简历的工具。
- *
- * 旧版有四个入口（update_basics_field / update_section / propose_change /
- * import_info_fragments），它们最终都落到同一条「生成待确认修改」的链路上，差别只在
- * 参数形状。模型要在四者之间选，经常选错或重复提交；用户看到的步骤标签也随之抖动。
- *
- * 现在只有一个形状：一组 change，每个 change 说清「改哪个模块、改哪些条目或字段」。
- * basics 也只是一个模块；多模块改动就是多个 change；从信息库导入用 from_library。
- * FastAPI 侧合并成一个端点，一次校验、一次生成待确认快照。
- */
 import { Type } from "typebox";
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { categoryGuidance, envelopeCategory, fetchFailureDetail, toolHttpSignal } from "./http.js";
@@ -28,28 +17,19 @@ export const SECTION_LABELS: Record<string, string> = {
 
 export interface ResumeToolsDeps {
   fetch: typeof globalThis.fetch;
-  /** FastAPI base URL (without the /api suffix), e.g. http://127.0.0.1:8000 */
   fastapiBaseUrl: string;
-  /** Shared secret sent as X-AI-Service-Token; FastAPI verifies it against AI_SERVICE_TOKEN. */
   serviceToken: string;
-  /** 回合票据：与令牌一起证明「这一轮属于这个用户」，缺了后端会 401。 */
   turnTicket: string;
   userId: number;
   resumeId: number;
-  /**
-   * 本轮对话所属会话。默认路径由代理层解析后传入（前端不传 session_id 时后端
-   * 会先建/取会话再转发），所以这里缺省只可能是调用方接错了线——此时宁可报错，
-   * 也不能让后端回落「最近活跃会话」拿错上下文（RF-014）。
-   */
+  /** 缺失时直接报错，禁止让后端回落「最近活跃会话」导致跨标签页拿错守卫上下文。 */
   sessionId?: number;
   state: TurnState;
 }
 
 export interface ResumeChange {
   section: string;
-  /** 列表模块：按 id 改，无 id 视为新增。 */
   items?: unknown[];
-  /** 对象模块（basics / summary / layout）：字段级修改。 */
   fields?: unknown;
   removed_ids?: string[];
 }
@@ -70,7 +50,6 @@ function jsonOrText(body: string, contentType: string | null): unknown {
   return null;
 }
 
-/** 把 change 归一成 FastAPI 的 updates 形状；空 change 丢弃。 */
 export function toUpdates(changes: ResumeChange[]): Array<{ section: string; proposed: unknown; removed_ids?: string[] }> {
   const updates: Array<{ section: string; proposed: unknown; removed_ids?: string[] }> = [];
   for (const change of changes) {
@@ -105,7 +84,6 @@ export function normalizeFragmentIds(value: unknown): number[] {
   return out;
 }
 
-/** 累积本轮改动摘要：保序去重，空串/非字符串一律丢掉。 */
 function mergeSuggestions(previous: string[] | undefined, next: string[]): string[] {
   const merged: string[] = [];
   for (const item of [...(previous ?? []), ...next]) {

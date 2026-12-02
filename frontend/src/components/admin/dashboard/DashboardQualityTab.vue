@@ -66,12 +66,18 @@ function toggleStage(key: string) {
 function toolNameText(name: string) {
   return (
     {
+      update_resume: "修改简历",
+      ask_user: "补充信息",
+      search_library: "检索信息库",
+      save_library: "整理到信息库",
+      use_skill: "加载技能",
+      web_search: "联网搜索",
+      // 以下为旧版工具名，保留用于历史统计展示
       get_resume_context: "读取简历模块",
       update_basics_field: "修改基本信息",
       update_section: "修改简历模块",
       propose_change: "提交修改提案",
       ask_user_questions: "收集补充信息",
-      web_search: "联网搜索",
     } as Record<string, string>
   )[name] || name
 }

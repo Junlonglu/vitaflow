@@ -1,17 +1,8 @@
-/**
- * ask_user — 把「简历里没有、又必须问清楚」的信息整理成结构化问题。
- *
- * 为什么不是直接在回复里提问：前端弹出的补充信息框可以逐条回答并原样回传，
- * 模型拿到的是干净的事实，而不是一段自由文本。
- *
- * 限制在 3 个以内：多数简历缺口一次问不完就不该一次问完，先补最关键的那几个。
- */
 import { Type } from "typebox";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { AskedQuestion } from "./state.js";
 import type { TurnState } from "./state.js";
 
-/** Hard cap — 问题越多，用户越可能直接跳过这一轮。 */
 export const MAX_ASKED_QUESTIONS = 3;
 
 export function createAskUserTool(state: TurnState) {

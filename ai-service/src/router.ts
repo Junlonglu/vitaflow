@@ -1,17 +1,4 @@
-/**
- * Routing groups (magpie's routing groups, order/rotate/usage subset).
- *
- * A group bundles several catalog models behind one ref ("group/<id>") so a
- * model strategy can survive a dead provider: selection-time failover skips
- * members that failed recently (cooldown) or are missing from the runtime,
- * and a conversation sticks to the member that answered it — switching
- * upstream mid-conversation wastes the vendor's prompt cache, which is the
- * main cost benefit of long-context chat.
- *
- * Deliberately NOT done here: mid-turn failover. Once a turn has streamed
- * anything to the user, switching members would duplicate visible events, so
- * a failed turn only cools the member down for future turns.
- */
+// 仅做选型期 failover + 会话粘性（保厂商前缀缓存）；刻意不做回合中途换上游，避免重复推送已发出的流式事件。
 import type { CatalogFile, CatalogRoutingGroup } from "./catalog.js";
 import type { RealRuntime } from "./real.js";
 
@@ -80,10 +67,6 @@ export function findRoutingGroup(catalog: CatalogFile, groupId: string): Catalog
   return (catalog.routing_groups || []).find((group) => group.id === groupId);
 }
 
-/**
- * Resolve a "group/<id>" ref into a concrete member ref. Existing members are
- * preferred; cooling members are skipped unless everything is cooling.
- */
 export function resolveRoutingGroup(
   catalog: CatalogFile,
   runtime: RealRuntime,
@@ -99,8 +82,6 @@ export function resolveRoutingGroup(
   if (!existing.length) {
     return { error: `路由组 ${group.id} 的成员都没有可用模型，请检查模型目录` };
   }
-  // Session stickiness wins as long as the member is still alive (cooldown
-  // members are dropped so a cooling sticky member doesn't burn every turn).
   if (sessionId !== undefined && sessionId > 0) {
     const sticky = stickyBySession.get(sessionId);
     if (sticky && now - sticky.at < STICKY_TTL_MS && existing.includes(sticky.ref) && !isCooling(sticky.ref, now)) {
@@ -118,13 +99,11 @@ export function resolveRoutingGroup(
   return { ref: picked };
 }
 
-/** A failed turn cools its member down; future turns skip it first. */
 export function noteRoutingFailure(ref: string, now: number = Date.now()): void {
   if (ref.startsWith("group/")) return;
   memberFailureUntil.set(ref, now + FAILURE_COOLDOWN_MS);
 }
 
-/** Success clears any cooldown and refreshes the session's sticky member. */
 export function noteRoutingSuccess(sessionId: number | undefined, ref: string, now: number = Date.now()): void {
   if (ref.startsWith("group/")) return;
   memberFailureUntil.delete(ref);

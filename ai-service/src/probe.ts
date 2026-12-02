@@ -1,19 +1,8 @@
-/**
- * Upstream provider HTTP helpers: list remote models, probe one model.
- *
- * These are admin-console conveniences (magpie-style provider cards): "获取
- * 模型" reads GET {base}/models with the provider's own key, "测试模型" sends
- * a 16-token completion. They never touch models.json directly — the caller
- * (server.ts) runs results through mutateCatalog for writes.
- *
- * $ENV apiKey references are resolved the same way ModelRuntime resolves them:
- * a value starting with `$NAME` reads process.env.NAME at call time.
- */
 import type { CatalogProvider } from "./catalog.js";
 import { assertPublicTarget } from "./ssrf.js";
 
 const HTTP_TIMEOUT_MS = 15_000;
-/** Small enough to be free, big enough that thinking-mode models accept it. */
+// 16 token 足够让推理模型接受请求，同时成本接近于零。
 const PROBE_MAX_TOKENS = 16;
 const API_KEY_ENV_RE = /^[A-Z][A-Z0-9_]*_API_KEY$/;
 
@@ -26,7 +15,6 @@ export class ProviderHttpError extends Error {
   }
 }
 
-/** Resolve a `$XXX_API_KEY` env reference (or pass literals through). */
 export function resolveApiKey(
   apiKey: string | undefined,
   options: { allowEnv?: boolean } = {},
@@ -44,7 +32,6 @@ function joinUrl(baseUrl: string, path: string): string {
   return `${baseUrl.replace(/\/+$/, "")}${path}`;
 }
 
-/** Model list candidates: providers with a versioned path keep it, others try /v1 first. */
 function modelListCandidates(baseUrl: string): string[] {
   const base = baseUrl.replace(/\/+$/, "");
   if (/\/v\d+$/.test(base)) return [joinUrl(base, "/models")];
@@ -71,7 +58,6 @@ async function authedFetch(
 export interface RemoteModel {
   id: string;
   name: string | null;
-  /** Filled by the caller from models.dev; null when the model was not found. */
   context_window?: number | null;
   max_tokens?: number | null;
   input?: string[] | null;
@@ -83,7 +69,6 @@ export interface FetchRemoteModelsOptions {
   redactErrorBody?: boolean;
 }
 
-/** Read the provider's model list (OpenAI-compatible GET /models). */
 export async function fetchRemoteModels(
   provider: CatalogProvider,
   options: FetchRemoteModelsOptions = {},
@@ -135,7 +120,6 @@ export async function fetchRemoteModels(
 
 export interface ProbeResult {
   ok: boolean;
-  /** Round-trip ms when ok. */
   latency_ms: number | null;
   error: string | null;
 }
@@ -150,7 +134,6 @@ async function parseChatError(res: Response): Promise<string> {
   }
 }
 
-/** Send one tiny completion to verify the model actually answers. */
 export async function probeCatalogModel(
   provider: CatalogProvider,
   modelId: string,
@@ -182,12 +165,12 @@ export async function probeCatalogModel(
   }
   const latency = Date.now() - started;
   if (res.ok) {
-    // Drain the body so the socket closes cleanly.
+    // 消费完响应体以便底层连接干净复用/关闭。
     await res.text().catch(() => "");
     return { ok: true, latency_ms: latency, error: null };
   }
   let error = await parseChatError(res);
-  // Some reasoning models only accept max_completion_tokens; retry once before failing.
+  // 部分推理模型只认 max_completion_tokens，遇 400 回退重试一次。
   if (res.status === 400 && /max[_ ]tokens/i.test(error)) {
     try {
       const retry = await fetchImpl(url, {

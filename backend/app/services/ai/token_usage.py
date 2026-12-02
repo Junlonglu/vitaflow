@@ -1,9 +1,4 @@
-"""Token accounting utilities (post-LangChain, ticket 09).
-
-The estimator feeds Flow Points billing for one-shot tasks (generate/import):
-actual provider usage arrives from the Node AI service on the task result event,
-so FastAPI only needs to normalize/merge the reported numbers into the AiTask.
-"""
+"""Token 计量与归集工具，供一次性任务与计费结算规范化用量数据。"""
 from __future__ import annotations
 
 import json
@@ -38,9 +33,7 @@ def estimate_tokens(value: Any) -> int:
     cjk_count = len(_CJK_RE.findall(text))
     non_cjk_text = _CJK_RE.sub("", text)
     non_cjk_compact = re.sub(r"\s+", "", non_cjk_text)
-    # Chinese text is usually close to one token per character; English/code/JSON
-    # is closer to four compact characters per token. This is intentionally
-    # conservative for billing and monitoring when providers do not return usage.
+    # 厂商未返回 usage 时的保守估算：中文按 1 字 ≈ 1 token，英文/代码/JSON 按 4 字符 ≈ 1 token。
     return max(1, cjk_count + math.ceil(len(non_cjk_compact) / 4))
 
 

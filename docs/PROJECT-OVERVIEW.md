@@ -625,4 +625,4 @@ AI 子系统改造中的 5 个关键取舍，每条记录「被否决的方案�
 
 ## 15. 相关文档
 
-完整文档索引见 [`README.md`](./README.md)。其中：端到端链路（含行号）见 [`ai/ai-call-flows.md`](./ai/ai-call-flows.md)；提示词分层、内置技能与工具契约见 [`ai/resume-agent.md`](./ai/resume-agent.md)；重构动机与取舍见 [`architecture/pi-agent重构设计.md`](./architecture/pi-agent重构设计.md)。
+完整文档索引见 [`README.md`](./README.md)。其中：端到端链路见 [`ai/ai-call-flows.md`](./ai/ai-call-flows.md)；提示词分层、内置技能与工具契约见 [`ai/resume-agent.md`](./ai/resume-agent.md)；重构动机与取舍见 [`architecture/pi-agent重构设计.md`](./architecture/pi-agent重构设计.md)。

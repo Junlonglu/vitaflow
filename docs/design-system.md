@@ -43,7 +43,7 @@
 |---|---|
 | 框架 | Vue 3 + Vite + TypeScript |
 | 样式 | Tailwind CSS **v4**（`@import "tailwindcss"` 于 `src/styles/index.css`），无 SCSS |
-| 无头组件 | radix-vue（shadcn-vue 模式，`components.json`：`cssVariables: false`） |
+| 无头组件 | radix-vue（手写封装于 `src/components/ui/`） |
 | 图标 | lucide-vue-next（约 45+ 文件使用），个别自绘 SVG（BrandLogo、FlowAgentIcon、FlowPointIcon） |
 | 暗色模式 | 支持，`<html data-theme="light\|dark">` 单开关 + 中性阶变量翻转；首屏有防闪脚本，`useTheme` 提供浅色 / 深色 / 跟随三档 |
 | 全局样式 | 唯一入口 `src/styles/index.css`（同时 `@import` 了 `wb-theme.css`）：body 背景 `#f7f7f8`（变量）、文字中性近黑、字体栈**逐字对齐 WorkBuddy 系统栈**（见 §2 字体栈）、开启字体平滑；`@theme` 覆盖了 zinc 灰阶（中性化）与 `--font-sans` / `--font-mono`；含 `.thin-scrollbar`、选区基线、富文本重置、旧浏览器 oklch/color-mix 兜底变量 |
@@ -479,7 +479,7 @@ macOS 落 San Francisco + 苹方；**Windows 用 CDP `CSS.getPlatformFontsForNod
 按优先级：
 
 1. **复用**：先找 `src/components/ui/` 与 `src/components/common/`，props 不够用优先扩展现有组件。
-2. **生成改造**：`ui/` 没有对应物时，用 shadcn-vue CLI（`components.json` 已配置）生成到 `ui/` 下，再去掉用不到的 API、把样式统一到本文档规范（替换其默认 slate/gray 为 zinc）。
+2. **基于 radix-vue 封装**：`ui/` 没有对应物时，基于 `radix-vue` 在 `ui/` 下按本文档规范封装基础控件（统一使用 `zinc` 中性色阶与圆角阶梯）。
 3. **手写**：仅当控件足够简单（一个 div 级别的静态布局）才允许在业务组件内手写；**弹窗、下拉、日期选择、拖拽类复杂控件一律禁止业务内手写**。
 4. 命名：`ui/` 下 PascalCase 单文件或多文件目录（如 `button/Button.vue`）；业务组件按域归目录（`editor/`、`resume/`、`ai/`、`admin/`、`home/`、`preview/`、`announcement/`、`layout/`）。
 

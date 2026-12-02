@@ -1,28 +1,8 @@
-/**
- * models.dev metadata enrichment.
- *
- * models.dev is the open model catalog magpie also relies on: context window,
- * max output, modalities and $/M-token prices for mainstream providers. We use
- * it to fill in fields the operator did not set by hand in models.json — never
- * to overwrite them. A manual value in models.json (contextWindow, input, …)
- * always wins; models.dev only fills gaps and records provenance under
- * `meta.models_dev` so the admin console can show where a number came from.
- *
- * Matching is by catalog provider key → models.dev provider id, falling back to
- * an exact model-id lookup across all providers (custom base URLs that only
- * proxy a vendor). No fuzzy matching: a wrong auto-fill on a context window
- * breaks pi's auto-compaction, so ambiguity is treated as "no data".
- */
+// models.dev 元数据补全：只填空白，绝不覆盖手填值；不模糊匹配（错误的上下文窗口会破坏 pi 自动压缩）。
 import type { CatalogFile } from "./catalog.js";
 
 export const MODELS_DEV_API_URL = "https://models.dev/api.json";
 
-/**
- * Domain → models.dev provider id. Used when a card has no saved provider key
- * yet (a brand-new provider whose base URL is already typed). Deliberately a
- * fixed table: a wrong guess would attach the wrong context window, and pi's
- * auto-compaction depends on that number.
- */
 const HOST_TO_DEV_KEY: [string, string][] = [
   ["deepseek.com", "deepseek"],
   ["bigmodel.cn", "zhipuai"],
@@ -38,14 +18,12 @@ const HOST_TO_DEV_KEY: [string, string][] = [
   ["googleapis.com", "google"],
 ];
 
-/** models.dev provider id implied by a base URL, or null when unknown. */
 export function guessModelsDevKey(baseUrl: string): string | null {
   const url = (baseUrl || "").trim().toLowerCase();
   if (!url) return null;
   for (const [needle, key] of HOST_TO_DEV_KEY) {
     if (url.includes(needle)) return key;
   }
-  // api.deepseek.com → deepseek：兜底取主机名的首段（去掉 api/v1 一类前缀）
   const host = url.replace(/^https?:\/\//, "").split("/")[0];
   const parts = host.split(".").filter((part) => !["api", "www", "v1", "open"].includes(part));
   return parts[0] && parts[0] !== host ? parts[0] : null;
@@ -72,11 +50,8 @@ export interface ModelsDevProvider {
 export type ModelsDevData = Record<string, ModelsDevProvider>;
 
 export interface ModelsDevModelMeta {
-  /** models.dev provider id the metadata was matched from. */
   provider: string;
-  /** Vendor's last_updated for the model, as models.dev reports it. */
   updated_at: string | null;
-  /** When our sync last matched this model. */
   synced_at: string;
 }
 
@@ -87,7 +62,6 @@ export function resetModelsDevCache(): void {
   cache = null;
 }
 
-/** Fetch (and memoize for 6h) the models.dev catalog. Injected fetch keeps tests offline. */
 export async function fetchModelsDev(
   fetchImpl: typeof fetch = globalThis.fetch,
   url: string = process.env.MODELS_DEV_API_URL || MODELS_DEV_API_URL,
@@ -111,11 +85,8 @@ export async function fetchModelsDev(
 }
 
 export interface ModelsDevSyncSummary {
-  /** models.dev provider id the catalog provider matched against, if any. */
   dev_provider: string | null;
-  /** Models that matched an entry on models.dev. */
   matched: number;
-  /** Fields actually filled in (missing before this sync). */
   filled: number;
 }
 
@@ -123,7 +94,6 @@ function normalizeKey(value: string): string {
   return value.trim().toLowerCase();
 }
 
-/** Map models.dev modalities.input onto the catalog's allowed ["text","image"]. */
 function devInputModalities(model: ModelsDevModel): string[] | undefined {
   const raw = model.modalities?.input;
   if (!Array.isArray(raw) || !raw.length) return undefined;
@@ -143,10 +113,6 @@ function devCost(model: ModelsDevModel): { input: number; output: number; cacheR
   };
 }
 
-/**
- * Enrich one provider's models in place. Pure apart from the mutation of the
- * given provider object, so tests run offline against fixtures.
- */
 export function enrichProviderFromModelsDev(
   providerKey: string,
   provider: CatalogFile["providers"][string],
@@ -159,10 +125,7 @@ export function enrichProviderFromModelsDev(
   const direct = dev[providerKey] ?? dev[normalizeKey(providerKey)];
   if (direct) summary.dev_provider = String(direct.id ?? normalizeKey(providerKey));
 
-  // Global index for catalog providers whose key differs from models.dev ids
-  // (e.g. a provider keyed "glm" proxying zhipu models). Ambiguous ids shared
-  // by multiple models.dev providers are marked null ("no data") so we never
-  // attach the wrong context window or pricing.
+  // 多服务商共享同名 model_id 时记为 null 放弃匹配，避免挂错上下文窗口或价格。
   const globalById = new Map<string, { devProvider: string; model: ModelsDevModel } | null>();
   if (!direct && models.length) {
     for (const [devKey, devProvider] of Object.entries(dev)) {
@@ -221,7 +184,6 @@ export function enrichProviderFromModelsDev(
   return summary;
 }
 
-/** Enrich every provider in the catalog; returns per-provider summaries. */
 export function enrichCatalogFromModelsDev(
   catalog: CatalogFile,
   dev: ModelsDevData,

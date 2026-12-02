@@ -18,8 +18,6 @@ class Settings(BaseSettings):
     app_name: str = "ResumeFlow"
     app_cn_name: str = "简历流"
     app_env: str = "development"
-    app_host: str = "0.0.0.0"
-    app_port: int = 8000
     # 默认关闭。打开后 Starlette 会把 traceback 直接回给前端（连异常处理器都不
     # 经过），所以本地开发需在 .env 里显式写 APP_DEBUG=true；生产/预发即使写
     # 成 true 也不生效，见 debug_enabled。
@@ -104,16 +102,12 @@ class Settings(BaseSettings):
     byok_probe_timeout_seconds: float = Field(default=12.0, gt=0, le=60)
     # AI 服务上下文注入上限：从 MySQL 读取最近 N 条历史注入 prompt。
     ai_service_context_messages: int = Field(default=12, ge=1, le=40)
-    ai_chat_change_timeout: int = Field(default=180, gt=0)
     # 超时链：Node 回合总时长 ≤ 后端代理读超时 ≤ Nginx 读超时。
     # 三档默认值都在 core.contracts 里，同一语义只写一次；相互关系由
     # startup_checks 在启动时校验（相等或颠倒都会在边界上互相抢断，RF-033）。
     ai_turn_timeout_ms: int = Field(default=contracts.AI_TURN_TIMEOUT_MS, gt=0)
     ai_proxy_read_timeout_ms: int = Field(default=contracts.AI_PROXY_READ_TIMEOUT_MS, gt=0)
     nginx_proxy_read_timeout_ms: int = Field(default=contracts.NGINX_PROXY_READ_TIMEOUT_MS, gt=0)
-    ai_model_io_log_enabled: bool = True
-    ai_model_io_log_path: str = "logs/ai_model_io.log"
-    ai_model_io_log_max_chars: int = Field(default=200000, gt=0)
 
     # ---- 生命周期清扫（M3）----
     # 非终态必须有租约：任务建好后超过 lease 仍未结算，视为执行方已失联。
@@ -153,7 +147,6 @@ class Settings(BaseSettings):
     pdf_renderer: str = "chromium"
     pdf_chromium_executable_path: str = ""
     pdf_render_timeout_ms: int = 30000
-    frontend_url: str = "http://localhost:5173"
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 

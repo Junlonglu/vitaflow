@@ -1,21 +1,3 @@
-/**
- * Key-level balance queries (magpie's balance.go, ported to our shape).
- *
- * Two layers, matching magpie's design:
- *  1. built-in sources: known vendor hosts get their documented (or, for
- *     Zhipu, undocumented-but-stable) balance endpoint automatically;
- *  2. custom override: a provider may declare `balance: { url, path, method?,
- *     currency? }` in models.json for BYOK-style endpoints we don't know —
- *     `{key}` in the URL is replaced with the resolved API key.
- *
- * `path` is a small expression: dot paths with array indexes and arithmetic
- * over them ("total_credits - total_usage", "$data.quota / 500000"). Anything
- * ambiguous fails loudly instead of showing a wrong number.
- *
- * Results are cached for 60s; a failed refresh falls back to the last good
- * snapshot flagged `stale`, so the admin card shows the previous number with
- * its timestamp rather than an empty error.
- */
 import type { CatalogProvider } from "./catalog.js";
 import { resolveApiKey } from "./probe.js";
 
@@ -23,7 +5,6 @@ export interface CatalogBalanceConfig {
   url?: string;
   path?: string;
   method?: "GET" | "POST";
-  /** "CNY" | "USD"; built-ins decide their own when omitted. */
   currency?: string;
 }
 
@@ -32,9 +13,7 @@ export interface BalanceSnapshot {
   currency: string;
   amount: number | null;
   display: string | null;
-  /** ISO timestamp of the successful read this snapshot came from. */
   as_of: string;
-  /** True when this is the last good value after a failed refresh. */
   stale: boolean;
   error: string | null;
 }
@@ -46,7 +25,6 @@ interface BalanceSource {
   method: "GET" | "POST";
   path: string;
   currency: string;
-  /** Path to read the currency from (DeepSeek returns CNY/USD per balance entry). */
   currencyPath?: string;
 }
 
@@ -81,7 +59,7 @@ const BUILTIN_SOURCES: Array<{ hosts: string[]; source: (host: string) => Balanc
   },
   {
     hosts: ["open.bigmodel.cn", "api.z.ai"],
-    // Undocumented account report the consoles use; refusal also answers 200.
+    // 控制台内部接口，拒绝时也返回 HTTP 200（success: false）。
     source: (host) => ({
       url: `https://${host}/api/biz/account/query-customer-account-report`,
       method: "GET",
@@ -109,8 +87,6 @@ const BUILTIN_SOURCES: Array<{ hosts: string[]; source: (host: string) => Balanc
   },
 ];
 
-// SiliconFlow retired its balance endpoint (410 / code 20092); say so instead
-// of a raw HTTP error, mirroring magpie's siliconFlowRetired.
 const SILICONFLOW_RETIRED_HINT =
   "SiliconFlow 已下线余额查询接口（/v1/user/info），余额请到控制台查看";
 
@@ -122,7 +98,6 @@ function hostOf(url: string): string {
   }
 }
 
-/** Built-in source for a provider's base URL, or null when unknown. */
 export function builtinBalanceSource(provider: CatalogProvider): BalanceSource | null {
   const host = hostOf(provider.baseUrl || "");
   if (!host) return null;
@@ -151,12 +126,6 @@ export function resolveBalanceSource(provider: CatalogProvider): BalanceSource |
   if (custom) return custom;
   return builtinBalanceSource(provider);
 }
-
-// ---------------------------------------------------------------------------
-// Path/expression evaluation: dot paths with array indexes, joined by + - * /
-// and parentheses. `$` prefixes and whitespace are tolerated; a leading `{key}`
-// placeholder was already handled at the URL level.
-// ---------------------------------------------------------------------------
 
 type Token = { type: "path"; value: string } | { type: "num"; value: number } | { type: "op"; value: string };
 
@@ -344,7 +313,7 @@ async function readUpstream(provider: CatalogProvider, source: BalanceSource, ap
   } catch {
     throw new BalanceError("余额接口响应不是合法 JSON");
   }
-  // Zhipu-style envelope: refusal answers 200 with success:false.
+  // 智谱拒绝查询时也返回 HTTP 200 + success: false。
   const envelope = body as { success?: unknown; code?: unknown; msg?: unknown };
   if (envelope && typeof envelope === "object" && envelope.success === false) {
     throw new BalanceError(`余额接口拒绝查询（code ${String(envelope.code ?? "?")}）：${String(envelope.msg ?? "")}`);
@@ -355,13 +324,12 @@ async function readUpstream(provider: CatalogProvider, source: BalanceSource, ap
       const detected = readPath(body, source.currencyPath);
       if (typeof detected === "string" && detected.toUpperCase().startsWith("USD")) currency = "USD";
     } catch {
-      // Currency path is best-effort; the source default stands.
+      // 币种探测失败时保持默认币种。
     }
   }
   return { body, currency };
 }
 
-/** Query one provider's balance (60s cache, stale fallback on failure). */
 export async function queryProviderBalance(
   providerKey: string,
   provider: CatalogProvider,

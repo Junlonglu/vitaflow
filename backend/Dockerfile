@@ -39,8 +39,8 @@ RUN set -eux; \
         tesseract-ocr-chi-sim; \
     rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt constraints.txt ./
-RUN pip install -r requirements.txt -c constraints.txt -i "${PIP_INDEX_URL}"
+COPY requirements.txt ./
+RUN pip install -r requirements.txt -i "${PIP_INDEX_URL}"
 
 # Chromium 及 Playwright 运行所需的系统库，单独成层便于缓存。
 RUN python -m playwright install --with-deps chromium \

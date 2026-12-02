@@ -581,12 +581,7 @@ def save_model_pricing(
     return success(_pricing_payload(db), "模型定价已保存")
 
 
-# ---------------------------------------------------------------------------
-# Model catalog proxy (ticket 11, ADR-0005): the AI service owns models.json;
-# these routes relay admin CRUD to it. The frontend never reaches the Node
-# service directly (ADR-0003). Delete protection against in-use strategies
-# runs here, where the DB lives.
-# ---------------------------------------------------------------------------
+# 模型目录代理（ADR-0005）：models.json 归 ai-service，此处负责转发并基于 DB 做删除保护。
 
 
 @router.get("/ai-catalog")
@@ -596,7 +591,6 @@ def get_ai_catalog():
 
 @router.get("/ai-catalog/env-keys")
 def get_ai_catalog_env_keys():
-    """Env var NAMES (never values) usable as $VAR apiKey references, for the admin picker."""
     return success(call_catalog("GET", "/v1/catalog/env-keys"))
 
 
@@ -606,7 +600,6 @@ def sync_catalog_provider_dev(
     db: Session = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
-    """Fill blank model fields from models.dev (manual values are never overwritten)."""
     safe_key = safe_catalog_segment(provider_key, "服务商标识")
     result = success(call_catalog("POST", f"/v1/catalog/providers/{safe_key}/sync-dev"))
     record_admin_audit(
@@ -633,14 +626,11 @@ class CatalogProbe(BaseModel):
 
 @router.get("/ai-catalog/providers/{provider_key}/remote-models")
 def get_catalog_remote_models(provider_key: str):
-    """Upstream /models listing, read-only: lets the admin pick what to import."""
     safe_key = safe_catalog_segment(provider_key, "服务商标识")
     return success(call_catalog("GET", f"/v1/catalog/providers/{safe_key}/remote-models"))
 
 
 class CatalogRemoteModelsProbe(BaseModel):
-    """读取上游模型列表用的表单值：不落盘，新建服务商也能先拉一次。"""
-
     base_url: str = Field(default="", max_length=500)
     api_key: str = Field(default="", max_length=1000)
     provider_key: str = Field(default="", max_length=120)
@@ -648,7 +638,6 @@ class CatalogRemoteModelsProbe(BaseModel):
 
 @router.post("/ai-catalog/remote-models")
 def post_catalog_remote_models(payload: CatalogRemoteModelsProbe):
-    """Same listing from the card as typed; blank fields fall back to the saved provider."""
     return success(
         call_catalog(
             "POST",
@@ -665,7 +654,6 @@ def import_catalog_models(
     db: Session = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
-    """Append picked upstream ids; existing models and their metadata stay untouched."""
     safe_key = safe_catalog_segment(provider_key, "服务商标识")
     cleaned_ids = [i.strip() for i in payload.ids]
     result = success(
@@ -687,7 +675,6 @@ def import_catalog_models(
 
 @router.post("/ai-catalog/providers/{provider_key}/probe")
 def probe_catalog_model(provider_key: str, payload: CatalogProbe):
-    """One tiny completion to verify the model answers; costs a few tokens."""
     safe_key = safe_catalog_segment(provider_key, "服务商标识")
     return success(
         call_catalog("POST", f"/v1/catalog/providers/{safe_key}/probe", {"model_id": payload.model_id.strip()})
@@ -696,21 +683,16 @@ def probe_catalog_model(provider_key: str, payload: CatalogProbe):
 
 @router.get("/ai-catalog/providers/{provider_key}/balance")
 def get_catalog_provider_balance(provider_key: str):
-    """Key-level balance (60s cache in the AI service; stale value on refresh failure)."""
     safe_key = safe_catalog_segment(provider_key, "服务商标识")
     return success(call_catalog("GET", f"/v1/catalog/providers/{safe_key}/balance"))
 
 
 @router.get("/ai-catalog/providers/{provider_key}/plan-usage")
 def get_catalog_provider_plan_usage(provider_key: str):
-    """Vendor plan windows (Coding Plan / Token Plan); needs the account access key pair."""
     safe_key = safe_catalog_segment(provider_key, "服务商标识")
     return success(call_catalog("GET", f"/v1/catalog/providers/{safe_key}/plan-usage"))
 
 
-# Routing groups: one ref that fans out to several catalog models so a dead
-# provider fails over silently (ai-service router.ts). A group referenced by a
-# model config cannot be deleted — that protection lives here, where the DB is.
 @router.post("/ai-catalog/groups")
 def create_catalog_group(
     payload: dict,

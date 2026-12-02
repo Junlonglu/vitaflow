@@ -1,8 +1,3 @@
-/**
- * Model catalog & BYOK remote-models HTTP routes extracted from server.ts.
- *
- * All routes here sit behind the `/v1` auth middleware mounted in server.ts.
- */
 import type express from "express";
 import { queryProviderBalance } from "../balance.js";
 import {

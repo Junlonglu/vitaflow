@@ -52,7 +52,7 @@ docker compose build backend
 docker compose --profile full up -d --build
 ```
 
-- 镜像构建使用 `constraints.txt` 锁定依赖版本。
+- 镜像构建使用 `requirements.txt` 锁定依赖版本。
 - compose 会把容器内 `PDF_CHROMIUM_EXECUTABLE_PATH` 置空（改用 Playwright 自带浏览器），并将 `EXPORT_DIR` / `UPLOAD_DIR` 固定为相对路径。
 - 全栈模式下容器通过服务名访问 MySQL / Redis / MinIO / ai-service，无需修改 `.env` 中的 127.0.0.1 值。
 

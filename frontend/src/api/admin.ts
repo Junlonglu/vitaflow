@@ -295,10 +295,9 @@ export interface AdminCatalogModel {
   max_tokens: number | null
   /** 推理强度；null = 没设过（等同 auto，运行时按模型默认）。 */
   reasoning_effort: ReasoningEffort | null
-  /** $ / million tokens, filled from models.dev when absent in models.json. */
+  /** 美元 / 百万 token，缺失时由 models.dev 补全。 */
   price_input: number | null
   price_output: number | null
-  /** models.dev provenance (null = never matched or not synced). */
   dev_provider: string | null
   dev_updated_at: string | null
   dev_synced_at: string | null
@@ -311,7 +310,6 @@ export interface AdminCatalogProvider {
   api: string
   api_key_masked: string | null
   editable: boolean
-  /** Vendor plan detected from the endpoint URL (null = pay-as-you-go / unknown). */
   plan_vendor: "volcengine" | "alibaba" | "tencent" | null
   plan_label: string | null
   has_access_key: boolean
@@ -322,7 +320,6 @@ export interface AdminCatalog {
   provider_mode: "faux" | "real"
   providers: AdminCatalogProvider[]
   routing_groups?: AdminRoutingGroup[]
-  /** Present on sync-dev / import-models responses only. */
   extra?: { dev_provider?: string | null; matched?: number; filled?: number; added?: number }
 }
 
@@ -338,7 +335,7 @@ export interface AdminRoutingGroupWrite {
   members: string[]
 }
 
-/** 模型勾选/资料随服务商一起提交：AI 服务一次写盘，不会「服务商建好了模型没进来」。 */
+/** 模型勾选与资料随服务商一次提交写盘，避免出现半写入状态。 */
 export interface AdminCatalogModelDelta {
   added: string[]
   removed: string[]
@@ -350,7 +347,7 @@ export interface AdminCatalogProviderWrite {
   name: string
   base_url: string
   api_key?: string
-  /** Account access key pair, only for plan-type vendors (Ark/Token Plan). */
+  /** 账号级 AK/SK，仅套餐型厂商查用量需要。 */
   access_key_id?: string
   secret_access_key?: string
   models?: AdminCatalogModelDelta

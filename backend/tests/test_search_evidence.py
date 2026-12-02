@@ -22,7 +22,7 @@ from app.services.search_evidence_service import (
     get_recent_search_evidence,
     store_search_evidence,
 )
-from app.services.ai_chat_service import validate_section_update
+from app.services.ai_chat_service import validate_propose_change
 
 
 class SearchEvidenceStoreTest(unittest.TestCase):
@@ -67,10 +67,9 @@ class SearchEvidenceGuardTest(unittest.TestCase):
         clear_search_evidence(7, 3)
 
     def test_claim_from_search_evidence_passes_guard(self):
-        result = validate_section_update(
+        result = validate_propose_change(
             self._CURRENT,
-            "work",
-            [{"id": "w1", "description": "<p>负责服务日均订单 300 万，行业领先</p>"}],
+            [{"section": "work", "proposed": [{"id": "w1", "description": "<p>负责服务日均订单 300 万，行业领先</p>"}]}],
             search_evidence=["前端 薪资｜行业报告｜该公司日均订单 300 万"],
         )
         merged, suggestions, issue = result
@@ -78,10 +77,9 @@ class SearchEvidenceGuardTest(unittest.TestCase):
         self.assertIn("300 万", merged["work"][0]["description"])
 
     def test_unsupported_claim_still_blocked(self):
-        merged, suggestions, issue = validate_section_update(
+        merged, suggestions, issue = validate_propose_change(
             self._CURRENT,
-            "work",
-            [{"id": "w1", "description": "<p>负责服务日均订单 999 万</p>"}],
+            [{"section": "work", "proposed": [{"id": "w1", "description": "<p>负责服务日均订单 999 万</p>"}]}],
         )
         self.assertIsNone(merged)
         self.assertIn("量化", issue)

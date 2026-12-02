@@ -1,27 +1,10 @@
-/**
- * 内置简历技能。
- *
- * 一个技能 = 一种任务的「做法」（步骤、判断标准、输出形状），不重复系统提示词
- * 里的身份与事实底线。正文只在用到时进入提示词：
- *   - 用户点技能卡或输入 /名称：server.ts 在这一轮把它注入系统提示词；
- *   - 用户用自然语言描述需求：模型调用 use_skill 取用。
- *
- * 因此技能正文可以写得具体，而不必常驻每轮上下文。技能清单（名称 + 一句话）
- * 常驻系统提示词，是模型判断「要不要加载」的唯一依据。
- */
-
 export interface ResumeSkill {
-  /** 稳定标识，同时是计费用的 feature key。 */
+  /** 同时作为计费 feature key。 */
   id: "diagnose" | "match" | "rewrite" | "polish" | "translate" | "greeting";
-  /** `/` 后面的名字，也是前端卡片标题。 */
   name: string;
-  /** 一句话说明：给用户看，也给模型判断是否加载。 */
   description: string;
-  /** 前端卡片上的参数提示；空字符串表示无参数。 */
   argumentHint: string;
-  /** 用户只输入 /名称 时，替他发出的那句话。 */
   ask: string;
-  /** 技能正文：做法与标准。 */
   body: string;
 }
 
@@ -115,22 +98,16 @@ for (const skill of RESUME_SKILLS) {
   SKILL_BY_KEY.set(skill.name.toLowerCase(), skill);
 }
 
-/** 按 id 或中文名查找技能（大小写不敏感），未知返回 null。 */
 export function findSkill(value: string): ResumeSkill | null {
   const key = (value ?? "").trim().replace(/^\//, "").toLowerCase();
   if (!key) return null;
   return SKILL_BY_KEY.get(key) ?? null;
 }
 
-/** 系统提示词里的技能清单：一行，够模型判断要不要用。 */
 export function skillCatalogLine(): string {
   return RESUME_SKILLS.map((skill) => `${skill.name}（${skill.description}）`).join("；");
 }
 
-/**
- * 解析一条以斜杠开头的技能指令：`/JD匹配 <参数>`。
- * 不是技能指令时返回 null，消息按自然语言处理。
- */
 export function extractSkillCommand(message: string): { skill: ResumeSkill; args: string } | null {
   const text = (message ?? "").trim();
   if (!text.startsWith("/")) return null;
@@ -141,18 +118,10 @@ export function extractSkillCommand(message: string): { skill: ResumeSkill; args
   return { skill, args: match[2].trim() };
 }
 
-/**
- * 本轮技能正文，独立成节。位置由调用方决定（放在规则区末尾、简历之前），
- * 所以这里只渲染内容，不负责拼接顺序。
- */
 export function skillPromptBlock(skill: ResumeSkill): string {
   return `# 本轮技能：${skill.name}\n${skill.body}`;
 }
 
-/**
- * 本轮选定了技能时，把它的正文接到给定提示词之后。
- * 参数作为用户消息的一部分由调用方拼装，这里只管方法。
- */
 export function appendSkillPrompt(basePrompt: string, skill: ResumeSkill): string {
   return `${basePrompt}\n\n${skillPromptBlock(skill)}`;
 }

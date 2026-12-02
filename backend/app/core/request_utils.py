@@ -45,19 +45,70 @@ def _parse_networks(raw: str) -> tuple[IpNetwork, ...]:
     return tuple(networks)
 
 
+def _valid_port(raw: str) -> bool:
+    return raw.isascii() and raw.isdigit() and 1 <= int(raw) <= 65535
+
+
+def _strip_ipv6_zone(host: str) -> str | None:
+    if "%" not in host:
+        return host
+    addr, zone = host.split("%", 1)
+    if not zone or any(ch.isspace() for ch in zone):
+        return None
+    return addr
+
+
 def _as_ip(value: str):
+    text = value.strip()
+    if not text:
+        return None
+    if text.startswith("["):
+        end = text.find("]")
+        if end == -1:
+            return None
+        rest = text[end + 1 :]
+        if rest and not (rest.startswith(":") and _valid_port(rest[1:])):
+            return None
+        host = _strip_ipv6_zone(text[1:end])
+        if host is None:
+            return None
+        try:
+            addr = ipaddress.ip_address(host)
+        except ValueError:
+            return None
+        return addr if addr.version == 6 else None
+    if text.count(":") == 1:
+        host, port = text.rsplit(":", 1)
+        if not _valid_port(port):
+            return None
+        try:
+            addr = ipaddress.ip_address(host)
+        except ValueError:
+            return None
+        return addr if addr.version == 4 else None
+    if ":" in text and "%" in text:
+        host = _strip_ipv6_zone(text)
+        if host is None:
+            return None
+        try:
+            addr = ipaddress.ip_address(host)
+        except ValueError:
+            return None
+        return addr if addr.version == 6 else None
     try:
-        # 去掉 IPv6 zone id（fe80::1%eth0）和可能的端口/括号
-        return ipaddress.ip_address(value.split("%", 1)[0].strip())
+        return ipaddress.ip_address(text)
     except ValueError:
         return None
 
 
-def _is_trusted(value: str, networks: tuple[IpNetwork, ...]) -> bool:
-    address = _as_ip(value)
+def _is_trusted_address(address, networks: tuple[IpNetwork, ...]) -> bool:
     if address is None:
         return False
     return any(address in network for network in networks)
+
+
+def _is_trusted(value: str, networks: tuple[IpNetwork, ...]) -> bool:
+    return _is_trusted_address(_as_ip(value), networks)
 
 
 def _candidate_addresses(request: Request) -> list[str]:
@@ -75,21 +126,24 @@ def _candidate_addresses(request: Request) -> list[str]:
 
 
 def get_client_ip(request: Request) -> str:
-    """返回最可信的客户端 IP；无法确定时返回 TCP 对端地址。"""
+    """返回最可信且规范化后的客户端 IP；无法确定时返回 TCP 对端地址。"""
     direct = (request.client.host if request.client and request.client.host else "").strip()
     if not direct:
         return ""
 
     raw_networks = settings.trusted_proxy_networks.strip() or DEFAULT_TRUSTED_PROXY_NETWORKS
     networks = _parse_networks(raw_networks)
-    if not _is_trusted(direct, networks):
+    direct_addr = _as_ip(direct)
+    direct_normalized = str(direct_addr) if direct_addr is not None else direct[:64]
+    if not _is_trusted_address(direct_addr, networks):
         # 直连方不在受信网段：它写的任何代理头都不作数。
-        return direct[:64]
+        return direct_normalized
 
     for candidate in _candidate_addresses(request):
-        # 忽略无法解析为合法 IP 的伪造字符串，避免被用来绕过按 IP 限流。
-        if _as_ip(candidate) is None:
+        # 忽略无法解析为合法 IP 的伪造字符串，并返回规范化后的纯 IP，避免带端口或后缀绕过按 IP 限流。
+        address = _as_ip(candidate)
+        if address is None:
             continue
-        if not _is_trusted(candidate, networks):
-            return candidate[:64]
-    return direct[:64]
+        if not _is_trusted_address(address, networks):
+            return str(address)
+    return direct_normalized

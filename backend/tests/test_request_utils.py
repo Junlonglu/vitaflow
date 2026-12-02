@@ -74,10 +74,36 @@ class ClientIpTrustBoundaryTest(unittest.TestCase):
     def test_missing_peer_returns_empty_string(self) -> None:
         self.assertEqual(get_client_ip(_request(None, {"X-Forwarded-For": "1.2.3.4"})), "")
 
-    def test_ipv6_zone_id_and_port_suffix_do_not_break_parsing(self) -> None:
-        request = _request("::1", {"X-Forwarded-For": "2001:db8::1"})
+    def test_ipv6_zone_id_and_port_suffix_are_normalized(self) -> None:
+        self.assertEqual(
+            get_client_ip(_request("fe80::1%eth0", {"X-Forwarded-For": "2001:db8::1"})),
+            "fe80::1",
+            "fe80::1 属于链路本地且不在默认受信网段，带 zone id 仍归一化为纯 IP",
+        )
+        self.assertEqual(
+            get_client_ip(_request("::1%lo0", {"X-Forwarded-For": "[2001:0db8::0001]:443"})),
+            "2001:db8::1",
+        )
+        self.assertEqual(
+            get_client_ip(_request("127.0.0.1:8000", {"X-Forwarded-For": "1.2.3.4:54321"})),
+            "1.2.3.4",
+        )
 
-        self.assertEqual(get_client_ip(request), "2001:db8::1")
+    def test_malformed_suffixes_and_out_of_range_ports_are_rejected(self) -> None:
+        for bad in (
+            "[2001:db8::1]junk",
+            "[2001:db8::1]:99999",
+            "[2001:db8::1]:0",
+            "[1.2.3.4]:443",
+            "1.2.3.4:99999",
+            "1.2.3.4:0",
+            "1.2.3.4%bypass",
+            "fe80::1%",
+            "fe80::1%eth 0",
+        ):
+            with self.subTest(bad=bad):
+                request = _request(TRUSTED_PEER, {"X-Forwarded-For": bad})
+                self.assertEqual(get_client_ip(request), TRUSTED_PEER)
 
     def test_invalid_trusted_network_config_is_ignored(self) -> None:
         request = _request(TRUSTED_PEER, {"X-Forwarded-For": "1.2.3.4"})

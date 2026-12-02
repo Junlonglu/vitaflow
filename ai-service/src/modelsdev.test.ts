@@ -107,6 +107,20 @@ test("provider key match is case-insensitive; ambiguous ids are not guessed", ()
   assert.equal(summary.dev_provider, "deepseek");
   assert.equal(summary.matched, 2);
   assert.equal(file.providers.DeepSeek.models![0].maxTokens, 393_216);
+
+  // Ambiguous model id across two models.dev providers must not be guessed when provider key has no direct match.
+  const ambiguousDev: ModelsDevData = {
+    vendorA: { id: "vendorA", models: { "shared-model": { limit: { context: 64_000, output: 8_192 } } } },
+    vendorB: { id: "vendorB", models: { "shared-model": { limit: { context: 256_000, output: 16_384 } } } },
+  };
+  const custom = catalog("my-proxy", {
+    baseUrl: "https://proxy.example.com",
+    models: [{ id: "shared-model" }],
+  });
+  const ambSummary = enrichProviderFromModelsDev("my-proxy", custom.providers["my-proxy"], ambiguousDev, NOW);
+  assert.equal(ambSummary.dev_provider, null);
+  assert.equal(ambSummary.matched, 0);
+  assert.equal(custom.providers["my-proxy"].models![0].contextWindow, undefined);
 });
 
 test("fetchModelsDev caches responses and surfaces HTTP errors as Chinese messages", async () => {

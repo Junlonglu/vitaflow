@@ -160,21 +160,26 @@ export function enrichProviderFromModelsDev(
   if (direct) summary.dev_provider = String(direct.id ?? normalizeKey(providerKey));
 
   // Global index for catalog providers whose key differs from models.dev ids
-  // (e.g. a provider keyed "glm" proxying zhipu models).
-  const globalById = new Map<string, { devProvider: string; model: ModelsDevModel }>();
-  if (!direct) {
+  // (e.g. a provider keyed "glm" proxying zhipu models). Ambiguous ids shared
+  // by multiple models.dev providers are marked null ("no data") so we never
+  // attach the wrong context window or pricing.
+  const globalById = new Map<string, { devProvider: string; model: ModelsDevModel } | null>();
+  if (!direct && models.length) {
     for (const [devKey, devProvider] of Object.entries(dev)) {
       for (const [modelId, model] of Object.entries(devProvider.models || {})) {
-        if (!globalById.has(modelId)) globalById.set(modelId, { devProvider: devKey, model });
+        if (!globalById.has(modelId)) {
+          globalById.set(modelId, { devProvider: devKey, model });
+        } else {
+          globalById.set(modelId, null);
+        }
       }
     }
   }
 
   for (const model of models) {
-    const entry = direct ? (direct.models || {})[model.id] : globalById.get(model.id)?.model;
-    const devProviderId = direct
-      ? summary.dev_provider
-      : (globalById.get(model.id)?.devProvider ?? null);
+    const fallback = direct ? null : (globalById.get(model.id) ?? null);
+    const entry = direct ? (direct.models || {})[model.id] : fallback?.model;
+    const devProviderId = direct ? summary.dev_provider : (fallback?.devProvider ?? null);
     if (!entry || !devProviderId) continue;
 
     summary.matched += 1;

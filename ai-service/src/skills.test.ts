@@ -54,7 +54,9 @@ describe("extractSkillCommand", () => {
   });
 
   it("keeps args empty when the user only typed the skill", () => {
-    assert.deepEqual(extractSkillCommand("/润色"), { skill: RESUME_SKILLS[3], args: "" });
+    const polish = findSkill("润色");
+    assert.ok(polish);
+    assert.deepEqual(extractSkillCommand("/润色"), { skill: polish, args: "" });
   });
 
   it("ignores natural language and unknown slashes", () => {
@@ -66,10 +68,12 @@ describe("extractSkillCommand", () => {
 
 describe("prompt assembly", () => {
   it("appends the skill body under a labelled section", () => {
-    const prompt = appendSkillPrompt("BASE", RESUME_SKILLS[1]);
+    const match = findSkill("JD匹配");
+    assert.ok(match);
+    const prompt = appendSkillPrompt("BASE", match);
     assert.match(prompt, /^BASE/);
     assert.match(prompt, /# 本轮技能：JD匹配/);
-    assert.match(prompt, /硬性门槛/);
+    assert.ok(prompt.includes(match.body));
   });
 
   it("lists every skill with its one-line description", () => {

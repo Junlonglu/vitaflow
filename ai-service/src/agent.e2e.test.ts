@@ -24,10 +24,16 @@ function successResponse(data: unknown): Response {
   });
 }
 
+/** Run one agent turn and collect its NDJSON events and outcome. */
+async function collectWithOutcome(input: AgentInput) {
+  const events: ChatStreamEvent[] = [];
+  const outcome = await runChat(input, (event) => events.push(event));
+  return { events, outcome };
+}
+
 /** Run one agent turn and collect its NDJSON events. */
 async function collect(input: AgentInput): Promise<ChatStreamEvent[]> {
-  const events: ChatStreamEvent[] = [];
-  await runChat(input, (event) => events.push(event));
+  const { events } = await collectWithOutcome(input);
   return events;
 }
 
@@ -98,7 +104,7 @@ describe("agent loop -> update_resume tool (Faux)", () => {
     }
   });
 
-  it("merges a list-item change by id and keeps siblings untouched", async () => {
+  it("serializes a list-item change by id and relays the backend pending_change", async () => {
     const runtime = await createFauxRuntime();
     const config = loadConfig();
 
@@ -300,6 +306,13 @@ NkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
       assert.equal(calls.length, 1, "an image request drives one write call");
       assert.match(calls[0].url, /update-resume/);
+      assert.deepEqual(calls[0].body, {
+        user_id: 7,
+        resume_id: 3,
+        session_id: 21,
+        updates: [{ section: "work", proposed: [{ id: "work_1", description: "<p>【依据图片内容的工作描述】</p>" }] }],
+        from_library: [],
+      });
 
       const result = events.find((event) => event.type === "result") as { type: "result"; data: Record<string, unknown> } | undefined;
       assert.ok(result, "expected a result event");
@@ -307,7 +320,7 @@ NkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
         | { optimized_resume_data: { work: Array<{ description: string }> }; suggestions: string[] }
         | undefined;
       assert.ok(pending, "image-derived change rides the same pending_change channel");
-      assert.match(pending.optimized_resume_data.work[0].description, /依据图片内容/);
+      assert.deepEqual(pending.suggestions, ["已修改：工作经历（1 条）"]);
     } finally {
       globalThis.fetch = originalFetch;
       runtime.dispose();
@@ -355,7 +368,7 @@ describe("skill activation rides the same activity trace as tool steps", () => {
     const config = loadConfig();
 
     try {
-      const events = await collect({
+      const { events, outcome } = await collectWithOutcome({
         message: "帮我诊断这份简历，指出最影响通过率的问题。",
         systemPrompt: "你是简历助手。",
         config,
@@ -379,6 +392,8 @@ describe("skill activation rides the same activity trace as tool steps", () => {
       const trace = result.data.tool_trace as ToolTraceEntry[];
       assert.equal(trace[0].kind, "skill");
       assert.equal(trace[0].label, "加载技能「诊断」");
+      assert.equal(outcome.toolCalls, 0, "技能注入行不得计入工具调用次数");
+      assert.deepEqual(outcome.toolQuality, [], "技能注入行不得进入工具质量摘要");
     } finally {
       runtime.dispose();
     }

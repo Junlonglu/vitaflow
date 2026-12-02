@@ -119,12 +119,23 @@ describe("routing notes", () => {
   });
 
   it("group refs never enter the failure/sticky maps", () => {
-    noteRoutingFailure("group/main");
-    noteRoutingSuccess(undefined, "group/main");
-    // No assertion needed — these must simply not record member state; the
-    // next resolution still behaves like a clean slate.
+    const catalog = catalogWith(["a/m1", "b/m2"]);
     const runtime = fakeRuntime(["a/m1", "b/m2"]);
-    assert.equal(resolveRoutingGroup(catalogWith(["a/m1", "b/m2"]), runtime, "group/main").ref, "a/m1");
+    // Pin session 42 to b/m2 first. If noteRoutingSuccess failed to ignore
+    // "group/main", it would overwrite the sticky ref with "group/main" (which
+    // is not a member ref), breaking stickiness and falling back to a/m1.
+    noteRoutingSuccess(42, "b/m2", 1_000_000);
+    noteRoutingSuccess(42, "group/main", 1_000_000);
+    assert.equal(resolveRoutingGroup(catalog, runtime, "group/main", 42, 1_000_100).ref, "b/m2");
+
+    // Similarly, noteRoutingFailure("group/main") must not cool a group ref
+    // (tested via a degenerate catalog containing that literal key).
+    noteRoutingFailure("group/main", 1_000_000);
+    const degenerateRuntime = fakeRuntime(["group/main", "b/m2"]);
+    assert.equal(
+      resolveRoutingGroup(catalogWith(["group/main", "b/m2"]), degenerateRuntime, "group/main", undefined, 1_000_100).ref,
+      "group/main",
+    );
   });
 });
 

@@ -66,8 +66,29 @@ describe("createUsageAggregator", () => {
 
   it("tolerates messages without usage data", () => {
     const agg = createUsageAggregator();
-    agg.add(sample, { stopReason: "stop" });
-    agg.add(sample, { stopReason: undefined });
-    assert.equal(agg.snapshot()[0]?.requests, 2);
+    agg.add(
+      {
+        provider: "deepseek",
+        model: "deepseek-v4-flash-vision-exp",
+        input: undefined as unknown as number,
+        output: Number.NaN,
+        cacheRead: -5,
+        cacheWrite: Number.POSITIVE_INFINITY,
+        totalTokens: undefined as unknown as number,
+      },
+      { stopReason: undefined },
+    );
+    assert.deepEqual(agg.snapshot(), [
+      {
+        provider: "deepseek",
+        model: "deepseek-v4-flash-vision-exp",
+        requests: 1,
+        input_tokens: 0,
+        output_tokens: 0,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+        total_tokens: 0,
+      },
+    ]);
   });
 });

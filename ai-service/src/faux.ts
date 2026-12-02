@@ -107,7 +107,7 @@ function toolAdviceFactory() {
  * phrasings to the same tools so the deterministic provider drives the same code path.
  * 技能轮的默认请求（如「帮我诊断这份简历」）不写数据，因此这里不给计划，走纯文本回复。
  */
-function detectToolPlan(message: string, images?: ImageContent[]): FauxToolPlanStep | null {
+function detectToolPlan(message: string): FauxToolPlanStep | null {
   // "把X改成Y" → basics 字段级修改（对象模块用 fields）。
   const basicsMatch = message.match(/把([^，。！？\s]+)改成([^，。！？\s]+)/);
   if (basicsMatch) {
@@ -139,22 +139,26 @@ function detectToolPlan(message: string, images?: ImageContent[]): FauxToolPlanS
     return { name: "search_library", args: { query: "" } };
   }
 
-  // 图片附件：真实模型会读图后提交改动，这里用同一个工具做确定性替身。
-  if (images?.length) return imageChangePlan();
-
   return null;
 }
 
-/** The deterministic plan an image attachment drives. */
-function imageChangePlan(): FauxToolPlan[] {
-  return [
-    {
-      name: "update_resume",
-      args: {
-        changes: [{ section: "work", items: [{ id: "work_1", description: "<p>【依据图片内容的工作描述】</p>" }] }],
-      },
+/** Check whether the last user message in pi's context actually carries an ImageContent block. */
+function contextHasUserImage(context: { messages: Array<{ role: string; content: unknown }> }): boolean {
+  const lastUser = [...context.messages].reverse().find((m) => m.role === "user");
+  if (!Array.isArray(lastUser?.content)) return false;
+  return lastUser.content.some(
+    (block) => Boolean(block && typeof block === "object" && (block as { type?: string }).type === "image"),
+  );
+}
+
+/** The deterministic single-step tool call an image attachment drives. */
+function imageChangePlan(): FauxToolPlan {
+  return {
+    name: "update_resume",
+    args: {
+      changes: [{ section: "work", items: [{ id: "work_1", description: "<p>【依据图片内容的工作描述】</p>" }] }],
     },
-  ];
+  };
 }
 
 /** Deterministic minimal task result; _normalize_resume_data fills locale defaults. */
@@ -215,14 +219,29 @@ export async function createFauxRuntime(): Promise<FauxRuntime> {
     model: faux.getModel(),
     modelRuntime,
     prepare: (systemPrompt: string, message = "", toolPlan?: FauxToolPlanStep, images?: ImageContent[]) => {
-      const plan = toolPlan ?? detectToolPlan(message, images);
-      if (plan) {
+      const textPlan = toolPlan ?? detectToolPlan(message);
+      if (textPlan) {
         // One tool-call step per plan step, then a follow-up reply that reads the
         // LAST tool result the loop injects back. A multi-step plan (e.g. /优化:
         // get_resume_context then propose_change) advances the queue once per tool.
-        const steps = Array.isArray(plan) ? plan : [plan];
+        const steps = Array.isArray(textPlan) ? textPlan : [textPlan];
         faux.setResponses([
           ...steps.map((step) => fauxAssistantMessage([fauxToolCall(step.name, step.args)])),
+          toolAdviceFactory(),
+        ]);
+        return;
+      }
+      if (images?.length) {
+        // Inspect the actual pi-agent context so the image path is only taken
+        // when session.prompt really delivered an ImageContent block. Every
+        // turn calls prepare() before prompting, which overwrites this queue
+        // even when the non-image fallback ends without consuming step 2.
+        const step = imageChangePlan();
+        faux.setResponses([
+          (context: { messages: Array<{ role: string; content: unknown }> }) =>
+            contextHasUserImage(context)
+              ? fauxAssistantMessage([fauxToolCall(step.name, step.args)])
+              : replyFactory(systemPrompt)(context),
           toolAdviceFactory(),
         ]);
         return;

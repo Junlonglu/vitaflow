@@ -4,16 +4,19 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createUseSkillTool } from "./skill.js";
-import { RESUME_SKILLS } from "../skills.js";
+import { findSkill, RESUME_SKILLS } from "../skills.js";
 
 describe("use_skill", () => {
   it("returns the method body for a known skill", async () => {
     const tool = createUseSkillTool();
+    const match = findSkill("JD匹配");
+    assert.ok(match);
     const result: any = await tool.execute("c1", { name: "JD匹配" } as never, undefined as never, undefined as never, undefined as never);
     assert.equal(result.details.ok, true);
     assert.equal(result.details.skill, "match");
-    assert.match(String(result.content[0].text), /# 技能：JD匹配/);
-    assert.match(String(result.content[0].text), /硬性门槛/);
+    const text = String(result.content[0].text);
+    assert.match(text, /# 技能：JD匹配/);
+    assert.ok(text.includes(match.body));
   });
 
   it("accepts the id form too", async () => {

@@ -278,7 +278,8 @@ describe("runTask (Faux)", () => {
       assert.ok(result, "expected a result event after the repair turn");
       assert.equal(result.data.explanation, "修复后的输出");
       assert.ok(!events.some((event) => event.type === "error"), "no error when the repair succeeds");
-      assert.ok(usage.length >= 1, "both turns' usage is aggregated for billing");
+      assert.equal(usage.length, 1, "same model collapses into one billing bucket");
+      assert.equal(usage[0].requests, 2, "both initial and repair turns' usage is aggregated for billing");
     } finally {
       runtime.dispose();
     }

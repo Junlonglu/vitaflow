@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import { CheckCircle2, ChevronDown, Download, FileJson, FileText, History, LoaderCircle, MoreHorizontal, PanelLeft, Redo2, Save, Settings, Share2, Sparkles, Trash2, Undo2, X, Edit3, Eye, Pencil, AlertCircle, LayoutTemplate, Menu } from "lucide-vue-next"
+import { AlertCircle, CheckCircle2, Edit3, Eye, LoaderCircle, Sparkles } from "lucide-vue-next"
 import Button from "@/components/ui/button/Button.vue"
-import ActionMenu from "@/components/ui/dropdown/ActionMenu.vue"
 import FlowAgentIcon from "@/components/common/FlowAgentIcon.vue"
-import FlowPointIcon from "@/components/ui/FlowPointIcon.vue"
 import ModuleSidebar from "@/components/editor/ModuleSidebar.vue"
+import ResumeEditorHeader from "@/components/editor/ResumeEditorHeader.vue"
 import ResumeFormPanel, { type SaveToLibraryPayload } from "@/components/editor/ResumeFormPanel.vue"
 import InfoLibraryPickerDialog from "@/components/editor/InfoLibraryPickerDialog.vue"
 import ResumeReviewPanel from "@/components/editor/review/ResumeReviewPanel.vue"
@@ -16,7 +15,6 @@ import A4Preview from "@/components/preview/A4Preview.vue"
 import ResumeAiChatPanel from "@/components/ai/ResumeAiChatPanel.vue"
 import { TEMPLATE_DEFAULTS, normalizeResumeData, useResumeStore } from "@/stores/resume"
 import type { ResumeItem } from "@/types/resume"
-import { RESUME_TITLE_MAX } from "@/types/resume"
 import { useChatStore } from "@/stores/chat"
 import { useEditorStore } from "@/stores/editor"
 import { exportJsonApi, exportPdfApi } from "@/api/export"
@@ -35,29 +33,24 @@ import { errorMessage } from "@/utils/errorText"
 import { newRequestId } from "@/utils/requestId"
 import { takeChatHandoff } from "@/utils/chatHandoff"
 import { applyResumeLanguage, normalizeResumeLanguage } from "@/utils/resumeLocale"
-import { useWorkspaceBridge } from "@/composables/useWorkspaceBridge"
 import { useWorkspaceDrawer } from "@/composables/useWorkspaceDrawer"
 import { useResumeChatStream } from "@/composables/useResumeChatStream"
 import { useChatModels } from "@/composables/useChatModels"
 import { useResumeHistory } from "@/composables/useResumeHistory"
 import { useResumePreview } from "@/composables/useResumePreview"
 import { useEditorPanelLayout } from "@/composables/useEditorPanelLayout"
+import { CONFLICT_GUARD_MESSAGE, useResumeAutoSave } from "@/composables/useResumeAutoSave"
 import { buildSelectedResumeData, diffResume } from "@/utils/aiDiff"
-import { API_BASE_URL, isConflictError } from "@/api/request"
 import { resolveInfoLibraryKind } from "@/lib/infoLibraryMap"
 
 const props = withDefaults(defineProps<{ resumeId?: number }>(), { resumeId: 0 })
 const route = useRoute()
 const router = useRouter()
-const { registerFlushSave, clearFlushSave } = useWorkspaceBridge()
-const { openDrawer, drawerOpen } = useWorkspaceDrawer()
+const { openDrawer } = useWorkspaceDrawer()
 const resumeStore = useResumeStore()
 const chatStore = useChatStore()
 const editor = useEditorStore()
 const showStyle = ref(false)
-const mobileMenuOpen = ref(false)
-const mobileMenuRef = ref<HTMLElement | null>(null)
-const mobileMenuTriggerRef = ref<HTMLElement | null>(null)
 const showTemplateModal = ref(false)
 const templates = ref<TemplateItem[]>([])
 const templatesLoading = ref(false)
@@ -133,7 +126,6 @@ async function goToInfoLibraryFromPicker() {
 }
 
 function triggerDelete() {
-  mobileMenuOpen.value = false
   showDeleteConfirm.value = true
 }
 
@@ -149,10 +141,6 @@ async function confirmDelete() {
   } catch (error) {
     showGlobalToast("删除失败，请重试", "error")
   }
-}
-
-function toggleMobileMenu() {
-  mobileMenuOpen.value = !mobileMenuOpen.value
 }
 
 async function fetchTemplatesList() {
@@ -251,7 +239,7 @@ const {
 } = useChatModels()
 
 const workspaceRef = ref<HTMLElement | null>(null)
-const { isMobile, leftPanelWidth, isWide, isResizing, startResize, cancelActiveResize } = useEditorPanelLayout({
+const { isMobile, leftPanelWidth, isWide, startResize, cancelActiveResize } = useEditorPanelLayout({
   workspaceRef,
   onCompactChange: (compact) => {
     // 紧凑模式下底部分段把 mobileTab 与 mainMode 绑成一套状态，进入时同步一次。
@@ -261,46 +249,15 @@ const { isMobile, leftPanelWidth, isWide, isResizing, startResize, cancelActiveR
   },
 })
 
-function handleMobileMenuOutside(event: PointerEvent) {
-  if (!mobileMenuOpen.value) return
-  const target = event.target as Node | null
-  if (!target) return
-  if (mobileMenuRef.value?.contains(target) || mobileMenuTriggerRef.value?.contains(target)) return
-  mobileMenuOpen.value = false
-}
-
-function handleMobileMenuEscape(event: KeyboardEvent) {
-  if (event.key === "Escape" && mobileMenuOpen.value) {
-    event.preventDefault()
-    mobileMenuOpen.value = false
-  }
-}
-
-watch(isMobile, (mobile) => {
-  if (!mobile) mobileMenuOpen.value = false
-})
-
 onMounted(() => {
   window.addEventListener("keydown", handleHistoryShortcut)
-  window.addEventListener("keydown", handleMobileMenuEscape)
-  document.addEventListener("pointerdown", handleMobileMenuOutside)
   document.addEventListener("visibilitychange", refreshPreviewIfDirty)
-  // 切到后台先存一次：移动端切走后随时可能被回收，比 pagehide 更早也更可靠。
-  document.addEventListener("visibilitychange", handleHideSave)
-  window.addEventListener("pagehide", handlePageHide)
-  window.addEventListener("beforeunload", handleBeforeUnload)
-
   getFlowPointSummaryApi().then((data) => (flowPointSummary.value = data)).catch(() => null)
 })
 
 onUnmounted(() => {
   window.removeEventListener("keydown", handleHistoryShortcut)
-  window.removeEventListener("keydown", handleMobileMenuEscape)
-  document.removeEventListener("pointerdown", handleMobileMenuOutside)
   document.removeEventListener("visibilitychange", refreshPreviewIfDirty)
-  document.removeEventListener("visibilitychange", handleHideSave)
-  window.removeEventListener("pagehide", handlePageHide)
-  window.removeEventListener("beforeunload", handleBeforeUnload)
   disposePreview()
 })
 
@@ -315,10 +272,26 @@ watch(sidePanel, (newVal) => {
 const exportLoading = ref<"" | "pdf" | "json">("")
 const applySuccess = ref(false)
 let applyTimer: ReturnType<typeof setTimeout> | undefined
-let focusOutTimer: ReturnType<typeof setTimeout> | undefined
-let saveDebounceTimer: ReturnType<typeof setTimeout> | undefined
-let saveChain: Promise<unknown> = Promise.resolve()
 const resumeId = computed(() => props.resumeId || Number(route.params.id))
+
+/** 自动保存与 409 冲突恢复：串行 PUT、失焦快存、关页 keepalive 兜底。 */
+const {
+  saveConflict,
+  guardSaveConflict,
+  save,
+  debouncedSave,
+  cancelDebouncedSave,
+  loadLatestResumeFromServer,
+  keepLocalResume,
+  flushPendingSave,
+  handleFocusOut,
+} = useResumeAutoSave({
+  resumeId,
+  refreshPreviewLatest: () => refreshPreviewLatest(),
+  commitEditorHistory: (label) => commitEditorHistory(label),
+  cancelHistoryCommit: () => cancelHistoryCommit(),
+  flushHistoryCommit: () => flushHistoryCommit(),
+})
 
 /** 撤销/重做：快照采集、防抖提交、快捷键。 */
 const {
@@ -527,20 +500,6 @@ function discardReview() {
   if (pendingReviewMessage.value) void resolveChatDecision(pendingReviewMessage.value, "reject")
 }
 
-function debouncedSave() {
-  if (saveDebounceTimer) clearTimeout(saveDebounceTimer)
-  saveDebounceTimer = setTimeout(() => {
-    saveDebounceTimer = undefined
-    void save().catch(() => undefined)
-  }, 1500)
-}
-
-function cancelDebouncedSave() {
-  if (!saveDebounceTimer) return
-  clearTimeout(saveDebounceTimer)
-  saveDebounceTimer = undefined
-}
-
 onMounted(async () => {
   await loadResumeEditor()
   await sendInitialPrompt()
@@ -591,13 +550,6 @@ watch(resumeId, async (newId, oldId) => {
 onBeforeUnmount(() => {
   cancelActiveResize()
   if (applyTimer) clearTimeout(applyTimer)
-  if (focusOutTimer) clearTimeout(focusOutTimer)
-  // 路由守卫已经 flush 过时这里是空操作；非路由卸载（父级 v-if 切换、切简历换
-  // key）拦不到守卫，必须在销毁前把改动送出去。Vue 不等 onBeforeUnmount 的
-  // promise，所以只能发出去、不能保证完成后才销毁——请求本身不受影响。
-  if (!editor.saved) void flushPendingSave().catch(() => undefined)
-  clearFlushSave(flushPendingSave)
-  cancelDebouncedSave()
   cancelHistoryCommit()
   editor.setCurrentSection("basics")
 })
@@ -623,140 +575,7 @@ watch(activeSessionId, async (next, prev) => {
   await loadChatMessages()
 })
 
-
-
-/**
- * 保存指纹。
- *
- * 用来回答一个问题：「响应回来的时候，本地内容还是我发出去的那份吗？」
- * PUT 在途期间用户继续打字是常态，服务端只存了发出那一刻的快照；不比对就
- * `setSaved(true)`，界面会一边显示「已保存」一边丢掉这段输入。
- */
-function contentFingerprint(resume: ResumeItem) {
-  return JSON.stringify([
-    resume.title,
-    resume.language,
-    resume.template_id,
-    resume.resume_data,
-    resume.template_config,
-  ])
-}
-
-/**
- * 写入冲突：服务端回 409 说明「我读到的那一版已经有人改过」（另一个标签页、
- * AI 采纳、版本恢复都可能）。
- *
- * 处理原则是**不静默覆盖**：暂停自动保存，把「载入最新版 / 保留我的版本」
- * 交给用户选。自动重试会在两边都持续编辑时打成 409 风暴。
- */
-const CONFLICT_GUARD_MESSAGE = "请先处理顶部的保存冲突后再操作"
-const saveConflict = ref<{ latestRevision: number | null; message: string } | null>(null)
-
-function guardSaveConflict(): boolean {
-  if (!saveConflict.value) return false
-  showGlobalToast(CONFLICT_GUARD_MESSAGE, "error")
-  return true
-}
-
-/**
- * 保存请求体。
- *
- * 与 `handlePageHide` 共用一份，避免「正常保存」和「关页兜底」提交的字段
- * 不一致——那种偏差最难查，因为只有刷新那一下才会命中。
- *
- * `expectRevision: false` 用于用户明确选择「覆盖」或关页兜底：前者是用户的
- * 决定，后者已经没有任何界面可以提示冲突了。
- */
-function buildSavePayload(resume: ResumeItem, options: { expectRevision?: boolean } = {}) {
-  const config = resume.template_config
-  const payload: Record<string, unknown> = {
-    title: resume.title,
-    language: resume.language,
-    resume_data: resume.resume_data,
-    template_id: config.template_id,
-    template_config: config,
-  }
-  if (options.expectRevision !== false && typeof resume.revision === "number") {
-    payload.expect_revision = resume.revision
-  }
-  return payload
-}
-
-async function performSave(options: { refreshPreview?: boolean; force?: boolean } = {}) {
-  if (!resumeStore.currentResume) return
-  const { refreshPreview = true, force = false } = options
-  // 冲突未解决时不自动重试：抛错而非静默成功，避免调用方误以为已落库。
-  if (saveConflict.value && !force) throw new Error(CONFLICT_GUARD_MESSAGE)
-  const target = resumeStore.currentResume
-  const targetId = target.id
-  // 模板选择器只改 template_config，落库前把 template_id 对齐，避免两个字段各说各话。
-  target.template_id = target.template_config.template_id
-  const payload = buildSavePayload(target, { expectRevision: !force })
-  const sentFingerprint = contentFingerprint(target)
-  editor.setSaving(true)
-  try {
-    await resumeStore.updateResume(payload, targetId)
-    // 有在途编辑（或已经切走简历）时不刷新预览、也不置「已保存」：预览拿的是
-    // 服务端的旧快照，刷了反而倒退；saved 保持 false，既有的防抖会再存一次。
-    if (resumeStore.currentResume?.id !== targetId || contentFingerprint(resumeStore.currentResume) !== sentFingerprint) return
-    if (refreshPreview) await refreshPreviewLatest()
-    editor.setSaved(true)
-  } catch (error) {
-    if (isConflictError(error)) {
-      const latest = Number((error.data as { latest_revision?: unknown } | null)?.latest_revision)
-      saveConflict.value = {
-        latestRevision: Number.isFinite(latest) ? latest : null,
-        message: error.message,
-      }
-      // 数据没坏，只是需要用户决定用哪一版，别把状态条打成「保存失败」。
-      editor.saveError = false
-      throw error
-    }
-    editor.saveError = true
-    throw error
-  } finally {
-    editor.setSaving(false)
-  }
-}
-
-function save(options: { refreshPreview?: boolean; force?: boolean } = {}) {
-  saveChain = saveChain.catch(() => undefined).then(() => performSave(options))
-  return saveChain
-}
-
-/** 冲突出口 A：放弃本地改动，以服务端最新版为准。 */
-async function loadLatestResumeFromServer() {
-  if (!resumeStore.currentResume) return
-  cancelDebouncedSave()
-  cancelHistoryCommit()
-  try {
-    await resumeStore.fetchResumeDetail(resumeId.value)
-    commitEditorHistory("载入最新版本")
-    editor.setSaved(true)
-    saveConflict.value = null
-    if (!resumeStore.resumeData?.layout.section_order.includes(editor.currentSection)) {
-      editor.setCurrentSection("basics")
-    }
-    await refreshPreviewLatest()
-    showGlobalToast("已载入最新版本", "success")
-  } catch {
-    showGlobalToast("载入最新版本失败，请刷新页面重试", "error")
-  }
-}
-
-/** 冲突出口 B：用户明确要求用本地版本覆盖远端（会写出一条新版本）。 */
-function keepLocalResume() {
-  if (!resumeStore.currentResume) return
-  saveConflict.value = null
-  editor.saveError = false
-  editor.setSaved(false)
-  void save({ force: true })
-    .then(() => showGlobalToast("已用本地版本覆盖", "success"))
-    .catch(() => showGlobalToast("保存失败，请稍后重试", "error"))
-}
-
 async function saveAndGoToAiRecords() {
-  mobileMenuOpen.value = false
   if (guardSaveConflict()) return
   try {
     if (!editor.saved) await save({ refreshPreview: false })
@@ -767,7 +586,6 @@ async function saveAndGoToAiRecords() {
 }
 
 async function openShareDialog() {
-  mobileMenuOpen.value = false
   if (guardSaveConflict()) return
   try {
     if (!editor.saved) await save({ refreshPreview: false })
@@ -779,7 +597,6 @@ async function openShareDialog() {
 
 /** 版本面板里的对比基于「已保存的内容」，仅在有未保存改动时先落库，避免多余 PUT。 */
 async function openVersionDialog() {
-  mobileMenuOpen.value = false
   if (guardSaveConflict()) return
   try {
     if (!editor.saved) await save({ refreshPreview: false })
@@ -928,11 +745,6 @@ function selectSection(key: string) {
   editor.setCurrentSection(key)
 }
 
-const exportMenuItems = [
-  { key: "pdf", label: "导出 PDF", icon: FileText },
-  { key: "json", label: "导出 JSON", icon: FileJson },
-]
-
 /** 两种格式都要先落库：导出的是「已保存」的简历，不是编辑器内存里的草稿。 */
 async function runExport(kind: "pdf" | "json") {
   if (exportLoading.value) return
@@ -948,10 +760,6 @@ async function runExport(kind: "pdf" | "json") {
   } finally {
     exportLoading.value = ""
   }
-}
-
-function handleExportSelect(key: string) {
-  void runExport(key === "json" ? "json" : "pdf")
 }
 
 function showApplySuccess() {
@@ -972,14 +780,6 @@ function handleAnswerQuestions(message: any) {
   if (chatLoading.value || !message?.pending_questions?.length) return
   questionsDialogList.value = message.pending_questions
   questionsDialogOpen.value = true
-}
-
-const moreActionItems = [
-  { key: "delete", label: "删除当前简历", icon: Trash2, danger: true },
-]
-
-function handleMoreActionSelect(key: string) {
-  if (key === "delete") triggerDelete()
 }
 
 async function confirmSaveAsNewResume(title: string) {
@@ -1026,74 +826,7 @@ function openStylePanel() {
   showTemplateModal.value = false
 }
 
-function handleFocusOut(event: Event) {
-  const target = event.target as HTMLElement | null
-  if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
-    if (focusOutTimer) clearTimeout(focusOutTimer)
-    focusOutTimer = setTimeout(() => {
-      focusOutTimer = undefined
-      if (!saveConflict.value && !editor.saved && !editor.saving) {
-        cancelDebouncedSave()
-        void save().catch(() => undefined)
-      }
-    }, 450)
-  }
-}
-
-// —— 工作区桥接：侧栏切换简历前先落库，避免防抖间隙里丢改动 ——
 const initialPromptSent = ref(false)
-
-async function flushPendingSave() {
-  cancelDebouncedSave()
-  flushHistoryCommit()
-  // 冲突未解决：自动保存已暂停，这里也不重试（重试只会再撞一次）。关页时由
-  // beforeunload 拦一下，让用户知道有未保存的改动。
-  if (saveConflict.value) return
-  if (!editor.saved) await save({ refreshPreview: false })
-}
-
-/** 页面被隐藏 / 关闭时的落库尝试：丢弃防抖但保留「不等结果」的语义。 */
-function handleHideSave() {
-  if (document.visibilityState !== "hidden" || editor.saved) return
-  void flushPendingSave().catch(() => undefined)
-}
-
-/**
- * 刷新 / 关标签页的最后一道兜底：路由守卫拦不住 F5。
- *
- * 用 `keepalive` 让请求在文档销毁后继续发出。它没有响应回调，也无法走 axios
- * 的 401 重登，所以只做「原样提交一次」；体积超过 60KB 就放弃——keepalive
- * 配额约 64KB，硬发会整条失败，而截断请求体会把简历存坏。
- */
-function handlePageHide() {
-  if (editor.saved || saveConflict.value) return
-  const resume = resumeStore.currentResume
-  const token = localStorage.getItem("vitaflow_token")
-  if (!resume || !token) return
-  // 关页没有响应可看，带版本号只会白撞一次 409（而且失败后什么都不剩），
-  // 这里按「放弃冲突保护」提交——能救回内容比协议严格更重要。
-  const body = JSON.stringify(buildSavePayload(resume, { expectRevision: false }))
-  if (new Blob([body]).size > 60000) return
-  void fetch(`${API_BASE_URL}/resumes/${resume.id}`, {
-    method: "PUT",
-    keepalive: true,
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-    body,
-  }).catch(() => undefined)
-}
-
-/**
- * 有未保存改动、保存失败或写入冲突时拦一下关页/刷新，避免用户直接关掉丢稿。
- */
-function handleBeforeUnload(event: BeforeUnloadEvent) {
-  if (!saveConflict.value && !editor.saveError && editor.saved) return
-  event.preventDefault()
-  event.returnValue = ""
-}
-
-onMounted(() => {
-  registerFlushSave(flushPendingSave)
-})
 
 /** 从工作区首页带着一句话进来时，把它作为第一条对话直接发出去。 */
 async function sendInitialPrompt() {
@@ -1122,212 +855,31 @@ async function sendInitialPrompt() {
 
 <template>
   <div v-if="resumeStore.currentResume && resumeStore.currentResume.id === resumeId && resumeStore.resumeData && resumeStore.templateConfig" class="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white" @focusout="handleFocusOut">
-    <!-- Premium Header -->
-    <header class="flex h-14 md:h-16 shrink-0 items-center gap-1.5 md:gap-4 border-b border-zinc-200/60 bg-white/80 backdrop-blur-md px-2 md:px-6 relative z-sticky">
-      <Button size="icon" variant="ghost" class="md:hidden h-8 w-8 shrink-0 text-zinc-500 hover:text-zinc-900 rounded-lg hover:bg-zinc-100" aria-label="打开侧栏" @click="openDrawer">
-        <PanelLeft class="h-4 w-4" />
-      </Button>
-
-      <div class="flex items-center gap-1.5 md:gap-3 flex-1 min-w-0">
-        <div class="group relative inline-grid items-center min-w-[40px] max-w-[140px] sm:max-w-[400px]">
-          <span class="col-start-1 row-start-1 invisible whitespace-pre pl-1 md:pl-2 pr-6 md:pr-8 py-1 border border-transparent text-[14px] sm:text-[18px] font-semibold tracking-tight overflow-hidden">{{ resumeStore.currentResume.title || '无标题简历' }}</span>
-          <input 
-            v-model="resumeStore.currentResume.title" 
-            placeholder="无标题简历"
-            size="1"
-            :maxlength="RESUME_TITLE_MAX"
-            class="peer col-start-1 row-start-1 w-full min-w-0 border border-transparent bg-transparent pl-1 pr-6 md:pl-2 md:pr-8 py-1 text-[14px] sm:text-[18px] font-semibold tracking-tight text-zinc-900 hover:border-zinc-200 hover:bg-wb-hover focus:border-zinc-900 focus:bg-white transition-colors outline-none rounded-md truncate"
-            @input="markChanged" 
-          />
-          <Pencil class="absolute right-1.5 md:right-2.5 h-3.5 w-3.5 text-zinc-400 pointer-events-none opacity-40 transition-opacity group-hover:opacity-100 peer-focus:opacity-0" />
-        </div>
-        <button
-          v-if="editor.saveError"
-          type="button"
-          class="flex shrink-0 items-center gap-1 md:gap-1.5 rounded-md px-1.5 py-0.5 text-xs font-medium text-red-600 transition-colors hover:bg-red-50 whitespace-nowrap"
-          title="点击重试保存"
-          @click="save().catch(() => undefined)"
-        >
-          <AlertCircle class="h-3.5 w-3.5 shrink-0" />
-          <span class="hidden sm:inline">保存失败，点击重试</span>
-        </button>
-        <div
-          v-else
-          class="flex shrink-0 items-center gap-1 md:gap-1.5 text-xs font-medium transition-colors whitespace-nowrap"
-          :class="editor.saving || saveConflict || !editor.saved ? 'text-amber-600' : 'text-zinc-500'"
-        >
-          <Save v-if="editor.saving" class="h-3 w-3 md:h-3.5 md:w-3.5 animate-pulse shrink-0" />
-          <AlertCircle v-else-if="saveConflict" class="h-3 w-3 md:h-3.5 md:w-3.5 shrink-0" />
-          <span v-else-if="!editor.saved" class="h-2 w-2 rounded-full bg-amber-500 shrink-0" aria-hidden="true"></span>
-          <CheckCircle2 v-else class="h-3 w-3 md:h-3.5 md:w-3.5 shrink-0 text-emerald-500" />
-          <span class="hidden sm:inline">
-            {{ editor.saving ? "保存中..." : saveConflict ? "保存已暂停（存在冲突）" : !editor.saved ? "有未保存改动" : "已自动保存" }}
-          </span>
-        </div>
-      </div>
-      
-      <!-- 极简撤销恢复按钮组与操作区 -->
-      <div class="ml-auto flex items-center gap-1 md:gap-2.5 shrink-0">
-        <div class="flex items-center gap-0.5">
-          <Button
-            size="icon"
-            variant="ghost"
-            class="h-8 w-8 rounded-lg text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-30 disabled:hover:bg-transparent"
-            :disabled="editor.applyingHistory || !editor.canUndo"
-            aria-label="撤销上一步操作"
-            @click="undoLastChange"
-          >
-            <Undo2 class="h-4 w-4" />
-          </Button>
-          <Button
-            size="icon"
-            variant="ghost"
-            class="h-8 w-8 rounded-lg text-zinc-400 hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-30 disabled:hover:bg-transparent"
-            :disabled="editor.applyingHistory || !editor.canRedo"
-            aria-label="恢复上一步操作"
-            @click="redoLastChange"
-          >
-            <Redo2 class="h-4 w-4" />
-          </Button>
-        </div>
-
-        <div v-if="!isMobile" class="h-6 w-[1px] bg-zinc-200 mx-0.5 md:mx-1"></div>
-
-        <!-- Flow Points 账户余额展示（移动至右侧主功能区，支持点击保存并跳转） -->
-        <button
-          v-if="flowPointSummary && !isMobile"
-          type="button"
-          class="flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 active:scale-95 tabular-nums"
-          :title="`Flow Points 余额 ${flowPointSummary.balance} 点，点击查看明细与兑换`"
-          :aria-label="`Flow Points 余额 ${flowPointSummary.balance} 点，前往兑换`"
-          @click="saveAndGoToAiRecords"
-        >
-          <FlowPointIcon class="h-4 w-4 text-zinc-700" />
-          <span>{{ Number(flowPointSummary.balance).toLocaleString("zh-CN", { maximumFractionDigits: 1 }) }} 点</span>
-        </button>
-
-        <div v-if="flowPointSummary && !isMobile" class="h-6 w-[1px] bg-zinc-200 mx-0.5 md:mx-1"></div>
-
-        <!-- Desktop Action Buttons -->
-        <!-- 版本放这一组：原来贴在撤销/重做旁边，三个圆形箭头挨在一起，用户找不到 -->
-        <div v-if="!isMobile" class="flex items-center gap-2">
-          <Button size="sm" variant="outline" class="flex h-9 shrink-0 items-center justify-center border-zinc-200 px-3 text-[13px] font-medium text-zinc-600 hover:bg-wb-hover hover:text-zinc-900" @click="openTemplateModal">
-            <LayoutTemplate class="h-4 w-4 shrink-0" /> <span>模板</span>
-          </Button>
-          <Button size="sm" variant="outline" class="flex h-9 shrink-0 items-center justify-center border-zinc-200 px-3 text-[13px] font-medium text-zinc-600 hover:bg-wb-hover hover:text-zinc-900" @click="openStylePanel">
-            <Settings class="h-4 w-4 shrink-0" /> <span>样式</span>
-          </Button>
-          <Button size="sm" variant="outline" class="flex h-9 shrink-0 items-center justify-center border-zinc-200 px-3 text-[13px] font-medium text-zinc-600 hover:bg-wb-hover hover:text-zinc-900" title="版本历史" aria-label="版本历史" @click="openVersionDialog">
-            <History class="h-4 w-4 shrink-0" /> <span class="hidden xl:inline">版本</span>
-          </Button>
-          <Button size="sm" variant="outline" class="flex h-9 shrink-0 items-center justify-center border-zinc-200 px-3 text-[13px] font-medium text-zinc-600 hover:bg-wb-hover hover:text-zinc-900" @click="openShareDialog">
-            <Share2 class="h-4 w-4 shrink-0" /> <span>分享</span>
-          </Button>
-          <ActionMenu :items="exportMenuItems" @select="handleExportSelect">
-            <template #trigger>
-              <Button size="sm" class="flex h-9 shrink-0 items-center justify-center whitespace-nowrap px-4 text-[13px] font-medium" :disabled="!!exportLoading" aria-label="导出简历" aria-haspopup="menu">
-                <LoaderCircle v-if="exportLoading" class="h-4 w-4 shrink-0 animate-spin" />
-                <Download v-else class="h-4 w-4 shrink-0" />
-                <span>导出</span>
-                <ChevronDown class="h-3.5 w-3.5 shrink-0 opacity-70" />
-              </Button>
-            </template>
-          </ActionMenu>
-          <ActionMenu :items="moreActionItems" @select="handleMoreActionSelect">
-            <template #trigger>
-              <Button size="icon" variant="ghost" class="h-9 w-9 shrink-0 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900" aria-label="更多操作" aria-haspopup="menu">
-                <MoreHorizontal class="h-4 w-4" />
-              </Button>
-            </template>
-          </ActionMenu>
-        </div>
-
-        <!-- Mobile Hamburger Button -->
-        <button 
-          v-if="isMobile"
-          ref="mobileMenuTriggerRef"
-          type="button"
-          @click="toggleMobileMenu" 
-          class="p-2 rounded-lg text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 focus:outline-none transition-colors"
-          :aria-expanded="mobileMenuOpen"
-          aria-label="更多操作"
-        >
-          <Menu v-if="!mobileMenuOpen" class="h-5 w-5" />
-          <X v-else class="h-5 w-5" />
-        </button>
-      </div>
-
-      <!-- Mobile Dropdown Menu -->
-      <Transition name="modal-fade">
-        <div v-if="isMobile && mobileMenuOpen" ref="mobileMenuRef" class="absolute top-[calc(100%_-_4px)] right-2 z-popover w-40 space-y-0.5 rounded-xl border border-zinc-200 bg-white p-1.5 shadow-wb-popup">
-          <div v-if="flowPointSummary" class="flex items-center justify-between px-2.5 py-2 rounded-lg bg-zinc-100/70 text-zinc-700 text-xs font-medium mb-1 cursor-pointer hover:bg-zinc-200/50 transition-colors" @click="saveAndGoToAiRecords">
-            <div class="flex items-center gap-1.5">
-              <FlowPointIcon class="h-3.5 w-3.5 text-zinc-600" />
-              <span>余额</span>
-            </div>
-            <span class="font-semibold text-zinc-900">{{ flowPointSummary.balance }}</span>
-          </div>
-          <button 
-            type="button"
-            class="flex items-center w-full gap-2 px-2.5 py-2 rounded-lg text-zinc-700 hover:bg-zinc-100 transition-colors text-xs font-medium"
-            @click="mobileMenuOpen = false; openTemplateModal()"
-          >
-            <LayoutTemplate class="h-3.5 w-3.5 text-zinc-500" />
-            <span>模板</span>
-          </button>
-          <button 
-            type="button"
-            class="flex items-center w-full gap-2 px-2.5 py-2 rounded-lg text-zinc-700 hover:bg-zinc-100 transition-colors text-xs font-medium"
-            @click="mobileMenuOpen = false; openStylePanel()"
-          >
-            <Settings class="h-4 w-4 text-zinc-500" />
-            <span>样式</span>
-          </button>
-          <button
-            type="button"
-            class="flex items-center w-full gap-2 px-2.5 py-2 rounded-lg text-zinc-700 hover:bg-zinc-100 transition-colors text-xs font-medium"
-            @click="openVersionDialog"
-          >
-            <History class="h-4 w-4 text-zinc-500" />
-            <span>版本历史</span>
-          </button>
-          <button
-            type="button"
-            class="flex items-center w-full gap-2 px-2.5 py-2 rounded-lg text-zinc-700 hover:bg-zinc-100 transition-colors text-xs font-medium"
-            @click="openShareDialog"
-          >
-            <Share2 class="h-4 w-4 text-zinc-500" />
-            <span>分享</span>
-          </button>
-          <button 
-            type="button"
-            class="flex items-center w-full gap-2 px-2.5 py-2 rounded-lg text-red-600 hover:bg-red-50 transition-colors text-xs font-medium"
-            @click="triggerDelete"
-          >
-            <Trash2 class="h-4 w-4 text-red-500" />
-            <span>删除当前简历</span>
-          </button>
-          <button 
-            type="button"
-            class="flex items-center justify-center w-full gap-2 px-4 py-2.5 rounded-lg bg-wb-primary text-white hover:bg-wb-primary-hover transition active:scale-95 text-xs font-medium mt-2"
-            :disabled="!!exportLoading"
-            @click="mobileMenuOpen = false; runExport('pdf')"
-          >
-            <Download class="h-4 w-4 text-zinc-400" />
-            <span>导出 PDF</span>
-          </button>
-          <button
-            type="button"
-            class="flex items-center justify-center w-full gap-2 px-4 py-2.5 rounded-lg border border-zinc-200 text-zinc-700 hover:bg-wb-hover transition active:scale-95 text-xs font-medium"
-            :disabled="!!exportLoading"
-            @click="mobileMenuOpen = false; runExport('json')"
-          >
-            <FileJson class="h-4 w-4 text-zinc-400" />
-            <span>导出 JSON</span>
-          </button>
-        </div>
-      </Transition>
-    </header>
+    <ResumeEditorHeader
+      v-model:title="resumeStore.currentResume.title"
+      :is-mobile="isMobile"
+      :saving="editor.saving"
+      :saved="editor.saved"
+      :save-error="editor.saveError"
+      :has-conflict="!!saveConflict"
+      :applying-history="editor.applyingHistory"
+      :can-undo="editor.canUndo"
+      :can-redo="editor.canRedo"
+      :flow-point-balance="flowPointSummary ? flowPointSummary.balance : null"
+      :export-loading="exportLoading"
+      @title-input="markChanged"
+      @open-drawer="openDrawer"
+      @retry-save="save().catch(() => undefined)"
+      @undo="undoLastChange"
+      @redo="redoLastChange"
+      @go-to-ai-records="saveAndGoToAiRecords"
+      @open-template="openTemplateModal"
+      @open-style="openStylePanel"
+      @open-versions="openVersionDialog"
+      @open-share="openShareDialog"
+      @export="runExport"
+      @delete-resume="triggerDelete"
+    />
 
     <!--
       写入冲突条：自动保存已暂停，等用户决定保留哪一版。

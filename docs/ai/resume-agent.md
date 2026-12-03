@@ -1,7 +1,7 @@
 # 简历 Agent：提示词分层、内置技能与工具契约
 
 > 这份文档回答三个问题：**提示词里到底写了什么**、**技能是怎么进提示词的**、**模型能调哪些工具、改动怎么落地**。
-> 相关实现：`ai-service/src/{prompt,skills,agent,server}.ts`、`ai-service/src/tools/*`、`backend/app/api/ai.py`、`frontend/src/components/ai/ResumeAiChatPanel.vue`。
+> 相关实现：`ai-service/src/{prompt,skills,agent,server}.ts`、`ai-service/src/tools/*`、`backend/app/api/ai/`、`frontend/src/components/ai/ResumeAiChatPanel.vue`。
 
 ## 1. 一句话
 
@@ -241,5 +241,5 @@ node .scratch/verify-agent.mjs
 
 1. `ai-service/src/skills.ts` 追加一条：`id`（也是 feature key）、`name`、`description`、`argumentHint`、`ask`、`body`。`body` 只写做法与判断标准，不复述身份与事实底线。
 2. `frontend/src/components/ai/ResumeAiChatPanel.vue` 的 `SKILLS` 加同名项（`name` 必须与后端一致，前端按名称发送 `/名称`）。
-3. `backend/app/api/ai.py` 的 `AI_CHAT_FEATURES` 加上这个 `id`，后台统计才能按功能区分。
+3. `backend/app/api/ai/common.py` 的 `AI_CHAT_FEATURES` 加上这个 `id`，后台统计才能按功能区分。
 4. 补 `skills.test.ts` 断言（可取、`ask` 非空、`/名称` 能解析）。

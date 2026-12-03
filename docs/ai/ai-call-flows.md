@@ -20,7 +20,7 @@ backend (FastAPI, :8000)                      ai-service (Express+pi-agent, :830
   └─ 结算 Flow Points（MySQL + Redis）          └─ /health     存活探针
 ```
 
-服务间鉴权：静态令牌双向校验。backend 侧 `settings.ai_service_token`（backend/.env `AI_SERVICE_TOKEN`）；ai-service 侧 `src/config.ts` 读取同名环境变量；路由内 `require_ai_service_token`（`backend/app/api/ai.py`）与 ai-service 的 `authorize()`（`src/server.ts`）各自把关，缺失时一律 401（fail-closed）。
+服务间鉴权：静态令牌双向校验。backend 侧 `settings.ai_service_token`（backend/.env `AI_SERVICE_TOKEN`）；ai-service 侧 `src/config.ts` 读取同名环境变量；路由内 `require_ai_service_token`（`backend/app/api/ai/common.py`）与 ai-service 的 `authorize()`（`src/server.ts`）各自把关，缺失时一律 401（fail-closed）。
 
 ## 1. 配置与目录层
 
@@ -51,7 +51,7 @@ backend (FastAPI, :8000)                      ai-service (Express+pi-agent, :830
    - 两者都走 `postAiStream`：**fetch + ReadableStream 逐行读 NDJSON**（非 EventSource），事件类型 `start / delta / phase / result / error`。
 3. 图片附件先经 `uploadAiChatImageApi`（`api/file.ts`）→ `POST /files/upload-ai-chat-image` 存 MinIO，对话请求只带附件引用。
 
-### 2.2 backend（backend/app/api/ai.py + services/ai_chat_service.py）
+### 2.2 backend（backend/app/api/ai/ + services/ai_chat_service.py）
 
 1. 路由 `resume_chat_send_stream`（`ai.py`）→ `stream_ai_service_chat`（`ai_chat_service.py`）：
    - `get_or_create_chat_session` 建/取会话，用户消息落库（`ai_chat_messages` 表）

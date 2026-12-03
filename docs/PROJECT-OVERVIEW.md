@@ -65,8 +65,8 @@ vitaflow/
 ├── docker-compose.yml
 ├── backend/               # FastAPI（app/ 为业务代码，tests/ 与 alembic/ 各自独立）
 │   ├── app/
-│   │   ├── api/           # 13 个路由模块，只做参数解析与编排
-│   │   ├── services/      # 33 个业务服务（含 storage/ 子包）
+│   │   ├── api/           # 12 个路由模块（含 admin/、ai/ 两个聚合子包），只做参数解析与编排
+│   │   ├── services/      # 33 个业务服务（含 storage/、ai_chat/ 子包）
 │   │   ├── models/        # 12 个 SQLAlchemy 模块
 │   │   ├── schemas/       # 8 个 Pydantic 模块
 │   │   ├── core/          # config / security / response / exceptions / database / contracts（跨层上限）/ startup_checks（启动自检）/ resume_schema（简历 JSON 契约）
@@ -162,7 +162,7 @@ vitaflow/
 | 服务 | 作用 |
 |---|---|
 | `ai_service_client.py` | 到 ai-service 的 HTTP 客户端：`/v1/chat` 与 `/v1/task`，解析 NDJSON 流并转成 SSE/回调；统一注入 `AI_SERVICE_TOKEN` |
-| `ai_chat_service.py` | AI 对话总控（本项目最大的单个服务，见 §12 技术债）：会话/消息持久化、上下文构造、模型选择、工具结果校验、增量合并、变更决策、后台滚动摘要 |
+| `ai_chat_service.py` / `ai_chat/` | AI 对话编排与子包：主模块管流式回合、上下文构造与滚动摘要，`ai_chat/` 子包按 `common`、`sessions`、`changes` 拆分会话管理、工具校验、增量合并与变更决策 |
 | `ai_task_service.py` | 一次性任务（生成简历、导入解析、摘要压缩）的调用与结果落库 |
 | `ai_config_service.py` | `ai_model_configs` 业务策略 CRUD，与 ai-service 模型目录做 `model_ref` 关联 |
 | `flow_points_service.py` | 积分账户、扣减、发放、流水、兑换码核销 |
@@ -575,12 +575,12 @@ docker compose --profile full up -d --build
 
 | 项 | 位置 | 说明 |
 |---|---|---|
-| 超大文件 | `ai_chat_service.py`、`ResumeEditor.vue` | 与「路由不堆业务、视图不堆表单」的自我约束有张力；`ai_chat_service.py` 同时管会话、上下文、模型选择、校验、合并、决策，改动易牵一发动全身。`Admin.vue` 已面板化，`api/admin/dashboard.py` 聚合逻辑已下沉至 `services/admin_dashboard_service.py`，`ResumeEditor.vue` 样式/模板抽屉与 `ai-service/src/routes/catalog.ts` 已拆出独立模块 |
+| 大文件持续收敛 | `ResumeEditor.vue` | `Admin.vue` 已面板化，`api/admin/` 与 `api/ai/` 已按域拆包，`ai_chat_service.py` 已拆分 `services/ai_chat/` 子包，`ResumeEditor.vue` 已拆出样式/模板抽屉、头部 `ResumeEditorHeader.vue`、布局 `useEditorPanelLayout.ts` 与自动保存 `useResumeAutoSave.ts`，剩余编排逻辑后续按需继续下沉 |
 | thinking 逐 token 穿两跳 | `agent.ts` → NDJSON → FastAPI → 浏览器 | 每次 1–3 字符，一次响应上百条，每条都要一次 `JSON.parse` + `res.write` + 前端状态更新。建议 Node 侧 80–120ms 节流合并；同时 `res.write` 未处理背压（未监听 `drain`） |
 | 工具回调往返 | 每个工具一次跨进程 HTTP | 一轮可能 3 次往返。优化方向：上下文里预置 section 只读快照，减少跨进程往返 |
 | 计费收尾仍阻塞 | `server.ts` 在 `res.end()` 后 `await reportUsage` | 注释写 fire-and-forget，实际占住请求收尾；FastAPI 慢时会拖长 Node 连接生命周期 |
 | 静态共享令牌 | `AI_SERVICE_TOKEN` | §14 决策 1 已列为开放问题。当前「内网 + 无 shell 工具 + Python 侧兜底校验」下风险可控；升级方向是短时签名（时间戳 + HMAC） |
-| BYOK 未覆盖一次性任务 | `api/ai.py`、`api/resumes.py` | 自定义模型目前只作用于 Agent 对话；生成/导入任务仍走平台模型。扩展时需同步改造各处 `precheck_flow_points` / `settle_task_flow_points`，否则会出现「用用户 Key 却扣平台积分」 |
+| BYOK 未覆盖一次性任务 | `api/ai/`、`api/resumes.py` | 自定义模型目前只作用于 Agent 对话；生成/导入任务仍走平台模型。扩展时需同步改造各处 `precheck_flow_points` / `settle_task_flow_points`，否则会出现「用用户 Key 却扣平台积分」 |
 | `ui/input` 等旧控件 | `components/ui/` | 本轮已把 Input/Textarea 从 12px 收敛到 8px 控件档；`Select` 的 ghost 类、`ConfirmDialog` 里的 `rounded-xl` 按钮等仍有零散发散，遇到即按 §1 圆角阶梯校准 |
 | 原子信息落点靠约定 | `FRAGMENT_KINDS.preset_type` / `info_fragment_service.py` | 落到 `custom_sections` 的分类靠 `preset_type` 字符串匹配模块；新增分类忘配（或写错）preset 时不会报错，只会退化成独立的「自定义」模块。新增分类时按 [`data/resume-schema.md`](./data/resume-schema.md) §6.1 表逐项核对 |
 | 简历字段表与实际表单仍有漂移风险 | `resume_schema.py` ↔ `SectionListForm.vue` | 字段表是契约，但前端条目默认字段是手写的 `Object.assign`。新增字段后若忘了改表单，新字段不会出现在编辑器里（数据仍在）。已有 `ResumeSchemaTest` 守住后端，尚无跨端一致性测试 |

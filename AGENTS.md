@@ -30,7 +30,7 @@
 - 项目约定 MySQL 表不使用物理外键，关联关系通过业务字段维护。
 - Redis 用于验证码、限频、缓存或锁时，key 必须有清晰前缀和合理 TTL。
 - Markdown、富文本、AI 输出或用户输入进入 HTML 前必须经过既有清理链路，避免 XSS。
-- AI 能力由 `ai-service/`（pi-agent 运行时）承载，经 `backend/app/api/ai.py` 代理并统一处理鉴权、计费与落库；不要在路由或前端硬编码模型调用细节。`services/ai/` 现仅剩 `token_usage.py`，不要往里加新逻辑。
+- AI 能力由 `ai-service/`（pi-agent 运行时）承载，经 `backend/app/api/ai/` 代理并统一处理鉴权、计费与落库；不要在路由或前端硬编码模型调用细节。`services/ai/` 现仅剩 `token_usage.py`，不要往里加新逻辑。
 - 文件上传、头像、公告图片和 AI 对话图片必须走统一存储服务，不要散落本地文件访问逻辑。
 - PDF 渲染涉及 Chromium、WeasyPrint、字体、资源 URL 和分页时，要优先复用现有 `preview_service` / 导出服务。
 - 后端启动、配置和日志行为应与 `backend/README.md` 保持一致。

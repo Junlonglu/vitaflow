@@ -73,6 +73,7 @@ class FlowPointTransaction(Base):
 
 class FlowPointRedeemCode(Base):
     __tablename__ = "flow_point_redeem_codes"
+    __table_args__ = (Index("ix_redeem_codes_create_time", "create_time"),)
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     code: Mapped[str] = mapped_column(String(64), unique=True, index=True)
@@ -92,7 +93,10 @@ class FlowPointRedeemCode(Base):
 
 class FlowPointRedeemRecord(Base):
     __tablename__ = "flow_point_redeem_records"
-    __table_args__ = (UniqueConstraint("code_id", "user_id", name="uq_flow_point_redeem_user"),)
+    __table_args__ = (
+        UniqueConstraint("code_id", "user_id", name="uq_flow_point_redeem_user"),
+        Index("ix_flow_point_redeem_records_code_ip", "code_id", "ip_address"),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     code_id: Mapped[int] = mapped_column(BigInteger, index=True)

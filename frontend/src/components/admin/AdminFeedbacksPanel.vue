@@ -8,22 +8,21 @@
  *
  * 状态筛选和导出记录一致：下拉 `@change` 直接重查，没有「查询」按钮。
  */
-import { onMounted, ref, watch } from "vue"
+import { ref } from "vue"
 import { RefreshCw } from "lucide-vue-next"
 import AppDialog from "@/components/ui/dialog/AppDialog.vue"
 import Select from "@/components/ui/select/Select.vue"
 import Textarea from "@/components/ui/textarea/Textarea.vue"
-import PaginationFooter from "@/components/ui/pagination/PaginationFooter.vue"
+import AdminListCard from "@/components/admin/AdminListCard.vue"
 import {
   getAdminFeedbacksApi,
   sendAdminFeedbackEmailApi,
   updateAdminFeedbackApi,
   type AdminFeedback,
   type AdminFeedbackUpdateResult,
-  type PageData,
 } from "@/api/admin"
-import { ADMIN_PAGE_SIZE_DEFAULT,
-  ADMIN_PAGE_SIZE_OPTIONS, feedbackStatusClass, feedbackStatusText, formatDate } from "@/utils/adminFormat"
+import { useAdminPagedList } from "@/composables/useAdminPagedList"
+import { feedbackStatusClass, feedbackStatusText, formatDate } from "@/utils/adminFormat"
 import { errorMessage } from "@/utils/errorText"
 import { toPlainText } from "@/utils/text"
 import { sanitizeFeedbackHtml } from "@/lib/sanitize"
@@ -31,11 +30,7 @@ import { showGlobalToast } from "@/utils/toast"
 
 const props = defineProps<{ refreshToken?: number }>()
 
-const data = ref<PageData<AdminFeedback>>({ items: [], total: 0, page: 1, page_size: ADMIN_PAGE_SIZE_DEFAULT })
-const loading = ref(false)
-const error = ref("")
 const statusFilter = ref("")
-const pageSize = ref(ADMIN_PAGE_SIZE_DEFAULT)
 
 const statusOptions = [
   { label: "全部状态", value: "" },
@@ -45,39 +40,14 @@ const statusOptions = [
   { label: "已关闭", value: "closed" },
 ]
 
-const editStatusOptions = [
-  { label: "待处理", value: "open" },
-  { label: "处理中", value: "processing" },
-  { label: "已解决", value: "resolved" },
-  { label: "已关闭", value: "closed" },
-]
+const editStatusOptions = statusOptions.slice(1)
 
-let loadSeq = 0
-
-async function load(page = 1) {
-  const seq = ++loadSeq
-  loading.value = true
-  error.value = ""
-  try {
-    const res = await getAdminFeedbacksApi({
-      page,
-      page_size: pageSize.value,
-      status: statusFilter.value || undefined,
-    })
-    if (seq !== loadSeq) return
-    data.value = res
-  } catch (err: unknown) {
-    if (seq !== loadSeq) return
-    error.value = errorMessage(err, "意见反馈加载失败")
-  } finally {
-    if (seq === loadSeq) loading.value = false
-  }
-}
-
-function changePageSize(value: number) {
-  pageSize.value = value
-  load(1)
-}
+const { data, loading, error, pageSize, load, changePageSize } = useAdminPagedList<AdminFeedback>({
+  fetchPage: (page, page_size) =>
+    getAdminFeedbacksApi({ page, page_size, status: statusFilter.value || undefined }),
+  errorFallback: "意见反馈加载失败",
+  refreshToken: () => props.refreshToken,
+})
 
 function feedbackSummary(html?: string | null): string {
   if (!html) return "—"
@@ -162,30 +132,29 @@ async function sendResultEmail() {
   }
 }
 
-onMounted(() => load())
-
-watch(
-  () => props.refreshToken,
-  (value, prev) => {
-    if (value !== undefined && value !== prev) load(data.value.page || 1)
-  },
-)
 </script>
 
 <template>
-  <div>
-    <div v-if="error" class="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{{ error }}</div>
-
-    <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center">
-      <div class="w-full sm:w-32">
-        <Select v-model="statusFilter" :options="statusOptions" placeholder="全部状态" class="h-10 w-full rounded-lg" @change="load(1)" />
+  <AdminListCard
+    :loading="loading"
+    :error="error"
+    :empty="!data.items.length"
+    :page="data.page"
+    :total="data.total"
+    :page-size="pageSize"
+    @update:page="load($event)"
+    @update:page-size="changePageSize"
+    @change="load"
+  >
+    <template #filters>
+      <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center">
+        <div class="w-full sm:w-32">
+          <Select v-model="statusFilter" :options="statusOptions" placeholder="全部状态" class="h-10 w-full rounded-lg" @change="load(1)" />
+        </div>
       </div>
-    </div>
+    </template>
 
-    <div class="overflow-hidden rounded-xl border border-zinc-200 bg-white">
-      <div v-if="loading" class="flex h-64 items-center justify-center text-sm text-zinc-400"><RefreshCw class="mr-2 h-4 w-4 animate-spin" />正在加载</div>
-      <div v-else class="overflow-x-auto">
-        <table class="w-full min-w-[1080px] text-left text-sm">
+    <table class="w-full min-w-[1080px] text-left text-sm">
           <thead>
             <tr class="border-b bg-zinc-50 text-xs text-zinc-500">
               <th class="px-5 py-3">所属模块</th>
@@ -219,24 +188,11 @@ watch(
                 <button class="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition hover:bg-wb-hover hover:text-zinc-900 active:scale-95" @click="openReply(item)">处理</button>
               </td>
             </tr>
-          </tbody>
-        </table>
-        <div v-if="!data.items.length" class="flex h-56 items-center justify-center text-sm text-zinc-400">暂无数据</div>
-      </div>
+      </tbody>
+    </table>
 
-      <PaginationFooter
-        v-if="data.total"
-        :page="data.page"
-        :total="data.total"
-        :page-size="pageSize"
-        :page-size-options="ADMIN_PAGE_SIZE_OPTIONS"
-        @update:page="load($event)"
-        @update:page-size="changePageSize"
-        @change="load"
-      />
-    </div>
-
-    <AppDialog
+    <template #dialogs>
+      <AppDialog
       :open="showReply"
       title="处理反馈"
       :description="replyTarget ? `${replyTarget.username} · ${replyTarget.email} · ${replyTarget.category || '意见反馈'}` : ''"
@@ -285,5 +241,6 @@ watch(
         </button>
       </template>
     </AppDialog>
-  </div>
+    </template>
+  </AdminListCard>
 </template>

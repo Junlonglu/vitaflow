@@ -6,13 +6,14 @@
  * （AGENTS.md 的组件拆分要求）。父级切换分区时本组件会被卸载重建，所以状态
  * 不需要外部重置。
  */
-import { onMounted, ref, watch } from "vue"
+import { ref } from "vue"
 import { ArrowDown, ArrowUp, Gift, RefreshCw, Search } from "lucide-vue-next"
 import AppDialog from "@/components/ui/dialog/AppDialog.vue"
 import Button from "@/components/ui/button/Button.vue"
 import Select from "@/components/ui/select/Select.vue"
 import ConfirmDialog from "@/components/ui/dialog/ConfirmDialog.vue"
 import PaginationFooter from "@/components/ui/pagination/PaginationFooter.vue"
+import AdminListCard from "@/components/admin/AdminListCard.vue"
 import PointsAdjustModal from "@/components/admin/PointsAdjustModal.vue"
 import {
   getAdminFlowPointTransactionsApi,
@@ -24,8 +25,8 @@ import {
   type AdminUser,
   type PageData,
 } from "@/api/admin"
+import { useAdminPagedList } from "@/composables/useAdminPagedList"
 import {
-  ADMIN_PAGE_SIZE_DEFAULT,
   ADMIN_PAGE_SIZE_OPTIONS,
   formatDate,
   formatNumber,
@@ -41,14 +42,19 @@ const props = defineProps<{ refreshToken?: number; initialQuery?: Record<string,
 
 type UserSortKey = "username" | "role" | "resume_count" | "flow_points" | "status" | "create_time"
 
-const data = ref<PageData<AdminUser>>({ items: [], total: 0, page: 1, page_size: ADMIN_PAGE_SIZE_DEFAULT })
-const loading = ref(false)
-const error = ref("")
 const keyword = ref(props.initialQuery?.keyword || "")
 const statusFilter = ref("")
-const pageSize = ref(ADMIN_PAGE_SIZE_DEFAULT)
 const sortBy = ref<UserSortKey>("create_time")
 const sortOrder = ref<"asc" | "desc">("desc")
+
+const sortColumns: Array<{ key: UserSortKey; label: string }> = [
+  { key: "username", label: "用户" },
+  { key: "role", label: "角色" },
+  { key: "resume_count", label: "简历" },
+  { key: "flow_points", label: "Flow Points" },
+  { key: "status", label: "状态" },
+  { key: "create_time", label: "注册时间" },
+]
 
 const statusOptions = [
   { label: "全部状态", value: "" },
@@ -87,31 +93,21 @@ const flowError = ref("")
 const flowTarget = ref<AdminUser | null>(null)
 const flow = ref<PageData<AdminFlowPointTransaction>>({ items: [], total: 0, page: 1, page_size: 10 })
 
-let loadSeq = 0
 let flowSeq = 0
 
-async function load(page = 1) {
-  const seq = ++loadSeq
-  loading.value = true
-  error.value = ""
-  try {
-    const res = await getAdminUsersApi({
+const { data, loading, error, pageSize, load, changePageSize } = useAdminPagedList<AdminUser>({
+  fetchPage: (page, page_size) =>
+    getAdminUsersApi({
       page,
-      page_size: pageSize.value,
+      page_size,
       keyword: keyword.value,
       status: statusFilter.value || undefined,
       sort_by: sortBy.value,
       sort_order: sortOrder.value,
-    })
-    if (seq !== loadSeq) return
-    data.value = res
-  } catch (err: unknown) {
-    if (seq !== loadSeq) return
-    error.value = errorMessage(err, "用户列表加载失败")
-  } finally {
-    if (seq === loadSeq) loading.value = false
-  }
-}
+    }),
+  errorFallback: "用户列表加载失败",
+  refreshToken: () => props.refreshToken,
+})
 
 function toggleSort(key: UserSortKey) {
   if (sortBy.value === key) {
@@ -120,11 +116,6 @@ function toggleSort(key: UserSortKey) {
     sortBy.value = key
     sortOrder.value = ["username", "role", "status"].includes(key) ? "asc" : "desc"
   }
-  load(1)
-}
-
-function changePageSize(value: number) {
-  pageSize.value = value
   load(1)
 }
 
@@ -249,52 +240,51 @@ function closeFlow() {
   flowError.value = ""
 }
 
-onMounted(() => load())
-
-watch(
-  () => props.refreshToken,
-  (value, prev) => {
-    if (value !== undefined && value !== prev) load(data.value.page || 1)
-  },
-)
 </script>
 
 <template>
-  <div>
-    <div v-if="error" class="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{{ error }}</div>
-
-    <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center">
-      <div class="relative w-full sm:w-72">
-        <Search class="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
-        <input
-          v-model="keyword"
-          class="h-10 w-full rounded-lg border border-zinc-200 bg-white pl-9 pr-3 text-sm outline-none focus:border-zinc-400"
-          placeholder="搜索用户名或邮箱"
-          @keyup.enter="load(1)"
-        />
+  <AdminListCard
+    :loading="loading"
+    :error="error"
+    :empty="!data.items.length"
+    :page="data.page"
+    :total="data.total"
+    :page-size="pageSize"
+    @update:page="load($event)"
+    @update:page-size="changePageSize"
+    @change="load"
+  >
+    <template #filters>
+      <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center">
+        <div class="relative w-full sm:w-72">
+          <Search class="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+          <input
+            v-model="keyword"
+            class="h-10 w-full rounded-lg border border-zinc-200 bg-white pl-9 pr-3 text-sm outline-none focus:border-zinc-400"
+            placeholder="搜索用户名或邮箱"
+            @keyup.enter="load(1)"
+          />
+        </div>
+        <div class="w-full sm:w-32">
+          <Select v-model="statusFilter" :options="statusOptions" placeholder="全部状态" class="h-10 w-full rounded-lg" @change="load(1)" />
+        </div>
+        <Button class="w-full sm:w-auto" @click="load(1)">查询</Button>
+        <Button variant="outline" class="w-full sm:w-auto" @click="grantAllPoints"><Gift class="h-4 w-4" />全员发放</Button>
       </div>
-      <div class="w-full sm:w-32">
-        <Select v-model="statusFilter" :options="statusOptions" placeholder="全部状态" class="h-10 w-full rounded-lg" @change="load(1)" />
-      </div>
-      <Button class="w-full sm:w-auto" @click="load(1)">查询</Button>
-      <Button variant="outline" class="w-full sm:w-auto" @click="grantAllPoints"><Gift class="h-4 w-4" />全员发放</Button>
-    </div>
+    </template>
 
-    <div class="overflow-hidden rounded-xl border border-zinc-200 bg-white">
-      <div v-if="loading" class="flex h-64 items-center justify-center text-sm text-zinc-400"><RefreshCw class="mr-2 h-4 w-4 animate-spin" />正在加载</div>
-      <div v-else class="overflow-x-auto">
-        <table class="w-full min-w-[900px] text-left text-sm">
-          <thead>
-            <tr class="border-b bg-zinc-50 text-xs text-zinc-500">
-              <th class="px-5 py-3"><button class="inline-flex items-center gap-1 font-semibold transition hover:text-zinc-900" @click="toggleSort('username')">用户<component :is="sortBy === 'username' && sortOrder === 'asc' ? ArrowUp : ArrowDown" class="h-3.5 w-3.5" :class="sortBy === 'username' ? 'text-zinc-900' : 'text-zinc-300'" /></button></th>
-              <th class="px-5 py-3"><button class="inline-flex items-center gap-1 font-semibold transition hover:text-zinc-900" @click="toggleSort('role')">角色<component :is="sortBy === 'role' && sortOrder === 'asc' ? ArrowUp : ArrowDown" class="h-3.5 w-3.5" :class="sortBy === 'role' ? 'text-zinc-900' : 'text-zinc-300'" /></button></th>
-              <th class="px-5 py-3"><button class="inline-flex items-center gap-1 font-semibold transition hover:text-zinc-900" @click="toggleSort('resume_count')">简历<component :is="sortBy === 'resume_count' && sortOrder === 'asc' ? ArrowUp : ArrowDown" class="h-3.5 w-3.5" :class="sortBy === 'resume_count' ? 'text-zinc-900' : 'text-zinc-300'" /></button></th>
-              <th class="px-5 py-3"><button class="inline-flex items-center gap-1 font-semibold transition hover:text-zinc-900" @click="toggleSort('flow_points')">Flow Points<component :is="sortBy === 'flow_points' && sortOrder === 'asc' ? ArrowUp : ArrowDown" class="h-3.5 w-3.5" :class="sortBy === 'flow_points' ? 'text-zinc-900' : 'text-zinc-300'" /></button></th>
-              <th class="px-5 py-3"><button class="inline-flex items-center gap-1 font-semibold transition hover:text-zinc-900" @click="toggleSort('status')">状态<component :is="sortBy === 'status' && sortOrder === 'asc' ? ArrowUp : ArrowDown" class="h-3.5 w-3.5" :class="sortBy === 'status' ? 'text-zinc-900' : 'text-zinc-300'" /></button></th>
-              <th class="px-5 py-3"><button class="inline-flex items-center gap-1 font-semibold transition hover:text-zinc-900" @click="toggleSort('create_time')">注册时间<component :is="sortBy === 'create_time' && sortOrder === 'asc' ? ArrowUp : ArrowDown" class="h-3.5 w-3.5" :class="sortBy === 'create_time' ? 'text-zinc-900' : 'text-zinc-300'" /></button></th>
-              <th class="px-5 py-3 text-right">操作</th>
-            </tr>
-          </thead>
+    <table class="w-full min-w-[900px] text-left text-sm">
+      <thead>
+        <tr class="border-b bg-zinc-50 text-xs text-zinc-500">
+          <th v-for="col in sortColumns" :key="col.key" class="px-5 py-3">
+            <button class="inline-flex items-center gap-1 font-semibold transition hover:text-zinc-900" @click="toggleSort(col.key)">
+              {{ col.label }}
+              <component :is="sortBy === col.key && sortOrder === 'asc' ? ArrowUp : ArrowDown" class="h-3.5 w-3.5" :class="sortBy === col.key ? 'text-zinc-900' : 'text-zinc-300'" />
+            </button>
+          </th>
+          <th class="px-5 py-3 text-right">操作</th>
+        </tr>
+      </thead>
           <tbody>
             <tr v-for="item in data.items" :key="item.id" class="border-b border-zinc-100 last:border-0">
               <td class="px-5 py-4"><p class="font-medium text-zinc-900">{{ item.username }}</p><p class="mt-0.5 text-xs text-zinc-400">{{ item.email }}</p></td>
@@ -311,24 +301,11 @@ watch(
                 </div>
               </td>
             </tr>
-          </tbody>
-        </table>
-        <div v-if="!data.items.length" class="flex h-56 items-center justify-center text-sm text-zinc-400">暂无数据</div>
-      </div>
+      </tbody>
+    </table>
 
-      <PaginationFooter
-        v-if="data.total"
-        :page="data.page"
-        :total="data.total"
-        :page-size="pageSize"
-        :page-size-options="ADMIN_PAGE_SIZE_OPTIONS"
-        @update:page="load($event)"
-        @update:page-size="changePageSize"
-        @change="load"
-      />
-    </div>
-
-    <PointsAdjustModal
+    <template #dialogs>
+      <PointsAdjustModal
       :open="showPointsModal"
       :mode="pointsModalMode"
       :username="pointsTargetUser?.username"
@@ -397,5 +374,6 @@ watch(
         />
       </template>
     </AppDialog>
-  </div>
+    </template>
+  </AdminListCard>
 </template>

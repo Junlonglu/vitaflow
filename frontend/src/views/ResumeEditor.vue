@@ -41,6 +41,7 @@ import { useResumeChatStream } from "@/composables/useResumeChatStream"
 import { useChatModels } from "@/composables/useChatModels"
 import { useResumeHistory } from "@/composables/useResumeHistory"
 import { useResumePreview } from "@/composables/useResumePreview"
+import { useEditorPanelLayout } from "@/composables/useEditorPanelLayout"
 import { buildSelectedResumeData, diffResume } from "@/utils/aiDiff"
 import { API_BASE_URL, isConflictError } from "@/api/request"
 import { resolveInfoLibraryKind } from "@/lib/infoLibraryMap"
@@ -249,92 +250,16 @@ const {
   refreshUserModels: loadUserModels,
 } = useChatModels()
 
-const isMobile = ref(false)
-
-/**
- * 左栏（内容编辑 / Flow Agent）默认占工作区一半略多，预览让出空间。
- * 拖拽后的宽度记在 localStorage 里，下次进来沿用；没拖过则跟随窗口宽度保持比例。
- */
-const PANEL_STORAGE_KEY = 'vitaflow_editor_panel_width'
-const PANEL_MIN = 400
-const PANEL_DEFAULT_MIN = 520
-const PANEL_MAX = 1000
-const PANEL_RATIO = 0.52
-const PREVIEW_MIN_WIDTH = 380
-const SPLITTER_WIDTH = 16
-
-function maxPanelWidth() {
-  const containerWidth = workspaceRef.value?.clientWidth || Math.max(window.innerWidth - 248, 640)
-  return Math.max(PANEL_MIN, Math.min(PANEL_MAX, containerWidth - PREVIEW_MIN_WIDTH - SPLITTER_WIDTH))
-}
-
-function clampPanelWidth(width: number) {
-  return Math.round(Math.min(Math.max(width, PANEL_MIN), maxPanelWidth()))
-}
-
-function preferredPanelWidth() {
-  const containerWidth = workspaceRef.value?.clientWidth || Math.max(window.innerWidth - 248, 640)
-  const available = Math.max(containerWidth - SPLITTER_WIDTH, 640)
-  return clampPanelWidth(Math.max(available * PANEL_RATIO, PANEL_DEFAULT_MIN))
-}
-
-function savedPanelWidth() {
-  try {
-    const raw = Number(localStorage.getItem(PANEL_STORAGE_KEY) || 0)
-    return Number.isFinite(raw) && raw >= PANEL_MIN ? clampPanelWidth(raw) : 0
-  } catch {
-    return 0
-  }
-}
-
-const leftPanelWidth = ref(560)
-const isWide = computed(() => !isMobile.value && leftPanelWidth.value >= 800)
-let resizeHandler: () => void
-
 const workspaceRef = ref<HTMLElement | null>(null)
-
-/**
- * 「紧凑模式」按工作区实际可用宽度判断，不看视口：外层应用侧栏常驻
- * 248px，视口 800 时主区只剩 552px，三栏（编辑 >=400 + 预览 >=380 +
- * 分隔条 16）根本摆不下，硬挤会把预览压成一条。低于 900px 就切成
- * 单栏 + 底部分段切换，与 §4「按容器而非视口判断」一致。
- * isMobile 这个名字沿用历史，语义已是「紧凑模式」。
- */
-const COMPACT_WIDTH = 900
-
-function applyCompact(compact: boolean) {
-  if (compact === isMobile.value) return
-  isMobile.value = compact
-  // 紧凑模式下底部分段把 mobileTab 与 mainMode 绑成一套状态，
-  // 进入时同步一次，避免出现「高亮编辑、内容却是 Agent」。
-  if (compact && mobileTab.value !== 'preview') {
-    mainMode.value = mobileTab.value === 'ai' ? 'ai' : 'edit'
-  }
-}
-
-// 根 div 带 v-if（等简历数据加载），onMounted 时 ref 可能还是 null。
-// 必须等它落地再挂 ResizeObserver，否则紧凑模式永远不会触发。
-watch(
+const { isMobile, leftPanelWidth, isWide, isResizing, startResize, cancelActiveResize } = useEditorPanelLayout({
   workspaceRef,
-  (el, _prev, onCleanup) => {
-    if (!el) return
-    const ro = new ResizeObserver(([entry]) => {
-      applyCompact(entry.contentRect.width < COMPACT_WIDTH)
-      if (!isMobile.value) {
-        const saved = savedPanelWidth()
-        leftPanelWidth.value = saved ? clampPanelWidth(saved) : preferredPanelWidth()
-      }
-    })
-    ro.observe(el)
-    applyCompact(el.clientWidth < COMPACT_WIDTH)
-    if (!isMobile.value) {
-      const saved = savedPanelWidth()
-      leftPanelWidth.value = saved ? clampPanelWidth(saved) : preferredPanelWidth()
+  onCompactChange: (compact) => {
+    // 紧凑模式下底部分段把 mobileTab 与 mainMode 绑成一套状态，进入时同步一次。
+    if (compact && mobileTab.value !== "preview") {
+      mainMode.value = mobileTab.value === "ai" ? "ai" : "edit"
     }
-    onCleanup(() => ro.disconnect())
   },
-  { immediate: true, flush: "post" },
-)
+})
 
 function handleMobileMenuOutside(event: PointerEvent) {
   if (!mobileMenuOpen.value) return
@@ -356,33 +281,26 @@ watch(isMobile, (mobile) => {
 })
 
 onMounted(() => {
-  leftPanelWidth.value = savedPanelWidth() || preferredPanelWidth()
-  resizeHandler = () => {
-    const saved = savedPanelWidth()
-    leftPanelWidth.value = saved ? clampPanelWidth(saved) : preferredPanelWidth()
-  }
-  window.addEventListener('resize', resizeHandler)
-  window.addEventListener('keydown', handleHistoryShortcut)
-  window.addEventListener('keydown', handleMobileMenuEscape)
-  document.addEventListener('pointerdown', handleMobileMenuOutside)
-  document.addEventListener('visibilitychange', refreshPreviewIfDirty)
+  window.addEventListener("keydown", handleHistoryShortcut)
+  window.addEventListener("keydown", handleMobileMenuEscape)
+  document.addEventListener("pointerdown", handleMobileMenuOutside)
+  document.addEventListener("visibilitychange", refreshPreviewIfDirty)
   // 切到后台先存一次：移动端切走后随时可能被回收，比 pagehide 更早也更可靠。
-  document.addEventListener('visibilitychange', handleHideSave)
-  window.addEventListener('pagehide', handlePageHide)
-  window.addEventListener('beforeunload', handleBeforeUnload)
-  
+  document.addEventListener("visibilitychange", handleHideSave)
+  window.addEventListener("pagehide", handlePageHide)
+  window.addEventListener("beforeunload", handleBeforeUnload)
+
   getFlowPointSummaryApi().then((data) => (flowPointSummary.value = data)).catch(() => null)
 })
 
 onUnmounted(() => {
-  if (resizeHandler) window.removeEventListener('resize', resizeHandler)
-  window.removeEventListener('keydown', handleHistoryShortcut)
-  window.removeEventListener('keydown', handleMobileMenuEscape)
-  document.removeEventListener('pointerdown', handleMobileMenuOutside)
-  document.removeEventListener('visibilitychange', refreshPreviewIfDirty)
-  document.removeEventListener('visibilitychange', handleHideSave)
-  window.removeEventListener('pagehide', handlePageHide)
-  window.removeEventListener('beforeunload', handleBeforeUnload)
+  window.removeEventListener("keydown", handleHistoryShortcut)
+  window.removeEventListener("keydown", handleMobileMenuEscape)
+  document.removeEventListener("pointerdown", handleMobileMenuOutside)
+  document.removeEventListener("visibilitychange", refreshPreviewIfDirty)
+  document.removeEventListener("visibilitychange", handleHideSave)
+  window.removeEventListener("pagehide", handlePageHide)
+  window.removeEventListener("beforeunload", handleBeforeUnload)
   disposePreview()
 })
 
@@ -393,59 +311,6 @@ watch(sidePanel, (newVal) => {
     else loadUserModels()
   }
 })
-
-const isResizing = ref(false)
-let activeResizeCleanup: (() => void) | null = null
-
-function startResize(e: MouseEvent) {
-  e.preventDefault()   // 防止按下瞬间就起一个文字选区
-  activeResizeCleanup?.()
-  isResizing.value = true
-  document.body.style.cursor = 'col-resize'
-  document.body.style.userSelect = 'none'
-  
-  const startX = e.clientX
-  const startWidth = leftPanelWidth.value
-  
-  function onMouseMove(e: MouseEvent) {
-    if (!isResizing.value) return
-    // 在窗口外松开鼠标时收不到 mouseup，userSelect: none 会永久留在 body 上。
-    // buttons 为 0 说明键已经松开，就地收尾。
-    if (e.buttons === 0) {
-      onMouseUp()
-      return
-    }
-    const delta = e.clientX - startX
-    leftPanelWidth.value = clampPanelWidth(startWidth + delta)
-  }
-  
-  function cleanup(persist: boolean) {
-    isResizing.value = false
-    document.body.style.cursor = ''
-    document.body.style.userSelect = ''
-    document.removeEventListener('mousemove', onMouseMove)
-    document.removeEventListener('mouseup', onMouseUp)
-    window.removeEventListener('blur', onMouseUp)
-    activeResizeCleanup = null
-    if (persist) {
-      try {
-        localStorage.setItem(PANEL_STORAGE_KEY, String(leftPanelWidth.value))
-      } catch {
-        // 隐私模式或配额满时忽略持久化失败
-      }
-    }
-  }
-
-  function onMouseUp() {
-    cleanup(true)
-  }
-
-  activeResizeCleanup = () => cleanup(false)
-  
-  document.addEventListener('mousemove', onMouseMove)
-  document.addEventListener('mouseup', onMouseUp)
-  window.addEventListener('blur', onMouseUp)
-}
 
 const exportLoading = ref<"" | "pdf" | "json">("")
 const applySuccess = ref(false)
@@ -724,7 +589,7 @@ watch(resumeId, async (newId, oldId) => {
 })
 
 onBeforeUnmount(() => {
-  activeResizeCleanup?.()
+  cancelActiveResize()
   if (applyTimer) clearTimeout(applyTimer)
   if (focusOutTimer) clearTimeout(focusOutTimer)
   // 路由守卫已经 flush 过时这里是空操作；非路由卸载（父级 v-if 切换、切简历换

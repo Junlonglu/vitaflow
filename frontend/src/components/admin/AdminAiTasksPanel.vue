@@ -9,24 +9,22 @@
  * 列表只保留 6 列（异常视图多一列错误摘要），token 明细、环节耗时、错误全文
  * 收进详情抽屉；筛选一律下拉即重查，保持原交互。
  */
-import { computed, onMounted, ref, watch } from "vue"
+import { computed, ref } from "vue"
 import { Download, GitBranch, RefreshCw, Search } from "lucide-vue-next"
 import AppDialog from "@/components/ui/dialog/AppDialog.vue"
 import SegmentedTabs from "@/components/ui/tabs/SegmentedTabs.vue"
 import Select from "@/components/ui/select/Select.vue"
-import PaginationFooter from "@/components/ui/pagination/PaginationFooter.vue"
 import Button from "@/components/ui/button/Button.vue"
+import AdminListCard from "@/components/admin/AdminListCard.vue"
 import {
   exportAdminAiTasksApi,
   getAdminAiTaskTraceApi,
   getAdminAiTasksApi,
   type AdminAiTask,
   type AdminAiTaskTraceDetail,
-  type PageData,
 } from "@/api/admin"
+import { useAdminPagedList } from "@/composables/useAdminPagedList"
 import {
-  ADMIN_PAGE_SIZE_DEFAULT,
-  ADMIN_PAGE_SIZE_OPTIONS,
   aiTaskFeatureText,
   aiTaskModuleText,
   aiTaskResumeText,
@@ -46,9 +44,6 @@ import { showGlobalToast } from "@/utils/toast"
 
 const props = defineProps<{ refreshToken?: number; initialQuery?: Record<string, string> }>()
 
-const data = ref<PageData<AdminAiTask>>({ items: [], total: 0, page: 1, page_size: ADMIN_PAGE_SIZE_DEFAULT })
-const loading = ref(false)
-const error = ref("")
 const exporting = ref(false)
 const initQ = props.initialQuery || {}
 const keyword = ref(initQ.keyword || "")
@@ -58,7 +53,6 @@ const statusFilter = ref(initQ.status && initQ.status !== "failed" ? initQ.statu
 const typeFilter = ref(initQ.task_type || "")
 const modelFilter = ref("")
 const rangeFilter = ref(initQ.range || (keyword.value ? "all" : "7d"))
-const pageSize = ref(ADMIN_PAGE_SIZE_DEFAULT)
 const detail = ref<AdminAiTask | null>(null)
 const traceLoading = ref(false)
 const traceError = ref("")
@@ -111,7 +105,13 @@ function queryParams(): Record<string, unknown> {
 }
 
 let traceSeq = 0
-let loadSeq = 0
+
+const { data, loading, error, pageSize, load, changePageSize } = useAdminPagedList<AdminAiTask>({
+  fetchPage: (page, page_size) => getAdminAiTasksApi({ page, page_size, ...queryParams() }),
+  errorFallback: "AI 任务加载失败",
+  refreshToken: () => props.refreshToken,
+  beforeFirstLoad: ensureModels,
+})
 
 function closeDetail() {
   ++traceSeq
@@ -164,27 +164,6 @@ function traceEventDuration(event: Record<string, unknown>): number | null {
   return typeof raw === "number" && Number.isFinite(raw) ? raw : null
 }
 
-async function load(page = 1) {
-  const seq = ++loadSeq
-  loading.value = true
-  error.value = ""
-  try {
-    const res = await getAdminAiTasksApi({ page, page_size: pageSize.value, ...queryParams() })
-    if (seq !== loadSeq) return
-    data.value = res
-  } catch (err: unknown) {
-    if (seq !== loadSeq) return
-    error.value = errorMessage(err, "AI 任务加载失败")
-  } finally {
-    if (seq === loadSeq) loading.value = false
-  }
-}
-
-function changePageSize(value: number) {
-  pageSize.value = value
-  load(1)
-}
-
 function switchView(value: string) {
   view.value = value as "failed" | "all"
   load(1)
@@ -211,58 +190,54 @@ async function exportCsv() {
   }
 }
 
-onMounted(async () => {
-  await ensureModels()
-  load()
-})
-
-watch(
-  () => props.refreshToken,
-  (value, prev) => {
-    if (value !== undefined && value !== prev) load(data.value.page || 1)
-  },
-)
 </script>
 
 <template>
-  <div>
-    <div v-if="error" class="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-[13px] text-red-700">{{ error }}</div>
-
-    <div class="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-      <div class="flex flex-wrap items-center gap-2">
-        <SegmentedTabs :model-value="view" :items="viewItems" label="视图" @update:model-value="switchView" />
-        <div class="relative w-full sm:w-56">
-          <Search class="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
-          <input
-            v-model="keyword"
-            class="h-10 w-full rounded-lg border border-zinc-200 bg-white pl-9 pr-3 text-sm outline-none focus:border-zinc-400"
-            placeholder="用户名 / 邮箱 / 任务或回合 ID"
-            @keyup.enter="load(1)"
-          />
+  <AdminListCard
+    :loading="loading"
+    :error="error"
+    :empty="!data.items.length"
+    :page="data.page"
+    :total="data.total"
+    :page-size="pageSize"
+    @update:page="load($event)"
+    @update:page-size="changePageSize"
+    @change="load"
+  >
+    <template #filters>
+      <div class="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div class="flex flex-wrap items-center gap-2">
+          <SegmentedTabs :model-value="view" :items="viewItems" label="视图" @update:model-value="switchView" />
+          <div class="relative w-full sm:w-56">
+            <Search class="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+            <input
+              v-model="keyword"
+              class="h-10 w-full rounded-lg border border-zinc-200 bg-white pl-9 pr-3 text-sm outline-none focus:border-zinc-400"
+              placeholder="用户名 / 邮箱 / 任务或回合 ID"
+              @keyup.enter="load(1)"
+            />
+          </div>
+          <div class="w-full sm:w-28">
+            <Select v-model="rangeFilter" :options="rangeOptions" placeholder="近 7 天" class="h-10 w-full rounded-lg" @change="load(1)" />
+          </div>
+          <div v-if="view === 'all'" class="w-full sm:w-28">
+            <Select v-model="statusFilter" :options="statusOptions" placeholder="全部状态" class="h-10 w-full rounded-lg" @change="load(1)" />
+          </div>
+          <div class="w-full sm:w-36">
+            <Select v-model="typeFilter" :options="typeOptions" placeholder="全部功能" class="h-10 w-full rounded-lg" @change="load(1)" />
+          </div>
+          <div class="w-full sm:w-40">
+            <Select v-model="modelFilter" :options="modelOptions" placeholder="全部模型" class="h-10 w-full rounded-lg" @change="load(1)" />
+          </div>
+          <Button size="sm" class="h-10 px-4" @click="load(1)">查询</Button>
         </div>
-        <div class="w-full sm:w-28">
-          <Select v-model="rangeFilter" :options="rangeOptions" placeholder="近 7 天" class="h-10 w-full rounded-lg" @change="load(1)" />
-        </div>
-        <div v-if="view === 'all'" class="w-full sm:w-28">
-          <Select v-model="statusFilter" :options="statusOptions" placeholder="全部状态" class="h-10 w-full rounded-lg" @change="load(1)" />
-        </div>
-        <div class="w-full sm:w-36">
-          <Select v-model="typeFilter" :options="typeOptions" placeholder="全部功能" class="h-10 w-full rounded-lg" @change="load(1)" />
-        </div>
-        <div class="w-full sm:w-40">
-          <Select v-model="modelFilter" :options="modelOptions" placeholder="全部模型" class="h-10 w-full rounded-lg" @change="load(1)" />
-        </div>
-        <Button size="sm" class="h-10 px-4" @click="load(1)">查询</Button>
+        <Button variant="outline" size="sm" :disabled="exporting || !data.total" @click="exportCsv">
+          <Download class="h-4 w-4" />{{ exporting ? "导出中..." : "导出 CSV" }}
+        </Button>
       </div>
-      <Button variant="outline" size="sm" :disabled="exporting || !data.total" @click="exportCsv">
-        <Download class="h-4 w-4" />{{ exporting ? "导出中..." : "导出 CSV" }}
-      </Button>
-    </div>
+    </template>
 
-    <div class="overflow-hidden rounded-xl border border-zinc-200 bg-white">
-      <div v-if="loading" class="flex h-64 items-center justify-center text-sm text-zinc-400"><RefreshCw class="mr-2 h-4 w-4 animate-spin" />正在加载</div>
-      <div v-else class="overflow-x-auto">
-        <table class="w-full min-w-[880px] text-left text-sm">
+    <table class="w-full min-w-[880px] text-left text-sm">
           <thead>
             <tr class="border-b border-zinc-100 bg-zinc-50 text-xs whitespace-nowrap text-zinc-500">
               <th class="px-4 py-2.5 font-medium">时间</th>
@@ -312,29 +287,20 @@ watch(
                 <p class="truncate text-[13px] text-red-600" :title="item.error_message">{{ item.error_message || "—" }}</p>
               </td>
             </tr>
-          </tbody>
-        </table>
-        <div v-if="!data.items.length" class="flex flex-col items-center justify-center gap-2 py-16">
-          <p class="text-sm text-zinc-400">{{ view === "failed" ? "这段时间没有失败任务" : "没有符合条件的任务" }}</p>
-          <button v-if="view === 'failed'" type="button" class="text-[13px] text-zinc-500 underline-offset-2 hover:text-zinc-900 hover:underline" @click="switchView('all')">
-            查看全部记录
-          </button>
-        </div>
+      </tbody>
+    </table>
+
+    <template #empty>
+      <div class="flex flex-col items-center justify-center gap-2 py-16">
+        <p class="text-sm text-zinc-400">{{ view === "failed" ? "这段时间没有失败任务" : "没有符合条件的任务" }}</p>
+        <button v-if="view === 'failed'" type="button" class="text-[13px] text-zinc-500 underline-offset-2 hover:text-zinc-900 hover:underline" @click="switchView('all')">
+          查看全部记录
+        </button>
       </div>
+    </template>
 
-      <PaginationFooter
-        v-if="data.total"
-        :page="data.page"
-        :total="data.total"
-        :page-size="pageSize"
-        :page-size-options="ADMIN_PAGE_SIZE_OPTIONS"
-        @update:page="load($event)"
-        @update:page-size="changePageSize"
-        @change="load"
-      />
-    </div>
-
-    <AppDialog
+    <template #dialogs>
+      <AppDialog
       :open="!!detail"
       title="任务详情"
       max-width-class="max-w-2xl"
@@ -438,5 +404,6 @@ watch(
         </div>
       </template>
     </AppDialog>
-  </div>
+    </template>
+  </AdminListCard>
 </template>

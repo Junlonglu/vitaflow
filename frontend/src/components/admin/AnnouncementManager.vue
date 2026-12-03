@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { errorMessage } from "@/utils/errorText"
-import { onMounted, ref, watch } from "vue"
+import { ref } from "vue"
 import { Edit3, Eye, Megaphone, Plus, Trash2 } from "lucide-vue-next"
 import AppDialog from "@/components/ui/dialog/AppDialog.vue"
 import Button from "@/components/ui/button/Button.vue"
@@ -11,17 +11,15 @@ import AnnouncementModal from "@/components/announcement/AnnouncementModal.vue"
 import {
   createAdminAnnouncementApi, deleteAdminAnnouncementApi, getAdminAnnouncementsApi,
   updateAdminAnnouncementApi, updateAdminAnnouncementStatusApi,
-  type AdminAnnouncement, type PageData,
+  type AdminAnnouncement,
 } from "@/api/admin"
-import { ADMIN_PAGE_SIZE_DEFAULT } from "@/utils/adminFormat"
+import { useAdminPagedList } from "@/composables/useAdminPagedList"
+import { formatDate } from "@/utils/adminFormat"
 import { showGlobalToast } from "@/utils/toast"
 
 const props = defineProps<{ refreshToken?: number }>()
 
-const data = ref<PageData<AdminAnnouncement>>({ items: [], total: 0, page: 1, page_size: ADMIN_PAGE_SIZE_DEFAULT })
-const loading = ref(false)
 const saving = ref(false)
-const error = ref("")
 const modalError = ref("")
 const showConfirm = ref(false)
 const confirmTarget = ref<AdminAnnouncement | null>(null)
@@ -44,21 +42,12 @@ const formStatusOptions = [
   { label: '立即发布', value: 'published' },
 ]
 
-function formatDate(value?: string) {
-  return value ? new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "—"
-}
-
-async function load(page = 1) {
-  loading.value = true
-  error.value = ""
-  try {
-    data.value = await getAdminAnnouncementsApi({ page, page_size: ADMIN_PAGE_SIZE_DEFAULT, keyword: keyword.value, status: status.value || undefined })
-  } catch (err: unknown) {
-    error.value = errorMessage(err, "公告加载失败")
-  } finally {
-    loading.value = false
-  }
-}
+const { data, loading, error, load } = useAdminPagedList<AdminAnnouncement>({
+  fetchPage: (page, page_size) =>
+    getAdminAnnouncementsApi({ page, page_size, keyword: keyword.value, status: status.value || undefined }),
+  errorFallback: "公告加载失败",
+  refreshToken: () => props.refreshToken,
+})
 
 function openCreate() {
   editingId.value = null
@@ -155,15 +144,6 @@ function openFormPreview() {
   }
   previewOpen.value = true
 }
-
-onMounted(() => load())
-
-watch(
-  () => props.refreshToken,
-  (value, prev) => {
-    if (value !== undefined && value !== prev) load(data.value.page || 1)
-  },
-)
 </script>
 
 <template>

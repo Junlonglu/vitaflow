@@ -78,7 +78,7 @@ backend 逐行读（ai_service_client.py ai_service_chat_events）── 逐行 
 | ③ | result 事件到达 | `ai_chat_messages`（助手消息 + optimized_resume_data，action_status=pending） |
 | ④ | 工具回调期间 | **只读不写**（校验即返回，落库统一推迟到 result） |
 | ⑤ | 用户确认/拒绝 | apply：`resumes` 表 + `ResumeVersion` 备份 + 消息状态 applied（同一事务） |
-| ⑥ | 异步计费 | `/ai/service/usage`（ai.py）→ `ai_tasks` + `flow_point_transactions` |
+| ⑥ | 异步计费 | `/ai/service/usage`（`api/ai/service_callbacks.py`）→ `ai_tasks` + `flow_point_transactions` |
 
 ## 5. toolState 确定性 echo（防模型篡改）
 
@@ -171,17 +171,16 @@ resolve_chat_change
 - **revision 冲突**：`persist_resume_data` 的 `WHERE id=? AND revision=?` 打不中即回滚并返回 409（带 `latest_revision`），前端提示「载入最新版 / 保留我的版本」，不会静默覆盖。
 - 确认请求**不带简历正文**（用户微调过时才带 `merged_resume_data`），写入内容永远来自服务端校验过的快照。
 
-## 9. 校验辅助函数速查（均在 `backend/app/services/ai_chat_service.py`）
+## 9. 校验辅助函数速查（`services/ai_chat/changes.py` 与 `services/ai_chat_service.py`）
 
 | 函数 | 职责 |
 |---|---|
-| `validate_propose_change` | 工具端点入口：白名单 → 合并 → 空变化 → 数字守卫 → suggestions |
+| `validate_propose_change` | 工具端点入口（`services/ai_chat/changes.py`）：白名单 → 合并 → 空变化 → 数字守卫 → suggestions |
 | `merge_section_update` | 提案→完整快照（id-bounded；由工具端点与单元测试调用） |
-| `_merge_confirmed_resume_data` | 提案→完整快照（basics 路径，字段级保守合并，防丢 avatar 等配置） |
 | `_unwrap_resume_data` | 剥掉模型可能包的外壳（resume_data/data/result/…） |
 | `_numeric_claims` | 从简历 JSON 抽取全部数字 token（含变体归一化） |
 | `_unverified_numeric_claims` | 方案数字 − 证据数字（集合差），非空即幻觉 |
 | `_actual_change_suggestions` | 新旧 diff → 人读变更摘要（存 suggestions，三处消费：工具转述/确认卡片/下轮上下文） |
-| `build_ai_service_context` | 简历全文 + `schema_compact()` 字段清单 + history + pending 摘要 |
-| `resolve_chat_change` | 确认 / 拒绝的唯一入口（抢占 → 落库 → 释放） |
+| `build_ai_service_context` | 简历全文 + `schema_compact()` 字段清单 + history + pending 摘要（`services/ai_chat_service.py`） |
+| `resolve_chat_change` | 确认 / 拒绝的唯一入口（抢占 → 同一事务落库与置终态） |
 | `_persist_resume_change` | 备份快照 + 条件写入，返回写入后的简历 JSON |

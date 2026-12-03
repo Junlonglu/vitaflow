@@ -166,7 +166,7 @@ P0 落地之前，一次对话回合分散在三处（下面四条缺口里的 2
 | 接入点 | `ai-service/src/agent.ts` | `AgentInput.trace` 可选注入；`runChat` 在 `tool_execution_start/end` 与三条收尾路径（模型不可用、fallback、正常结束）上报 |
 | 版本与元信息 | `ai-service/src/server.ts` | rules / schema / skill 三段 hash + 模型 + 上下文体积 + turn_id/session_id |
 | 上报 | `ai-service/src/trace.ts` `reportTrace()` | 回合末尾整包 POST `/api/ai/service/trace`，带一次廉价重试（对比计费的三次退避） |
-| 落库 | `backend/app/models/ai_trace.py` + `alembic/versions/0040_agent_traces.py` | 一行一回合；`events` JSON、`prompt_versions` JSON、`event_count`/`model`/`outcome` 冗余列供看板 GROUP BY |
+| 落库 | `backend/app/models/ai_trace.py` + `alembic/versions/0052_admin_audit_logs.py` | 一行一回合；`events` JSON、`prompt_versions` JSON、`event_count`/`model`/`outcome` 冗余列供看板 GROUP BY |
 | 端点 | `backend/app/api/ai/service_callbacks.py` `POST /service/trace` | service token 鉴权；按 `trace_id` 幂等覆盖；events 上限 200 |
 | 关联键 | `backend/app/services/ai_chat_service.py` | 转发时带上 `turn_id`（被回复的用户消息 id）/`session_id`/`trigger` |
 | 导出 | `backend/scripts/export_traces.py` | 表行摊平成事件流 JSONL，stdout 干净可管道 |

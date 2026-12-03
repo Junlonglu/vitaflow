@@ -65,14 +65,14 @@ vitaflow/
 ├── docker-compose.yml
 ├── backend/               # FastAPI（app/ 为业务代码，tests/ 与 alembic/ 各自独立）
 │   ├── app/
-│   │   ├── api/           # 12 个路由模块（含 admin/、ai/ 两个聚合子包），只做参数解析与编排
+│   │   ├── api/           # 12 个路由模块（另含 admin/、ai/ 两个聚合子包），只做参数解析与编排
 │   │   ├── services/      # 33 个业务服务（含 storage/、ai_chat/ 子包）
 │   │   ├── models/        # 12 个 SQLAlchemy 模块
 │   │   ├── schemas/       # 8 个 Pydantic 模块
 │   │   ├── core/          # config / security / response / exceptions / database / contracts（跨层上限）/ startup_checks（启动自检）/ resume_schema（简历 JSON 契约）
 │   │   ├── templates/resume/  # 12 套 Jinja2 简历模板
 │   │   └── main.py
-│   ├── alembic/versions/  # 1 个迁移（head 0001_baseline）
+│   ├── alembic/versions/  # 2 个迁移（head 0053_reconcile_baseline_drift）
 │   └── tests/             # 按域分文件，`pytest -q` 跑全量（覆盖也含文档一致性，见 test_doc_consistency.py）
 ├── frontend/              # Vue 3（src/ 为源码，dist/ 为构建产物）
 │   └── src/{views,components,stores,api,router,types,utils}/
@@ -120,7 +120,7 @@ vitaflow/
 **导出 `exports.py`**
 `POST /resumes/{id}/export/pdf`、`POST /resumes/{id}/export/json`（结构化快照，流式返回不落盘）、`POST /resumes/{id}/export/word`（已下线，返回 410）
 
-**AI `ai.py`（最核心的路由模块）**
+**AI `api/ai/`（最核心的路由子包）**
 - 能力与记录：`GET /ai/capability`、`GET /ai/records`、`GET /ai/histories`
 - 积分：`GET /ai/flow-points`、`GET /ai/flow-points/transactions`、`POST /ai/flow-points/redeem`
 - 流式：`POST /ai/generate-resume/stream`（按目标岗位生成整份简历）、`POST /ai/resume-chat/{resume_id}/messages/stream`、`POST /ai/resume-chat/{resume_id}/messages/{message_id}/regenerate/stream`
@@ -575,7 +575,7 @@ docker compose --profile full up -d --build
 
 | 项 | 位置 | 说明 |
 |---|---|---|
-| 大文件持续收敛 | `ResumeEditor.vue` | `Admin.vue` 已面板化，`api/admin/` 与 `api/ai/` 已按域拆包，`ai_chat_service.py` 已拆分 `services/ai_chat/` 子包，`ResumeEditor.vue` 已拆出样式/模板抽屉、头部 `ResumeEditorHeader.vue`、布局 `useEditorPanelLayout.ts` 与自动保存 `useResumeAutoSave.ts`，剩余编排逻辑后续按需继续下沉 |
+| 大文件持续收敛 | `ResumeEditor.vue`、`ai_chat_service.py` | `Admin.vue` 已面板化，`api/admin/` 与 `api/ai/` 已按域拆包，`ai_chat_service.py` 已拆出 `services/ai_chat/` 子包（主入口仍较长，后续继续按需拆分上下文/摘要压缩），`ResumeEditor.vue` 已拆出样式/模板抽屉、头部 `ResumeEditorHeader.vue`、布局 `useEditorPanelLayout.ts` 与自动保存 `useResumeAutoSave.ts` |
 | thinking 逐 token 穿两跳 | `agent.ts` → NDJSON → FastAPI → 浏览器 | 每次 1–3 字符，一次响应上百条，每条都要一次 `JSON.parse` + `res.write` + 前端状态更新。建议 Node 侧 80–120ms 节流合并；同时 `res.write` 未处理背压（未监听 `drain`） |
 | 工具回调往返 | 每个工具一次跨进程 HTTP | 一轮可能 3 次往返。优化方向：上下文里预置 section 只读快照，减少跨进程往返 |
 | 计费收尾仍阻塞 | `server.ts` 在 `res.end()` 后 `await reportUsage` | 注释写 fire-and-forget，实际占住请求收尾；FastAPI 慢时会拖长 Node 连接生命周期 |

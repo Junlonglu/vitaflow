@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from typing import Any
 
 from app.models.ai_chat import AiChatMessage
@@ -18,7 +17,6 @@ ACTION_APPLIED = "applied"
 ACTION_REJECTED = "rejected"
 ACTION_SUPERSEDED = "superseded"
 ACTION_STALE = "stale"
-ACTION_TERMINAL = frozenset({ACTION_NONE, ACTION_APPLIED, ACTION_REJECTED, ACTION_SUPERSEDED, ACTION_STALE})
 
 SECTION_LABELS = {
     "basics": "基本信息",
@@ -93,8 +91,3 @@ def _message_out(message: AiChatMessage) -> AiChatMessageOut:
             "create_time": message.create_time,
         }
     )
-
-
-def _clip_text(value: Any, limit: int = 600) -> str:
-    text = re.sub(r"\s+", " ", str(value or "")).strip()
-    return text if len(text) <= limit else text[:limit] + "..."

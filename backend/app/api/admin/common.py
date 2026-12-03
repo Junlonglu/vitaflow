@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 import re
 from urllib.parse import quote
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 from app.core.exceptions import AppException
 from app.core.sql_utils import escape_like, parse_positive_int64
@@ -15,11 +15,18 @@ _SAFE_CATALOG_KEY_RE = re.compile(r"^[A-Za-z0-9._:@-]{1,120}$")
 
 
 def safe_catalog_segment(value: str, label: str = "参数") -> str:
-    """校验并 URL 编码代理给 ai-service 的路径段，防止路径穿越或参数注入。"""
-    cleaned = (value or "").strip()
-    if not cleaned or ".." in cleaned or "/" in cleaned or "\\" in cleaned or not _SAFE_CATALOG_KEY_RE.fullmatch(cleaned):
+    """校验并 URL 编码代理给 ai-service 的路径段，拒绝首尾空白与路径穿越字符。"""
+    if (
+        not isinstance(value, str)
+        or not value
+        or value != value.strip()
+        or ".." in value
+        or "/" in value
+        or "\\" in value
+        or not _SAFE_CATALOG_KEY_RE.fullmatch(value)
+    ):
         raise AppException(f"非法的{label}", 400)
-    return quote(cleaned, safe="")
+    return quote(value, safe="")
 
 
 OTHER_MODEL_FILTER_VALUE = "__other__"

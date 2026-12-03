@@ -65,10 +65,16 @@ class TurnTicket:
         挂在它上面；当 ``require_turn_id=True`` 且票据绑定了 ``turn_id`` 时，
         请求必须携带一致的 ``turn_id``，防止去掉 ``turn_id`` 绕过幂等防重放。
         """
-        if user_id is not None and int(user_id) != self.user_id:
+        if user_id is None or isinstance(user_id, bool):
+            return "请求缺少有效的 user_id"
+        if int(user_id) != self.user_id:
             return f"票据属于用户 {self.user_id}，请求声称是 {user_id}"
+        if isinstance(resume_id, bool):
+            return "请求携带非法的 resume_id"
         if resume_id is not None and self.resume_id is not None and int(resume_id) != self.resume_id:
             return f"票据绑定的简历是 {self.resume_id}，请求声称是 {resume_id}"
+        if isinstance(turn_id, bool):
+            return "请求携带非法的 turn_id"
         if self.turn_id is not None:
             if require_turn_id and turn_id is None:
                 return f"票据绑定了回合 {self.turn_id}，但请求缺少 turn_id"

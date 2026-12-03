@@ -130,6 +130,15 @@ class CatalogRemoteModelsProbe(BaseModel):
     provider_key: str = Field(default="", max_length=120)
 
 
+class CatalogGroupUpdate(BaseModel):
+    strategy: str = Field(min_length=1, max_length=40)
+    members: list[str] = Field(min_length=1)
+
+
+class CatalogGroupCreate(CatalogGroupUpdate):
+    id: str = Field(min_length=1, max_length=120)
+
+
 class ModelPricingWriteItem(BaseModel):
     ref: str = Field(min_length=1, max_length=200)
     name: Optional[str] = Field(default=None, max_length=200)
@@ -155,13 +164,14 @@ def _opt_point_amount(value: Decimal | None):
 
 
 def ai_config_data(item: AiModelConfig) -> dict:
+    raw_sort = getattr(item, "sort_order", None)
     return {
         "id": item.id,
         "name": item.name,
         "model_ref": getattr(item, "model_ref", None) or None,
         "context_messages": item.context_messages,
         "is_chat_selectable": bool(getattr(item, "is_chat_selectable", True)),
-        "sort_order": int(getattr(item, "sort_order", 100) or 100),
+        "sort_order": int(raw_sort) if raw_sort is not None else 100,
         "chat_points_per_call": _opt_point_number(item.chat_points_per_call),
         "chat_points_per_million_input_tokens": _opt_point_number(item.chat_points_per_million_input_tokens),
         "chat_points_per_million_output_tokens": _opt_point_number(item.chat_points_per_million_output_tokens),
@@ -182,7 +192,10 @@ def _config_audit_state(source: AiModelConfig | dict) -> dict:
 
 
 def _policy_payload(item: AiModelConfig, payload: AiConfigWrite) -> None:
-    item.name = payload.name.strip()
+    cleaned_name = payload.name.strip()
+    if not cleaned_name:
+        raise AppException("模型名称不能为空", 400)
+    item.name = cleaned_name
     item.model_ref = (payload.model_ref or "").strip() or None
     item.context_messages = payload.context_messages
     item.is_chat_selectable = payload.is_chat_selectable
@@ -238,7 +251,8 @@ def create_ai_config(
     if not ok:
         raise AppException(message, 400)
     if payload.is_active:
-        db.query(AiModelConfig).update({AiModelConfig.is_active: False})
+        for row in db.scalars(select(AiModelConfig).with_for_update()):
+            row.is_active = False
     item = AiModelConfig()
     _policy_payload(item, payload)
     db.add(item)
@@ -275,7 +289,8 @@ def update_ai_config(
         raise AppException(message, 400)
     before_state = _config_audit_state(item)
     if payload.is_active:
-        db.query(AiModelConfig).filter(AiModelConfig.id != item.id).update({AiModelConfig.is_active: False})
+        for row in db.scalars(select(AiModelConfig).where(AiModelConfig.id != item.id).with_for_update()):
+            row.is_active = False
     _policy_payload(item, payload)
     db.add(item)
     try:
@@ -314,7 +329,7 @@ def delete_ai_config(
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        raise AppException("模型定价并发保存冲突，请刷新后重试", 409) from exc
+        raise AppException("模型配置删除冲突，请刷新后重试", 409) from exc
     record_admin_audit(
         db, admin, "ai_config.delete", "ai_config",
         target_id=config_id,
@@ -342,7 +357,7 @@ def _config_brief(item: AiModelConfig | None) -> Optional[dict]:
         "is_chat_selectable": bool(item.is_chat_selectable),
         "is_active": bool(item.is_active),
         "context_messages": int(item.context_messages or 12),
-        "sort_order": int(item.sort_order or 100),
+        "sort_order": int(item.sort_order) if item.sort_order is not None else 100,
     }
 
 
@@ -479,6 +494,8 @@ def save_model_pricing(
     """整表覆盖：表里有什么就是什么，没出现的目录模型视为未上架（删掉定价行）。"""
     items = payload.items
     refs = [item.ref.strip() for item in items]
+    if any(not ref for ref in refs):
+        raise AppException("模型引用不能为空", 400)
     if len(refs) != len(set(refs)):
         raise AppException("同一个模型出现了两行定价，请刷新后重试", 400)
     defaults = [item for item in items if item.is_active]
@@ -491,7 +508,7 @@ def save_model_pricing(
         if any(provider.get("models") for provider in catalog.get("providers") or []):
             raise AppException("至少要上架一个模型，否则对话没有可用的默认模型", 400)
 
-    all_configs = list(db.scalars(select(AiModelConfig)))
+    all_configs = list(db.scalars(select(AiModelConfig).with_for_update()))
     existing = {str(item.model_ref).strip(): item for item in all_configs if (item.model_ref or "").strip()}
     unbound = [item for item in all_configs if not (item.model_ref or "").strip()]
     keep = set(refs)
@@ -620,13 +637,16 @@ def _catalog_mutate(
     cleanup_refs: list[str] | None = None,
 ):
     result = success(call_catalog(method, path) if body is None else call_catalog(method, path, body))
-    if cleanup_refs:
-        _cleanup_inactive_configs(db, cleanup_refs)
-    record_admin_audit(
-        db, admin, action, "ai_catalog",
-        target_id=target_id, summary=summary, before=before, after=after, commit=True,
-    )
-    invalidate_catalog_capabilities_cache()
+    # 远端目录变更一旦成功即失效本地能力缓存，避免后续 DB 清理或审计落库失败留下过期缓存。
+    try:
+        if cleanup_refs:
+            _cleanup_inactive_configs(db, cleanup_refs)
+        record_admin_audit(
+            db, admin, action, "ai_catalog",
+            target_id=target_id, summary=summary, before=before, after=after, commit=True,
+        )
+    finally:
+        invalidate_catalog_capabilities_cache()
     return result
 
 
@@ -646,14 +666,27 @@ def get_catalog_remote_models(provider_key: str):
 
 
 @router.post("/ai-catalog/remote-models")
-def post_catalog_remote_models(payload: CatalogRemoteModelsProbe):
-    return success(
-        call_catalog(
-            "POST",
-            "/v1/catalog/remote-models",
-            {"base_url": payload.base_url.strip(), "api_key": payload.api_key.strip(), "provider_key": payload.provider_key.strip()},
-        )
+def post_catalog_remote_models(
+    payload: CatalogRemoteModelsProbe,
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    base_url = payload.base_url.strip()
+    provider_key = payload.provider_key.strip()
+    data = call_catalog(
+        "POST",
+        "/v1/catalog/remote-models",
+        {"base_url": base_url, "api_key": payload.api_key.strip(), "provider_key": provider_key},
     )
+    if base_url:
+        record_admin_audit(
+            db, admin, "ai_catalog.remote_models_probe", "ai_catalog",
+            target_id=provider_key or None,
+            summary=f"探测远程模型列表（{base_url[:120]}）",
+            after={"provider_key": provider_key, "base_url": base_url, "api_key_supplied": bool(payload.api_key.strip())},
+            commit=True,
+        )
+    return success(data)
 
 
 @router.post("/ai-catalog/providers/{provider_key}/probe")
@@ -708,34 +741,36 @@ def import_catalog_models(
 
 @router.post("/ai-catalog/groups")
 def create_catalog_group(
-    payload: dict,
+    payload: CatalogGroupCreate,
     db: Session = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
-    group_id = str(payload.get("id") or "").strip()
+    group_id = payload.id.strip()
+    body = {"id": group_id, "strategy": payload.strategy.strip(), "members": [m.strip() for m in payload.members]}
     return _catalog_mutate(
-        db, admin, "POST", "/v1/catalog/groups", payload,
+        db, admin, "POST", "/v1/catalog/groups", body,
         action="ai_catalog.group_create",
         target_id=f"group/{group_id}" if group_id else None,
         summary=f"创建路由组 {group_id}" if group_id else "创建路由组",
-        after={"id": group_id, "strategy": payload.get("strategy"), "members": payload.get("members")},
+        after=body,
     )
 
 
 @router.put("/ai-catalog/groups/{group_id}")
 def update_catalog_group(
     group_id: str,
-    payload: dict,
+    payload: CatalogGroupUpdate,
     db: Session = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
     safe_id = safe_catalog_segment(group_id, "路由组标识")
+    body = {"strategy": payload.strategy.strip(), "members": [m.strip() for m in payload.members]}
     return _catalog_mutate(
-        db, admin, "PUT", f"/v1/catalog/groups/{safe_id}", payload,
+        db, admin, "PUT", f"/v1/catalog/groups/{safe_id}", body,
         action="ai_catalog.group_update",
         target_id=f"group/{group_id}",
         summary=f"更新路由组 {group_id}",
-        after={"id": group_id, "strategy": payload.get("strategy"), "members": payload.get("members")},
+        after={"id": group_id, **body},
     )
 
 

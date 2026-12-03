@@ -70,30 +70,6 @@ SECTION_ITEM_ALLOWED_FIELDS: dict[str, frozenset[str] | None] = {
 }
 
 
-def _merge_confirmed_resume_data(
-    current_data: dict[str, Any] | None,
-    optimized_data: dict[str, Any],
-    replace_sections: set[str] | None = None,
-) -> dict[str, Any]:
-    """Apply the proposed content without dropping omitted resume configuration."""
-    current = deepcopy(current_data or {})
-    optimized = _unwrap_resume_data(optimized_data)
-    merged = {**current, **optimized}
-    replace_sections = replace_sections or set()
-
-    for key in ("basics", "layout"):
-        current_section = current.get(key)
-        optimized_section = optimized.get(key)
-        if (
-            key not in replace_sections
-            and isinstance(current_section, dict)
-            and isinstance(optimized_section, dict)
-        ):
-            merged[key] = {**current_section, **optimized_section}
-
-    return merged
-
-
 def _normalize_keeping_section_titles(data: dict[str, Any], payload: dict[str, Any] | None = None) -> dict[str, Any]:
     """normalize_resume_data 但保留调用方的模块标题（避免翻译提案的标题被 locale 重置）。"""
     titles_in = deepcopy((data.get("layout") or {}).get("section_titles"))
@@ -430,7 +406,7 @@ def _claim_pending_message(db: Session, message_id: int) -> bool:
     return bool(claimed.rowcount)
 
 
-def _release_claim(db: Session, message_id: int, status: str) -> None:
+def _release_claim(db: Session, message_id: int, status: str, *, commit: bool = True) -> None:
     """把 applying 落到终态（或退回 pending 允许重试）。"""
     values: dict[str, Any] = {"action_status": status, "update_time": datetime.now()}
     if status in (ACTION_APPLIED, ACTION_REJECTED):
@@ -441,7 +417,8 @@ def _release_claim(db: Session, message_id: int, status: str) -> None:
         .values(**values)
         .execution_options(synchronize_session=False)
     )
-    db.commit()
+    if commit:
+        db.commit()
 
 
 def resolve_chat_change(
@@ -512,14 +489,16 @@ def resolve_chat_change(
                     .values(action_status=ACTION_SUPERSEDED, update_time=datetime.now())
                     .execution_options(synchronize_session=False)
                 )
+                # 将 applying -> applied 与简历/片段写回合并在同一事务提交，消除半成功窗口。
+                _release_claim(db, message.id, ACTION_APPLIED, commit=False)
                 db.commit()
             elif had_fragments:
+                _release_claim(db, message.id, ACTION_APPLIED, commit=False)
                 db.commit()
             else:
                 raise AppException("这次对话没有可写入的修改", 400)
-            final_status = ACTION_APPLIED
         elif action == "reject":
-            final_status = ACTION_REJECTED
+            _release_claim(db, message.id, ACTION_REJECTED, commit=True)
         else:
             raise AppException("不支持的确认操作", 400)
     except Exception:
@@ -527,6 +506,5 @@ def resolve_chat_change(
         _release_claim(db, message.id, ACTION_PENDING)
         raise
 
-    _release_claim(db, message.id, final_status)
     db.refresh(message)
     return _message_out(message), resume_data

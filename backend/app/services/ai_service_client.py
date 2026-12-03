@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -14,6 +15,8 @@ import httpx
 from app.core.config import settings
 from app.core.service_ticket import issue_ticket
 from app.services.storage.storage_service import read_uploaded_file
+
+logger = logging.getLogger(__name__)
 
 
 # 附件 content_type 由客户端传入，转发前再按白名单收敛一次。
@@ -142,9 +145,13 @@ async def ai_service_chat_events(
                 if isinstance(event, dict):
                     yield event
     except httpx.HTTPError as exc:
-        yield {"type": "error", "message": f"AI 服务连接失败：{exc}"}
+        logger.warning("AI 服务对话流连接失败：%s", exc)
+        detail = f"AI 服务连接失败：{exc}" if settings.debug_enabled else "AI 服务暂时不可用，请稍后重试"
+        yield {"type": "error", "message": detail}
     except Exception as exc:
-        yield {"type": "error", "message": f"转发 AI 服务消息失败：{exc}"}
+        logger.exception("转发 AI 服务消息失败")
+        detail = f"转发 AI 服务消息失败：{exc}" if settings.debug_enabled else "AI 对话处理失败，请稍后重试"
+        yield {"type": "error", "message": detail}
     finally:
         await client.aclose()
 
@@ -193,9 +200,13 @@ async def ai_service_task_events(
                 if isinstance(event, dict):
                     yield event
     except httpx.HTTPError as exc:
-        yield {"type": "error", "message": f"AI 服务连接失败：{exc}"}
+        logger.warning("AI 服务任务流连接失败：%s", exc)
+        detail = f"AI 服务连接失败：{exc}" if settings.debug_enabled else "AI 服务暂时不可用，请稍后重试"
+        yield {"type": "error", "message": detail}
     except Exception as exc:
-        yield {"type": "error", "message": f"调用 AI 服务任务失败：{exc}"}
+        logger.exception("调用 AI 服务任务失败")
+        detail = f"调用 AI 服务任务失败：{exc}" if settings.debug_enabled else "AI 处理失败，请稍后重试"
+        yield {"type": "error", "message": detail}
     finally:
         await client.aclose()
 

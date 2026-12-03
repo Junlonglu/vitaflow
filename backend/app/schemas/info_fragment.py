@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt
 
 
 class InfoFragmentIn(BaseModel):
@@ -69,6 +69,6 @@ class InfoFragmentProposalIn(BaseModel):
 
 
 class ServiceProposeFragmentsRequest(BaseModel):
-    user_id: int
-    resume_id: Optional[int] = None
+    user_id: StrictInt
+    resume_id: Optional[StrictInt] = None
     fragments: list[InfoFragmentProposalIn] = Field(default_factory=list)

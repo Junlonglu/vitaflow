@@ -7,9 +7,9 @@ from fastapi import APIRouter, Depends, Request
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.ai.common import (
+from app.api.ai.common import _pkg_attr
+from app.api.ai.service_auth import (
     AI_CHAT_FEATURES,
-    _pkg_attr,
     _verify_service_ticket,
     guard_turn_scope,
     require_turn_ticket,
@@ -60,10 +60,12 @@ router = APIRouter()
 @router.post("/service/tool/update-resume")
 def service_update_resume(
     payload: UpdateResumeRequest,
+    request: Request,
     db: Session = Depends(get_db),
-    _: TurnTicket = Depends(require_turn_ticket),
+    ticket: TurnTicket = Depends(require_turn_ticket),
 ):
     """Agent 的唯一写入端点：信息库导入 + 模块改动，一次合并、一次校验。"""
+    guard_turn_scope(ticket, user_id=payload.user_id, resume_id=payload.resume_id, request=request)
     get_resume_fn = _pkg_attr("get_resume", get_resume)
     import_fragments_fn = _pkg_attr("import_info_fragments", import_info_fragments)
     list_messages_fn = _pkg_attr("list_chat_messages", list_chat_messages)
@@ -124,9 +126,11 @@ def service_update_resume(
 @router.post("/service/tool/search-evidence")
 def service_search_evidence(
     payload: SearchEvidenceRequest,
-    _: TurnTicket = Depends(require_turn_ticket),
+    request: Request,
+    ticket: TurnTicket = Depends(require_turn_ticket),
 ):
     """记录 web_search 结果作为本轮数值防幻觉守卫的外部证据（仅内存 TTL）。"""
+    guard_turn_scope(ticket, user_id=payload.user_id, resume_id=payload.resume_id, request=request)
     stored = store_search_evidence(
         payload.user_id,
         payload.resume_id,
@@ -155,13 +159,15 @@ def _fragment_card(row) -> dict[str, Any]:
 @router.get("/service/tool/info-fragments/search")
 def service_search_info_fragments(
     user_id: int,
+    request: Request,
     query: str = "",
     kinds: str = "",
     limit: int = 8,
     db: Session = Depends(get_db),
-    _: TurnTicket = Depends(require_turn_ticket),
+    ticket: TurnTicket = Depends(require_turn_ticket),
 ):
     """内部工具回调：检索用户的原子信息库（只读）。"""
+    guard_turn_scope(ticket, user_id=user_id, request=request)
     kind_list = [item.strip() for item in str(kinds or "").split(",") if item.strip()]
     rows = search_for_agent(db, user_id, query, kind_list, limit)
     return success({"ok": True, "items": [_fragment_card(row) for row in rows], "total": len(rows)})
@@ -170,10 +176,12 @@ def service_search_info_fragments(
 @router.post("/service/tool/info-fragments/propose")
 def service_propose_info_fragments(
     payload: ServiceProposeFragmentsRequest,
+    request: Request,
     db: Session = Depends(get_db),
-    _: TurnTicket = Depends(require_turn_ticket),
+    ticket: TurnTicket = Depends(require_turn_ticket),
 ):
     """内部工具回调：校验 Agent 从对话里整理出的信息条目。"""
+    guard_turn_scope(ticket, user_id=payload.user_id, resume_id=payload.resume_id, request=request)
     proposals = [item.model_dump() for item in payload.fragments]
     pending, issues = validate_proposals(db, payload.user_id, proposals)
     if not pending:
@@ -193,6 +201,7 @@ def _usage_entry_payload(task: AiTask) -> dict[str, Any]:
     """把已落库的任务行还原成上报响应里的一条（重放路径用）。"""
     data = task.input_data or {}
     billing_mode = data.get("billing_mode") or "platform"
+    task_billing_status = getattr(task, "billing_status", BILLING_BILLED)
     return {
         "pi_model_ref": data.get("model"),
         "mapped": bool(data.get("mapped")),
@@ -200,7 +209,7 @@ def _usage_entry_payload(task: AiTask) -> dict[str, Any]:
         "points_used": point_number(task.points_used),
         "tokens_used": int(task.tokens_used or 0),
         "requests": int(data.get("requests") or 1),
-        "billed": billing_mode == "platform",
+        "billed": billing_mode == "platform" and task_billing_status == BILLING_BILLED,
         "billing_mode": billing_mode,
         "replayed": True,
     }
@@ -247,6 +256,7 @@ def _record_failed_turn_usage(
             turn_id=payload.turn_id,
         )
     except IntegrityError:
+        db.rollback()
         replayed = _replay_turn_usage(db, payload.turn_id, user.id) if payload.turn_id else None
         if replayed is None:
             raise AppException("回合计费冲突，请重试", 409) from None
@@ -316,6 +326,7 @@ def _settle_usage_slot(
             turn_slot=slot,
         )
     except IntegrityError:
+        db.rollback()
         replayed = _replay_turn_usage(db, payload.turn_id, user.id) if payload.turn_id else None
         if replayed is None:
             raise AppException("回合计费冲突，请重试", 409) from None

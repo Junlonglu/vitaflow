@@ -23,55 +23,29 @@ from app.models.user import User
 from app.schemas.ai_chat import AiChatMessageOut
 from app.services.ai.token_usage import build_token_usage
 from app.services.ai_chat.changes import (
-    SECTION_ITEM_ALLOWED_FIELDS,
-    _actual_change_suggestions,
     _claim_pending_message,
-    _merge_confirmed_resume_data,
-    _merge_list_section,
-    _normalize_keeping_section_titles,
-    _numeric_claim_variants,
-    _numeric_claims,
-    _persist_resume_change,
-    _release_claim,
-    _section_item_field_issue,
-    _section_item_id,
-    _section_update_has_content,
     _unverified_numeric_claims,
-    _unwrap_resume_data,
     merge_section_update,
     resolve_chat_change,
     tool_issue_category,
     validate_propose_change,
 )
 from app.services.ai_chat.common import (
-    ACTION_APPLIED,
     ACTION_APPLYING,
     ACTION_NONE,
     ACTION_PENDING,
-    ACTION_REJECTED,
     ACTION_STALE,
     ACTION_SUPERSEDED,
-    ACTION_TERMINAL,
-    SECTION_LABELS,
     _attachment_data,
-    _attachment_field,
-    _clip_text,
-    _is_image_attachment,
     _message_out,
     _signed_attachments,
 )
 from app.services.ai_chat.sessions import (
-    DEFAULT_CHAT_SESSION_TITLE,
     _AUTO_SESSION_TITLE_LENGTH,
     _CHAT_SEARCH_KEYWORD_LENGTH,
-    _CHAT_SEARCH_LIMIT,
-    _PLACEHOLDER_SESSION_TITLES,
-    _SESSION_PREVIEW_LENGTH,
     _auto_session_title,
     _maybe_apply_auto_title,
     _search_like_pattern,
-    _session_payloads,
-    _session_title,
     chat_session_data,
     clear_chat_messages,
     create_chat_session,
@@ -646,6 +620,10 @@ async def _stream_ai_service_reply(
         else:
             message = "AI 对话处理失败，请稍后重试"
         yield {"type": "error", "message": message}
+    finally:
+        aclose = getattr(events, "aclose", None)
+        if callable(aclose):
+            await aclose()
 
 
 async def _run_stream_with_db(
@@ -681,8 +659,13 @@ async def _prepare_turn_model(
     """解析本轮模型配置、BYOK/技能覆盖、图片能力守卫与积分预检。"""
     model_config = _resolve_turn_model_config(db, user, model_config_id)
     model_override, skills = _resolve_user_ai(db, user.id, user_model_id)
-    supports_images = bool(model_override and model_override.get("supports_image")) or capability_supports_images(
-        await get_catalog_capabilities(), model_config.model_ref if model_config else None
+    # 使用 BYOK 时多模态能力以自带模型配置为准，不能被平台默认模型的能力覆盖放行。
+    supports_images = (
+        bool(model_override.get("supports_image"))
+        if model_override
+        else capability_supports_images(
+            await get_catalog_capabilities(), model_config.model_ref if model_config else None
+        )
     )
     image_issue = _reject_turn_images(model_config, supports_images, _turn_image_attachments(attachments))
     if image_issue:
@@ -858,6 +841,9 @@ async def _regenerate_turn(
         )
     )
     session = get_or_create_chat_session(db, user.id, resume.id, user_message.session_id)
+    if session.summary_message_id is not None and int(session.summary_message_id) >= int(user_message.id):
+        session.context_summary = None
+        session.summary_message_id = None
     session.update_time = datetime.now()
     db.add(session)
     db.commit()

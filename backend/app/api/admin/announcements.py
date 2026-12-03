@@ -16,6 +16,7 @@ from app.services.admin_audit_service import record_admin_audit
 from app.services.rich_text_service import rich_text_has_text, sanitize_rich_text_html
 from app.services.announcement_cache_service import announcement_cache_service
 from app.api.admin.common import page_data, paginate_query
+from app.core.sql_utils import escape_like
 
 
 router = APIRouter(prefix="", tags=["admin"], dependencies=[Depends(get_current_admin)])
@@ -45,7 +46,8 @@ def announcements(
 ):
     filters = []
     if keyword.strip():
-        filters.append(Announcement.title.like(f"%{keyword.strip()}%"))
+        escaped = escape_like(keyword.strip())
+        filters.append(Announcement.title.like(f"%{escaped}%", escape="\\"))
     if status:
         filters.append(Announcement.status == status)
     items, total = paginate_query(

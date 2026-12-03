@@ -261,6 +261,8 @@ def clear_chat_messages(
 ) -> None:
     session = get_or_create_chat_session(db, user_id, resume_id, session_id)
     db.execute(delete(AiChatMessage).where(AiChatMessage.session_id == session.id, AiChatMessage.user_id == user_id))
+    session.context_summary = None
+    session.summary_message_id = None
     session.update_time = datetime.now()
     db.add(session)
     db.commit()

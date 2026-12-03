@@ -1,6 +1,6 @@
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StrictInt, field_validator
 
 
 class GenerateResumeRequest(BaseModel):
@@ -31,10 +31,10 @@ class UpdateResumeRequest(BaseModel):
     改动，最后统一做一次数值守卫与变更摘要。
     """
 
-    user_id: int
-    resume_id: int
+    user_id: StrictInt
+    resume_id: StrictInt
     # 本轮对话所属会话：缺省时路由里显式报错（避免英文 422 且防止跨会话读脏上下文）。
-    session_id: Optional[int] = None
+    session_id: Optional[StrictInt] = None
     updates: list[dict[str, Any]] = Field(default_factory=list)
     from_library: list[int] = Field(default_factory=list)
     # 本轮已生成的待确认快照（Node 侧 state.pendingChange 原样回传），用于同轮多次叠加。
@@ -48,8 +48,8 @@ class SearchEvidenceItem(BaseModel):
 
 
 class SearchEvidenceRequest(BaseModel):
-    user_id: int
-    resume_id: int
+    user_id: StrictInt
+    resume_id: StrictInt
     query: str
     results: list[SearchEvidenceItem] = Field(default_factory=list)
 
@@ -85,20 +85,20 @@ class ToolQualityStep(BaseModel):
 class TurnTiming(BaseModel):
     """回合耗时分解（毫秒）；辅助数据放宽校验，避免因异常值导致计费上报 422。"""
 
-    first_token_ms: float | None = None
-    tool_ms: float | None = None
-    total_ms: float | None = None
-    loader_ms: float | None = None
-    session_create_ms: float | None = None
-    provider_ttfb_ms: float | None = None
+    first_token_ms: float | None = Field(default=None, allow_inf_nan=False)
+    tool_ms: float | None = Field(default=None, allow_inf_nan=False)
+    total_ms: float | None = Field(default=None, allow_inf_nan=False)
+    loader_ms: float | None = Field(default=None, allow_inf_nan=False)
+    session_create_ms: float | None = Field(default=None, allow_inf_nan=False)
+    provider_ttfb_ms: float | None = Field(default=None, allow_inf_nan=False)
 
 
 class AiServiceUsageRequest(BaseModel):
     """ai-service 回合结束后上报的用量与质量统计；status="failed" 仅记失败不计费。"""
 
-    user_id: int
-    resume_id: int | None = None
-    turn_id: int | None = Field(default=None, ge=1)
+    user_id: StrictInt
+    resume_id: StrictInt | None = None
+    turn_id: StrictInt | None = Field(default=None, ge=1)
     feature: str | None = None
     tool_calls: int = Field(default=0, ge=0)
     status: str | None = None
@@ -118,14 +118,19 @@ class AiServiceTraceRequest(BaseModel):
     """Agent L1 轨迹上报体；events 保持 dict 结构以便扩展字段而不触发 422。"""
 
     trace_id: str = Field(min_length=8, max_length=64)
-    turn_id: int | None = None
-    session_id: int | None = None
-    user_id: int
-    resume_id: int | None = None
+    turn_id: StrictInt | None = None
+    session_id: StrictInt | None = None
+    user_id: StrictInt
+    resume_id: StrictInt | None = None
     outcome: Literal["ok", "failed"] | None = None
     model: str | None = None
     prompt_versions: dict[str, Any] = Field(default_factory=dict)
     events: list[dict[str, Any]] = Field(default_factory=list)
+
+    @field_validator("model", mode="after")
+    @classmethod
+    def _clamp_model(cls, value: str | None) -> str | None:
+        return value[:120] if value else value
 
     @field_validator("events", mode="after")
     @classmethod

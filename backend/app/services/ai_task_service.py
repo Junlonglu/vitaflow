@@ -1,24 +1,40 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.exceptions import AppException
 from app.models.ai_config import FlowPointTransaction
 from app.models.ai_task import AiTask
 from app.models.user import User
-from app.services.ai.token_usage import merge_token_usage
+from app.services.ai.token_usage import merge_token_usage, normalize_token_usage
+from app.services.ai_config_service import (
+    get_active_ai_config,
+    get_ai_config_by_id,
+    get_catalog_capabilities_sync,
+    get_default_chat_ai_config,
+)
 from app.services.flow_points_service import (
+    ACTIVE_AI_FEATURE_TYPES,
     POINT_ZERO,
     add_point_transaction,
+    consume_flow_points,
+    estimate_tokens,
     point_amount,
     point_number,
+    precheck_flow_points,
     settle_task_flow_points,
 )
+
+if TYPE_CHECKING:
+    from app.schemas.ai import AiServiceTraceRequest
 
 logger = logging.getLogger(__name__)
 
@@ -390,32 +406,179 @@ def settle_overdue_billed_tasks(db: Session, *, now: datetime | None = None, lim
     return handled
 
 
-def record_agent_trace(db: Session, payload: Any) -> int:
+def ai_feature_label(task_type: str) -> str:
+    labels = {
+        "generate_resume": "AI 简历生成",
+        "import_resume": "导入简历",
+        "ai_chat": "AI 对话",
+        "resume_score": "简历诊断",
+        "jd_optimize": "JD 优化",
+        "resume_translate": "简历翻译",
+        "section_optimize": "AI 润色",
+        "redeem": "兑换码充值",
+        "admin_adjust": "管理员调整",
+        "admin_grant_all": "全员发放",
+        "admin_grant_all_revoke": "全员发放撤回",
+        "signup_gift": "注册赠送",
+    }
+    return labels.get(task_type, task_type)
+
+
+def ai_metadata(task_type: str, payload: Any, model_name: str, model_config_id: int | None = None) -> dict[str, Any]:
+    data = payload.model_dump()
+    metadata: dict[str, Any] = {"model": model_name}
+    if model_config_id:
+        metadata["model_config_id"] = model_config_id
+    for key in ("section_type", "section_title", "target_position", "optimize_style", "current_language", "target_language"):
+        if data.get(key):
+            metadata[key] = data[key]
+    if data.get("job_description"):
+        metadata["job_description_length"] = len(data["job_description"])
+    if task_type == "generate_resume":
+        metadata["style"] = data.get("style", "")
+    metadata["request_input_tokens"] = estimate_tokens({"task_type": task_type, "payload": data, "model": model_name})
+    return metadata
+
+
+def user_visible_task_model_name(task: AiTask | None) -> str | None:
+    if not task or task.task_type != "ai_chat":
+        return None
+    input_data = task.input_data or {}
+    return str(input_data.get("model_name") or "AI 对话模型")
+
+
+def ai_task_data(task: AiTask, resume_title: str | None = None) -> dict[str, Any]:
+    input_data = dict(task.input_data or {})
+    input_data["token_usage"] = normalize_token_usage(input_data, task.tokens_used or 0)
+    input_data.pop("model", None)
+    input_data.pop("model_config_id", None)
+    input_data.pop("billing_override", None)
+    return {
+        "id": task.id,
+        "resume_id": task.resume_id,
+        "resume_title": resume_title,
+        "task_type": task.task_type,
+        "task_label": ai_feature_label(task.task_type),
+        "status": task.status,
+        "model_name": user_visible_task_model_name(task),
+        "points_used": point_number(task.points_used),
+        "tokens_used": task.tokens_used,
+        "input_data": input_data,
+        "output_data": task.output_data or {},
+        "error_message": task.error_message,
+        "create_time": task.create_time,
+        "update_time": task.update_time,
+    }
+
+
+def create_feature_task(
+    db: Session,
+    user: User,
+    task_type: str,
+    payload: Any,
+    resume_id: int | None = None,
+    *,
+    config: Any = None,
+    create_fn: Callable[..., AiTask] = create_ai_task,
+    finish_fn: Callable[..., Any] = finish_ai_task,
+) -> AiTask:
+    """校验功能/模型/积分并创建任务；非对话类任务同步预扣积分，扣减失败立即标 failed。"""
+    if task_type not in ACTIVE_AI_FEATURE_TYPES:
+        raise AppException("该 AI 功能已停用", 400)
+    if config is None:
+        is_admin = getattr(user, "role", "") == "admin"
+        requested_model_id = getattr(payload, "model_config_id", None) if task_type == "ai_chat" else None
+        config = (
+            get_ai_config_by_id(db, int(requested_model_id), require_chat_selectable=not is_admin)
+            if requested_model_id
+            else get_default_chat_ai_config(db) if task_type == "ai_chat" else get_active_ai_config(db)
+        )
+    metadata = ai_metadata(task_type, payload, config.model_ref or config.name, config.id)
+    metadata["model_name"] = config.name
+    if task_type == "ai_chat":
+        metadata["supports_multimodal"] = get_catalog_capabilities_sync().get(
+            config.model_ref or "", {}
+        ).get("multimodal")
+        metadata["billing_override"] = config.chat_billing_override()
+    request_tokens = int(metadata.get("request_input_tokens") or 0)
+    charge_on_finish = task_type == "ai_chat"
+    precheck_flow_points(
+        db,
+        user,
+        task_type,
+        input_tokens=0 if charge_on_finish else request_tokens,
+        pricing_override=metadata.get("billing_override") if charge_on_finish else None,
+    )
+    task = create_fn(
+        db,
+        user.id,
+        task_type,
+        resume_id=resume_id if resume_id is not None else getattr(payload, "resume_id", None),
+        input_data=metadata,
+        model_name=config.model_ref or config.name,
+    )
+    if not charge_on_finish:
+        try:
+            consume_flow_points(
+                db,
+                user,
+                task_type,
+                task=task,
+                tokens_used=request_tokens,
+                input_tokens=request_tokens,
+                description=f"{ai_feature_label(task_type)}调用扣减",
+            )
+        except Exception as exc:
+            # 预扣失败（如并发余额不足 402）时立即把刚建的任务标 failed，避免遗留 15 分钟孤儿 pending。
+            db.rollback()
+            refreshed = db.get(AiTask, task.id)
+            if refreshed is not None:
+                finish_fn(db, refreshed, "failed", error_message=str(exc)[:4000])
+            raise
+    return task
+
+
+def record_agent_trace(db: Session, payload: AiServiceTraceRequest) -> int:
     """按 trace_id 幂等写入 Agent L1 轨迹，跨用户覆盖直接拒绝，返回有效事件数。"""
-    from app.core.exceptions import AppException
     from app.models.ai_trace import AiAgentTrace
 
     events = [event for event in payload.events if isinstance(event, dict)]
+    model_name = payload.model[:120] if isinstance(payload.model, str) and payload.model else None
     values = {
         "turn_id": payload.turn_id,
         "session_id": payload.session_id,
         "user_id": payload.user_id,
         "resume_id": payload.resume_id,
         "outcome": payload.outcome,
-        "model": payload.model,
+        "model": model_name,
         "prompt_versions": payload.prompt_versions or None,
         "events": events,
         "event_count": len(events),
     }
-    existing = db.scalar(select(AiAgentTrace).where(AiAgentTrace.trace_id == payload.trace_id))
-    if existing:
-        existing_uid = getattr(existing, "user_id", None)
+
+    def _apply_existing(row: AiAgentTrace) -> None:
+        existing_uid = getattr(row, "user_id", None)
         if existing_uid is not None and payload.user_id is not None and int(existing_uid) != int(payload.user_id):
             raise AppException("越权：轨迹不属于当前用户", 403)
         for key, value in values.items():
-            setattr(existing, key, value)
-        db.add(existing)
-    else:
-        db.add(AiAgentTrace(trace_id=payload.trace_id, **values))
-    db.commit()
+            setattr(row, key, value)
+        db.add(row)
+
+    existing = db.scalar(select(AiAgentTrace).where(AiAgentTrace.trace_id == payload.trace_id))
+    if existing:
+        _apply_existing(existing)
+        db.commit()
+        return len(events)
+
+    db.add(AiAgentTrace(trace_id=payload.trace_id, **values))
+    try:
+        db.commit()
+    except IntegrityError:
+        # 并发重试同一 trace_id 时回滚后按幂等覆盖更新，同时复核归属。
+        db.rollback()
+        existing = db.scalar(select(AiAgentTrace).where(AiAgentTrace.trace_id == payload.trace_id))
+        if existing is None:
+            raise
+        _apply_existing(existing)
+        db.commit()
     return len(events)

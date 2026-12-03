@@ -14,7 +14,7 @@ from app.models.resume import Resume
 from app.models.user import User
 from app.services.admin_audit_service import record_admin_audit
 from app.services.flow_points_service import add_point_transaction, point_number
-from app.api.admin.common import escape_like, page_data, parse_positive_int64
+from app.api.admin.common import escape_like, page_data, paginate_query, parse_positive_int64
 
 
 router = APIRouter(prefix="", tags=["admin"], dependencies=[Depends(get_current_admin)])
@@ -53,10 +53,6 @@ def users(
         filters.append(or_(*kw_conds))
     if status:
         filters.append(User.status == status)
-    if filters:
-        query = query.where(*filters)
-        count_query = count_query.where(*filters)
-    total = db.scalar(count_query) or 0
     sort_columns = {
         "username": User.username,
         "email": User.email,
@@ -68,9 +64,15 @@ def users(
     }
     sort_column = sort_columns.get(sort_by, User.create_time)
     order_expr = sort_column.asc() if sort_order == "asc" else sort_column.desc()
-    rows = db.execute(
-        query.order_by(order_expr, User.id.desc()).offset((page - 1) * page_size).limit(page_size)
-    ).all()
+    rows, total = paginate_query(
+        db,
+        query,
+        count_query,
+        page,
+        page_size,
+        filters=filters,
+        order_by=(order_expr, User.id.desc()),
+    )
     items = [
         {
             "id": user.id,
@@ -162,19 +164,25 @@ def resumes(
     keyword: str = "",
     db: Session = Depends(get_db),
 ):
-    query = select(Resume, User.username, User.email).join(User, User.id == Resume.user_id)
-    count_query = select(func.count()).select_from(Resume).join(User, User.id == Resume.user_id)
+    filters = []
     if keyword.strip():
         pattern = f"%{escape_like(keyword.strip())}%"
-        condition = or_(
-            Resume.title.like(pattern, escape="\\"),
-            User.username.like(pattern, escape="\\"),
-            User.email.like(pattern, escape="\\"),
+        filters.append(
+            or_(
+                Resume.title.like(pattern, escape="\\"),
+                User.username.like(pattern, escape="\\"),
+                User.email.like(pattern, escape="\\"),
+            )
         )
-        query = query.where(condition)
-        count_query = count_query.where(condition)
-    total = db.scalar(count_query) or 0
-    rows = db.execute(query.order_by(Resume.update_time.desc()).offset((page - 1) * page_size).limit(page_size)).all()
+    rows, total = paginate_query(
+        db,
+        select(Resume, User.username, User.email).join(User, User.id == Resume.user_id),
+        select(func.count()).select_from(Resume).join(User, User.id == Resume.user_id),
+        page,
+        page_size,
+        filters=filters,
+        order_by=(Resume.update_time.desc(),),
+    )
     items = [
         {
             "id": resume.id,

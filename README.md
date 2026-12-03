@@ -295,7 +295,7 @@ PDF 导出记录会写入后端导出记录表，并可在管理后台查看。
 - **回填**：把同一个 `.json` 上传到 `POST /api/resumes/import-file`，后端直接建新简历，不调用大模型、不预检也不消耗积分。`template_id` 已被删除时回落 `tech`，`template_config` 过白名单收敛。
 - 管理后台的导出记录里，JSON 行的 `file_type` 为 `json`，`file_path` 为占位值 `inline:json`（没有可下载的服务端文件）。
 
-> **Word 导出已下线**：`POST /api/resumes/{id}/export/word` 返回 `410`，前端也不再提供入口。原因是 `word_export_service` 尚未映射 `template_config`（字体 / 主题色 / 页边距），导出的 docx 与预览、PDF 观感不一致。服务实现保留，恢复方式见该路由的 docstring。
+> **Word 导出已下线**：`POST /api/resumes/{id}/export/word` 返回 `410`，前端也不再提供入口，统一推荐使用 PDF / JSON 导出。
 
 ## 管理后台
 

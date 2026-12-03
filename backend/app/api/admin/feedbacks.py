@@ -15,7 +15,7 @@ from app.models.user import User
 from app.services.admin_audit_service import record_admin_audit
 from app.services.email_service import send_feedback_result_email
 from app.services.rich_text_service import sanitize_rich_text_html
-from app.api.admin.common import page_data
+from app.api.admin.common import page_data, paginate_query
 
 
 router = APIRouter(prefix="", tags=["admin"], dependencies=[Depends(get_current_admin)])
@@ -54,17 +54,15 @@ def feedbacks(
     status: Optional[str] = None,
     db: Session = Depends(get_db),
 ):
-    query = select(UserFeedback, User.username, User.email).join(User, User.id == UserFeedback.user_id)
-    count_query = select(func.count()).select_from(UserFeedback).join(User, User.id == UserFeedback.user_id)
-    if status:
-        query = query.where(UserFeedback.status == status)
-        count_query = count_query.where(UserFeedback.status == status)
-    total = db.scalar(count_query) or 0
-    rows = db.execute(
-        query.order_by(UserFeedback.create_time.desc())
-        .offset((page - 1) * page_size)
-        .limit(page_size)
-    ).all()
+    rows, total = paginate_query(
+        db,
+        select(UserFeedback, User.username, User.email).join(User, User.id == UserFeedback.user_id),
+        select(func.count()).select_from(UserFeedback).join(User, User.id == UserFeedback.user_id),
+        page,
+        page_size,
+        filters=[UserFeedback.status == status] if status else None,
+        order_by=(UserFeedback.create_time.desc(),),
+    )
     items = [
         {
             "id": item.id,

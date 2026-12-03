@@ -17,7 +17,7 @@ from app.models.ai_config import FlowPointRedeemCode, FlowPointRedeemRecord
 from app.models.user import User
 from app.services.admin_audit_service import record_admin_audit
 from app.services.flow_points_service import _normalize_redeem_code, generate_redeem_codes, import_redeem_codes, point_amount, point_number
-from app.api.admin.common import escape_like, page_data
+from app.api.admin.common import escape_like, page_data, paginate_query
 
 _REDEEM_CODE_EXPORT_LIMIT = 50_000
 
@@ -94,28 +94,25 @@ def redeem_codes(
     keyword: str = "",
     db: Session = Depends(get_db),
 ):
-    query = select(FlowPointRedeemCode)
-    count_query = select(func.count()).select_from(FlowPointRedeemCode)
+    filters = []
     if status == "used":
-        query = query.where(FlowPointRedeemCode.used_count >= FlowPointRedeemCode.total_count)
-        count_query = count_query.where(FlowPointRedeemCode.used_count >= FlowPointRedeemCode.total_count)
+        filters.append(FlowPointRedeemCode.used_count >= FlowPointRedeemCode.total_count)
     elif status:
-        query = query.where(FlowPointRedeemCode.status == status)
-        count_query = count_query.where(FlowPointRedeemCode.status == status)
+        filters.append(FlowPointRedeemCode.status == status)
     if points is not None:
-        query = query.where(FlowPointRedeemCode.points == point_amount(points))
-        count_query = count_query.where(FlowPointRedeemCode.points == point_amount(points))
+        filters.append(FlowPointRedeemCode.points == point_amount(points))
     if keyword.strip():
         like = f"%{escape_like(keyword.strip().upper())}%"
-        query = query.where(FlowPointRedeemCode.code.like(like, escape="\\"))
-        count_query = count_query.where(FlowPointRedeemCode.code.like(like, escape="\\"))
-    total = db.scalar(count_query) or 0
-    rows = list(
-        db.scalars(
-            query.order_by(FlowPointRedeemCode.create_time.desc(), FlowPointRedeemCode.id.desc())
-            .offset((page - 1) * page_size)
-            .limit(page_size)
-        )
+        filters.append(FlowPointRedeemCode.code.like(like, escape="\\"))
+    rows, total = paginate_query(
+        db,
+        select(FlowPointRedeemCode),
+        select(func.count()).select_from(FlowPointRedeemCode),
+        page,
+        page_size,
+        filters=filters,
+        order_by=(FlowPointRedeemCode.create_time.desc(), FlowPointRedeemCode.id.desc()),
+        scalars=True,
     )
     items = [redeem_code_data(item) for item in rows]
     return success(page_data(items, total, page, page_size))

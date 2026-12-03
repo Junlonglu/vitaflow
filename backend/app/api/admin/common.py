@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 import re
 from urllib.parse import quote
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 from app.core.exceptions import AppException
 from app.core.sql_utils import escape_like, parse_positive_int64
@@ -115,3 +115,26 @@ def admin_task_model_info(
 
 def page_data(items: list[dict], total: int, page: int, page_size: int) -> dict:
     return {"items": items, "total": total, "page": page, "page_size": page_size}
+
+
+def paginate_query(
+    db: Session,
+    query,
+    count_query,
+    page: int,
+    page_size: int,
+    *,
+    filters: list | None = None,
+    order_by: tuple = (),
+    scalars: bool = False,
+):
+    """后台分页列表共用查询：统一应用过滤、统计总数并切片。"""
+    if filters:
+        query = query.where(*filters)
+        count_query = count_query.where(*filters)
+    total = int(db.scalar(count_query) or 0)
+    if order_by:
+        query = query.order_by(*order_by)
+    paged = query.offset((page - 1) * page_size).limit(page_size)
+    rows = list(db.scalars(paged)) if scalars else db.execute(paged).all()
+    return rows, total

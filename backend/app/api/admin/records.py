@@ -25,6 +25,7 @@ from app.api.admin.common import (
     admin_task_model_info,
     escape_like,
     page_data,
+    paginate_query,
     parse_positive_int64,
     window_start,
 )
@@ -131,13 +132,15 @@ def ai_tasks(
     db: Session = Depends(get_db),
 ):
     conditions = _ai_task_conditions(db, status, task_type, model, window, keyword=keyword, user_id=user_id)
-    query = _ai_task_select()
-    count_query = select(func.count()).select_from(AiTask).join(User, User.id == AiTask.user_id)
-    if conditions:
-        query = query.where(*conditions)
-        count_query = count_query.where(*conditions)
-    total = db.scalar(count_query) or 0
-    rows = db.execute(query.order_by(AiTask.create_time.desc()).offset((page - 1) * page_size).limit(page_size)).all()
+    rows, total = paginate_query(
+        db,
+        _ai_task_select(),
+        select(func.count()).select_from(AiTask).join(User, User.id == AiTask.user_id),
+        page,
+        page_size,
+        filters=conditions,
+        order_by=(AiTask.create_time.desc(),),
+    )
     configs_by_id, configs_by_model = _ai_model_config_lookups(db)
     items = [
         {
@@ -281,13 +284,15 @@ def exports(
     status: Optional[str] = None,
     db: Session = Depends(get_db),
 ):
-    query = select(ExportRecord, User.username).join(User, User.id == ExportRecord.user_id)
-    count_query = select(func.count()).select_from(ExportRecord).join(User, User.id == ExportRecord.user_id)
-    if status:
-        query = query.where(ExportRecord.status == status)
-        count_query = count_query.where(ExportRecord.status == status)
-    total = db.scalar(count_query) or 0
-    rows = db.execute(query.order_by(ExportRecord.create_time.desc()).offset((page - 1) * page_size).limit(page_size)).all()
+    rows, total = paginate_query(
+        db,
+        select(ExportRecord, User.username).join(User, User.id == ExportRecord.user_id),
+        select(func.count()).select_from(ExportRecord).join(User, User.id == ExportRecord.user_id),
+        page,
+        page_size,
+        filters=[ExportRecord.status == status] if status else None,
+        order_by=(ExportRecord.create_time.desc(),),
+    )
     items = [
         {
             "id": record.id,

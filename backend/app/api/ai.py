@@ -3,11 +3,10 @@ import json
 import logging
 from collections.abc import Callable
 from copy import deepcopy
-from typing import Any, Literal, Optional
+from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -22,11 +21,19 @@ from app.core.service_ticket import TicketError, TurnTicket, verify_ticket
 from app.core import service_ticket
 from app.models.ai_config import FlowPointRule, FlowPointTransaction
 from app.models.ai_task import AiTask
-from app.models.ai_trace import AiAgentTrace
 from app.models.resume import Resume
 from app.models.user import User
 from app.schemas.ai import (
+    AiServiceTraceRequest,
+    AiServiceUsageEntry,
+    AiServiceUsageRequest,
+    FlowPointRedeemRequest,
     GenerateResumeRequest,
+    SearchEvidenceItem,
+    SearchEvidenceRequest,
+    ToolQualityStep,
+    TurnTiming,
+    UpdateResumeRequest,
 )
 from app.schemas.ai_chat import (
     AiChatDecisionRequest,
@@ -72,6 +79,7 @@ from app.services.ai_task_service import (
     ai_task_usage_payload,
     create_ai_task,
     finish_ai_task,
+    record_agent_trace,
     turn_tasks,
     user_visible_task_clause,
 )
@@ -99,132 +107,11 @@ router = APIRouter(prefix="/ai", tags=["ai"])
 
 logger = logging.getLogger(__name__)
 
-
-class FlowPointRedeemRequest(BaseModel):
-    code: str
-
-
-class UpdateResumeRequest(BaseModel):
-    """统一写入请求：Agent 的 update_resume 工具只发这一种形状。
-
-    ``updates`` 与旧 propose_change 的 ``updates`` 同构（section / proposed / removed_ids），
-    ``from_library`` 是信息库条目 id。两者可以同时出现：先并入信息库内容，再按模块合并
-    改动，最后统一做一次数值守卫与变更摘要。
-    """
-
-    user_id: int
-    resume_id: int
-    # 本轮对话所属会话：历史与待确认快照必须按这个会话取。缺省时旧版会回落
-    # 「最近活跃会话」，两个标签页交叉提问就会读到别人的上下文（RF-014），
-    # 所以这里改成必填（路由里显式报错，不用 Pydantic 的英文 422）。
-    session_id: Optional[int] = None
-    updates: list[dict[str, Any]] = Field(default_factory=list)
-    from_library: list[int] = Field(default_factory=list)
-    # 本轮已生成的待确认快照（Node 侧 state.pendingChange 原样回传）。模型一轮
-    # 里调两次 update_resume 时，后一次要叠在前一次的结果上，否则第一次改动
-    # 会被「从库里的旧数据重新算一遍」静默覆盖（RF-019）。
-    base_resume_data: Optional[dict[str, Any]] = None
-
-
-class SearchEvidenceItem(BaseModel):
-    title: str = ""
-    url: str = ""
-    snippet: str = ""
-
-
-class SearchEvidenceRequest(BaseModel):
-    user_id: int
-    resume_id: int
-    query: str
-    results: list[SearchEvidenceItem] = Field(default_factory=list)
-
-
 # 对话回合的 feature 取值（与 ai-service 的 skill id 对齐，chat 为自由对话；
 # optimize / generate 是旧命令的遗产值，仅用于历史记录查询）。
 AI_CHAT_FEATURES = frozenset(
     {"polish", "translate", "optimize", "generate", "greeting", "diagnose", "match", "rewrite", "chat"}
 )
-
-
-class AiServiceUsageEntry(BaseModel):
-    provider: str
-    model: str
-    requests: int = Field(default=1, ge=1)
-    input_tokens: int = 0
-    output_tokens: int = 0
-    cache_read_tokens: int = 0
-    cache_write_tokens: int = 0
-    total_tokens: int = 0
-
-
-class ToolQualityStep(BaseModel):
-    """写入 AiTask 事实表的无内容工具质量步骤（删简历后仍保留，不含简历正文）。"""
-
-    name: str = Field(max_length=60)
-    status: Literal["end"]
-    ok: bool
-    duration_ms: int | None = Field(default=None, ge=0)
-    category: str | None = Field(default=None, max_length=30)
-    reason: str | None = None
-
-    @field_validator("reason", mode="after")
-    @classmethod
-    def _clamp_reason(cls, value: str | None) -> str | None:
-        # 辅助字段超限仅截断，不拒整份计费上报。
-        return value[:60] if value else value
-
-
-class TurnTiming(BaseModel):
-    """回合耗时分解（毫秒）；辅助数据放宽校验，避免因异常值导致计费上报 422。"""
-
-    first_token_ms: float | None = None
-    tool_ms: float | None = None
-    total_ms: float | None = None
-    loader_ms: float | None = None
-    session_create_ms: float | None = None
-    provider_ttfb_ms: float | None = None
-
-
-class AiServiceUsageRequest(BaseModel):
-    """ai-service 回合结束后上报的用量与质量统计；status="failed" 仅记失败不计费。"""
-
-    user_id: int
-    resume_id: int | None = None
-    # 被回复的用户消息 id，兼作计费幂等键，防止重试重复建任务扣点。
-    turn_id: int | None = Field(default=None, ge=1)
-    feature: str | None = None
-    tool_calls: int = Field(default=0, ge=0)
-    status: str | None = None
-    error_message: str | None = None
-    usage: list[AiServiceUsageEntry] = Field(default_factory=list)
-    tool_quality: list[ToolQualityStep] = Field(default_factory=list)
-    turn_timing: TurnTiming | None = None
-    # 路由组解析前的原始引用：成员模型未单独定价时回退到组策略结算。
-    requested_ref: str | None = None
-
-    @field_validator("tool_quality", mode="after")
-    @classmethod
-    def _cap_tool_quality(cls, value: list[ToolQualityStep]) -> list[ToolQualityStep]:
-        return value[:50]
-
-
-class AiServiceTraceRequest(BaseModel):
-    """Agent L1 轨迹上报体；events 保持 dict 结构以便扩展字段而不触发 422。"""
-
-    trace_id: str = Field(min_length=8, max_length=64)
-    turn_id: int | None = None
-    session_id: int | None = None
-    user_id: int
-    resume_id: int | None = None
-    outcome: Literal["ok", "failed"] | None = None
-    model: str | None = None
-    prompt_versions: dict[str, Any] = Field(default_factory=dict)
-    events: list[dict[str, Any]] = Field(default_factory=list)
-
-    @field_validator("events", mode="after")
-    @classmethod
-    def _cap_events(cls, value: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return value[:200]
 
 
 def require_ai_service_token(request: Request) -> None:
@@ -1334,15 +1221,7 @@ def report_agent_trace(
     request: Request,
     db: Session = Depends(get_db),
 ):
-    """Persist one agent turn's L1 trajectory (docs/ai/ai-trajectory.md, P0).
-
-    L1 只有结构：工具名、参数结构摘要、成败类别、耗时、token、分段版本 hash。
-    没有简历内容、没有用户原话，所以不设外键、不随简历删除 —— 删了简历还能
-    拿它做"改了提示词之后效果变好没有"的对比，这是这张表存在的唯一理由。
-
-    幂等：ai-service 在回合末尾整包 POST 一次并自带一次重试，重试打回来时按
-    ``trace_id`` 覆盖同一行，不产生重复轨迹。
-    """
+    """Persist one agent turn's L1 trajectory (docs/ai/ai-trajectory.md, P0)."""
     guard_turn_scope(
         _verify_service_ticket(request),
         user_id=payload.user_id,
@@ -1351,30 +1230,5 @@ def report_agent_trace(
         require_turn_id=True,
         request=request,
     )
-
-    events = [event for event in payload.events if isinstance(event, dict)]
-    values = {
-        "turn_id": payload.turn_id,
-        "session_id": payload.session_id,
-        "user_id": payload.user_id,
-        "resume_id": payload.resume_id,
-        "outcome": payload.outcome,
-        "model": payload.model,
-        "prompt_versions": payload.prompt_versions or None,
-        "events": events,
-        "event_count": len(events),
-    }
-
-    existing = db.scalar(select(AiAgentTrace).where(AiAgentTrace.trace_id == payload.trace_id))
-    if existing:
-        existing_uid = getattr(existing, "user_id", None)
-        if existing_uid is not None and payload.user_id is not None and int(existing_uid) != int(payload.user_id):
-            raise AppException("越权：轨迹不属于当前用户", 403)
-        for key, value in values.items():
-            setattr(existing, key, value)
-        db.add(existing)
-    else:
-        db.add(AiAgentTrace(trace_id=payload.trace_id, **values))
-    db.commit()
-
-    return success({"trace_id": payload.trace_id, "event_count": len(events)})
+    event_count = record_agent_trace(db, payload)
+    return success({"trace_id": payload.trace_id, "event_count": event_count})

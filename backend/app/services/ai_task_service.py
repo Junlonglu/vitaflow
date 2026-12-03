@@ -388,3 +388,34 @@ def settle_overdue_billed_tasks(db: Session, *, now: datetime | None = None, lim
         settle_task_billing(db, task)
         handled += 1
     return handled
+
+
+def record_agent_trace(db: Session, payload: Any) -> int:
+    """按 trace_id 幂等写入 Agent L1 轨迹，跨用户覆盖直接拒绝，返回有效事件数。"""
+    from app.core.exceptions import AppException
+    from app.models.ai_trace import AiAgentTrace
+
+    events = [event for event in payload.events if isinstance(event, dict)]
+    values = {
+        "turn_id": payload.turn_id,
+        "session_id": payload.session_id,
+        "user_id": payload.user_id,
+        "resume_id": payload.resume_id,
+        "outcome": payload.outcome,
+        "model": payload.model,
+        "prompt_versions": payload.prompt_versions or None,
+        "events": events,
+        "event_count": len(events),
+    }
+    existing = db.scalar(select(AiAgentTrace).where(AiAgentTrace.trace_id == payload.trace_id))
+    if existing:
+        existing_uid = getattr(existing, "user_id", None)
+        if existing_uid is not None and payload.user_id is not None and int(existing_uid) != int(payload.user_id):
+            raise AppException("越权：轨迹不属于当前用户", 403)
+        for key, value in values.items():
+            setattr(existing, key, value)
+        db.add(existing)
+    else:
+        db.add(AiAgentTrace(trace_id=payload.trace_id, **values))
+    db.commit()
+    return len(events)

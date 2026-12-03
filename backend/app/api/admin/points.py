@@ -35,6 +35,7 @@ from app.api.admin.common import (
     admin_task_model_info,
     escape_like,
     page_data,
+    paginate_query,
 )
 
 logger = logging.getLogger(__name__)
@@ -368,16 +369,15 @@ def flow_point_transactions(
         filters.append(model_filter)
     if user_id:
         filters.append(FlowPointTransaction.user_id == user_id)
-    if filters:
-        query = query.where(*filters)
-        count_query = count_query.where(*filters)
-
-    total = db.scalar(count_query) or 0
-    rows = db.execute(
-        query.order_by(FlowPointTransaction.create_time.desc())
-        .offset((page - 1) * page_size)
-        .limit(page_size)
-    ).all()
+    rows, total = paginate_query(
+        db,
+        query,
+        count_query,
+        page,
+        page_size,
+        filters=filters,
+        order_by=(FlowPointTransaction.create_time.desc(),),
+    )
     configs_by_id, configs_by_model = _ai_model_config_lookups(db)
     grant_batch_nos = {
         batch_no

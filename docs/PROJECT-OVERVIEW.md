@@ -24,7 +24,7 @@ ResumeFlow（中文名「简历流」）是一个面向求职者的**智能简�
 | 层 | 技术 |
 |---|---|
 | 前端 | Vue 3 + TypeScript + Vite + Vue Router + Pinia + Tailwind CSS；axios 拦截器统一请求；EventSource 不可用，AI 流式走 `fetch` + `ReadableStream` |
-| 后端 | FastAPI + SQLAlchemy 2.x + Alembic + Pydantic v2；MySQL 8.0 + Redis 7 + MinIO/阿里云 OSS；Jinja2 模板；Playwright(Chromium) 出 PDF（Word 导出已下线，接口回 410，`word_export_service` 仅为恢复保留） |
+| 后端 | FastAPI + SQLAlchemy 2.x + Alembic + Pydantic v2；MySQL 8.0 + Redis 7 + MinIO/阿里云 OSS；Jinja2 模板；Playwright(Chromium) 出 PDF（Word 导出已下线，接口回 410） |
 | AI 服务 | Node 22 + Express 4 + `@earendil-works/pi-coding-agent@0.83.0`（锁定版本，含 `@earendil-works/pi-ai`）；tsx 运行 TS |
 | 部署 | Docker Compose；MySQL / Redis / MinIO / ai-service 常驻，backend 与 frontend 可选容器化（`--profile full`） |
 
@@ -66,13 +66,13 @@ vitaflow/
 ├── backend/               # FastAPI（app/ 为业务代码，tests/ 与 alembic/ 各自独立）
 │   ├── app/
 │   │   ├── api/           # 13 个路由模块，只做参数解析与编排
-│   │   ├── services/      # 35 个业务服务（含 storage/ 子包）
+│   │   ├── services/      # 33 个业务服务（含 storage/ 子包）
 │   │   ├── models/        # 12 个 SQLAlchemy 模块
 │   │   ├── schemas/       # 8 个 Pydantic 模块
 │   │   ├── core/          # config / security / response / exceptions / database / contracts（跨层上限）/ startup_checks（启动自检）/ resume_schema（简历 JSON 契约）
 │   │   ├── templates/resume/  # 12 套 Jinja2 简历模板
 │   │   └── main.py
-│   ├── alembic/versions/  # 52 个迁移（head 0052_admin_audit_logs）
+│   ├── alembic/versions/  # 1 个迁移（head 0001_baseline）
 │   └── tests/             # 按域分文件，`pytest -q` 跑全量（覆盖也含文档一致性，见 test_doc_consistency.py）
 ├── frontend/              # Vue 3（src/ 为源码，dist/ 为构建产物）
 │   └── src/{views,components,stores,api,router,types,utils}/
@@ -168,7 +168,6 @@ vitaflow/
 | `flow_points_service.py` | 积分账户、扣减、发放、流水、兑换码核销 |
 | `preview_service.py` | Jinja2 渲染简历 HTML，12 套模板共用，注入 `template_config`、字体、图标 |
 | `pdf_export_service.py` | Chromium(Playwright) 渲染 PDF，带缓存指纹（URL + 模板 + 数据 hash） |
-| `word_export_service.py` | python-docx 生成 Word，需与 HTML 模板保持内容一致 |
 | `resume_import_service.py` | 上传 docx/pdf → 抽取文本 → 交给 AI 解析成结构化简历 |
 | `resume_normalization.py` / `resume_locale.py` | 简历 JSON 规范化（补默认字段、修类型）与多语言字段处理 |
 | `info_fragment_service.py` | 信息库（原子信息）：增删改查、指纹去重、从简历提取、合并导入简历、Agent 检索与提案校验 |
@@ -526,7 +525,7 @@ resume_data + template_id + template_config
         │        └─► pdf_export_service ─ Playwright Chromium → PDF（带缓存指纹，落盘）
         ├─► resume_json_export ─ json.dumps → .json（完整快照：标题/语言/模板/样式配置 + resume_data）
         │        └─► 回填：POST /resumes/import-file 上传同一个 .json → 直接建新简历，不走 AI、不扣积分
-        └─► word_export_service ─ python-docx → .docx（**已下线**，/export/word 回 410）
+        └─► POST /export/word（**已下线**，返回 410）
 ```
 
 PDF 与 JSON 是两条形态完全不同的导出：**PDF 落盘并带缓存指纹**（Chromium 渲染贵，同一份内容重复导出要复用）；**JSON 不落盘、流式返回**（纯序列化，没有渲染成本也没有复用价值，缓存只会留下垃圾文件）。因此 JSON 的 `export_records.file_path` 写占位值 `inline:json`，表示后台这条记录没有可下载文件。

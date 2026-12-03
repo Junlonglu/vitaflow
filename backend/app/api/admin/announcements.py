@@ -13,9 +13,9 @@ from app.models.announcement import Announcement
 from app.models.user import User
 from app.schemas.announcement import AnnouncementStatusUpdate, AnnouncementWrite
 from app.services.admin_audit_service import record_admin_audit
-from app.services.announcement_service import announcement_has_text, sanitize_announcement_html
+from app.services.rich_text_service import rich_text_has_text, sanitize_rich_text_html
 from app.services.announcement_cache_service import announcement_cache_service
-from app.api.admin.common import page_data
+from app.api.admin.common import page_data, paginate_query
 
 
 router = APIRouter(prefix="", tags=["admin"], dependencies=[Depends(get_current_admin)])
@@ -43,23 +43,20 @@ def announcements(
     status: Optional[str] = None,
     db: Session = Depends(get_db),
 ):
-    query = select(Announcement)
-    count_query = select(func.count()).select_from(Announcement)
     filters = []
     if keyword.strip():
         filters.append(Announcement.title.like(f"%{keyword.strip()}%"))
     if status:
         filters.append(Announcement.status == status)
-    if filters:
-        query = query.where(*filters)
-        count_query = count_query.where(*filters)
-    total = db.scalar(count_query) or 0
-    items = list(
-        db.scalars(
-            query.order_by(Announcement.create_time.desc())
-            .offset((page - 1) * page_size)
-            .limit(page_size)
-        )
+    items, total = paginate_query(
+        db,
+        select(Announcement),
+        select(func.count()).select_from(Announcement),
+        page,
+        page_size,
+        filters=filters,
+        order_by=(Announcement.create_time.desc(),),
+        scalars=True,
     )
     return success(page_data([announcement_data(item) for item in items], total, page, page_size))
 
@@ -72,8 +69,8 @@ def create_announcement(
 ):
     if not payload.title.strip():
         raise AppException("请填写公告标题", 400)
-    content = sanitize_announcement_html(payload.content)
-    if not announcement_has_text(content):
+    content = sanitize_rich_text_html(payload.content, allow_images=True)
+    if not rich_text_has_text(content):
         raise AppException("请填写公告内容", 400)
     item = Announcement(
         title=payload.title.strip(),
@@ -111,8 +108,8 @@ def update_announcement(
         raise AppException("公告不存在", 404)
     if not payload.title.strip():
         raise AppException("请填写公告标题", 400)
-    content = sanitize_announcement_html(payload.content)
-    if not announcement_has_text(content):
+    content = sanitize_rich_text_html(payload.content, allow_images=True)
+    if not rich_text_has_text(content):
         raise AppException("请填写公告内容", 400)
     before_state = {"title": item.title, "status": item.status}
     was_published = item.status == "published"

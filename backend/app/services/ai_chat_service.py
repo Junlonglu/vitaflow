@@ -942,6 +942,49 @@ async def _stream_ai_service_reply(
         yield {"type": "error", "message": message}
 
 
+async def _run_stream_with_db(
+    user: User | int,
+    resume: Resume | int,
+    db_factory: Callable[[], Session],
+    runner: Callable[[Session, User, Resume], AsyncIterator[dict[str, Any]]],
+) -> AsyncIterator[dict[str, Any]]:
+    """生产入口传原始 id，在生成器自持的会话里现查实体，避免请求级 Session 提前关闭；同时兼容单测直传对象。"""
+    db = db_factory()
+    try:
+        resolved_user = db.get(User, user) if isinstance(user, int) else user
+        resolved_resume = db.get(Resume, resume) if isinstance(resume, int) else resume
+        if resolved_user is None or resolved_resume is None:
+            yield {"type": "error", "message": "用户或简历不存在"}
+            return
+        async for event in runner(db, resolved_user, resolved_resume):
+            yield event
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+async def _prepare_turn_model(
+    db: Session,
+    user: User,
+    model_config_id: int | None,
+    user_model_id: int | None,
+    attachments: list[dict[str, Any]] | None,
+) -> tuple[Any, dict[str, Any] | None, list[dict[str, Any]], str | None]:
+    """解析本轮模型配置、BYOK/技能覆盖、图片能力守卫与积分预检。"""
+    model_config = _resolve_turn_model_config(db, user, model_config_id)
+    model_override, skills = _resolve_user_ai(db, user.id, user_model_id)
+    supports_images = bool(model_override and model_override.get("supports_image")) or capability_supports_images(
+        await get_catalog_capabilities(), model_config.model_ref if model_config else None
+    )
+    image_issue = _reject_turn_images(model_config, supports_images, _turn_image_attachments(attachments))
+    if image_issue:
+        return model_config, model_override, skills, image_issue
+    _precheck_turn_points(db, user, model_config, byok_active=bool(model_override))
+    return model_config, model_override, skills, None
+
+
 async def stream_ai_service_chat(
     user: User | int,
     resume: Resume | int,
@@ -953,28 +996,16 @@ async def stream_ai_service_chat(
     *,
     db_factory: Callable[[], Session] = SessionLocal,
 ) -> AsyncIterator[dict[str, Any]]:
-    """Stream a chat turn backed by the Node AI service.
-
-    生产入口传原始 ``user_id`` / ``resume_id``，在生成器自持的会话里现查最新实体，
-    避免请求级 ``Depends(get_db)`` 关闭后遗留 detached ORM 对象；同时兼容单测直接传
-    SimpleNamespace/ORM 对象。
-    """
-    db = db_factory()
-    try:
-        resolved_user = db.get(User, user) if isinstance(user, int) else user
-        resolved_resume = db.get(Resume, resume) if isinstance(resume, int) else resume
-        if resolved_user is None or resolved_resume is None:
-            yield {"type": "error", "message": "用户或简历不存在"}
-            return
-        async for event in _stream_chat_turn(
-            db, resolved_user, resolved_resume, content, attachments, model_config_id, session_id, user_model_id
-        ):
-            yield event
-    except Exception:
-        db.rollback()
-        raise
-    finally:
-        db.close()
+    """Stream a chat turn backed by the Node AI service."""
+    async for event in _run_stream_with_db(
+        user,
+        resume,
+        db_factory,
+        lambda db, u, r: _stream_chat_turn(
+            db, u, r, content, attachments, model_config_id, session_id, user_model_id
+        ),
+    ):
+        yield event
 
 
 async def _stream_chat_turn(
@@ -992,28 +1023,19 @@ async def _stream_chat_turn(
         yield {"type": "error", "message": "请输入要咨询的问题"}
         return
 
-    # 附件对象名来自前端，先按归属收一遍，再落库/转发给 AI 服务。
+    # 附件归属与总量预算必须在落库前校验，避免 413 留下孤儿用户消息。
     attachments = _sanitize_attachments(db, user.id, attachments)
-    # 总量预算必须在落库之前判：走 Node 的 body 上限会 413，而那时用户消息
-    # 已经写进库了，只剩一个永远等不到回复的回合。
     budget_issue = _attachment_budget_issue(db, user.id, attachments)
     if budget_issue:
         yield {"type": "error", "message": budget_issue}
         return
 
-    model_config = _resolve_turn_model_config(db, user, model_config_id)
-    # 用户自带模型（BYOK）与启用中的技能每轮解析一次：关闭或密钥失效时自动
-    # 回落到平台默认，不需要前端传任何开关。
-    model_override, skills = _resolve_user_ai(db, user.id, user_model_id)
-    image_attachments = _turn_image_attachments(attachments)
-    supports_images = bool(model_override and model_override.get("supports_image")) or capability_supports_images(
-        await get_catalog_capabilities(), model_config.model_ref if model_config else None
+    model_config, model_override, skills, image_issue = await _prepare_turn_model(
+        db, user, model_config_id, user_model_id, attachments
     )
-    image_issue = _reject_turn_images(model_config, supports_images, image_attachments)
     if image_issue:
         yield {"type": "error", "message": image_issue}
         return
-    _precheck_turn_points(db, user, model_config, byok_active=bool(model_override))
 
     session = get_or_create_chat_session(db, user.id, resume.id, session_id)
     # 首条消息给未命名会话起标题（必须在插入本条之前判定「有没有历史回合」）。
@@ -1053,30 +1075,15 @@ async def stream_ai_service_regenerate(
     db_factory: Callable[[], Session] = SessionLocal,
 ) -> AsyncIterator[dict[str, Any]]:
     """Regenerate the reply to a user message via the Node AI service (ticket 09)."""
-    db = db_factory()
-    try:
-        resolved_user = db.get(User, user) if isinstance(user, int) else user
-        resolved_resume = db.get(Resume, resume) if isinstance(resume, int) else resume
-        if resolved_user is None or resolved_resume is None:
-            yield {"type": "error", "message": "用户或简历不存在"}
-            return
-        async for event in _regenerate_turn(
-            db,
-            resolved_user,
-            resolved_resume,
-            message_id,
-            override_content,
-            override_attachments,
-            model_config_id,
-            session_id,
-            user_model_id,
-        ):
-            yield event
-    except Exception:
-        db.rollback()
-        raise
-    finally:
-        db.close()
+    async for event in _run_stream_with_db(
+        user,
+        resume,
+        db_factory,
+        lambda db, u, r: _regenerate_turn(
+            db, u, r, message_id, override_content, override_attachments, model_config_id, session_id, user_model_id
+        ),
+    ):
+        yield event
 
 
 async def _regenerate_turn(
@@ -1121,19 +1128,14 @@ async def _regenerate_turn(
             yield {"type": "error", "message": budget_issue}
             return
 
-    # 守卫与点数预检必须先于删除：余额不足、图片不被模型支持等失败不能
-    # 连带把后面的消息历史丢掉。
-    model_config = _resolve_turn_model_config(db, user, model_config_id)
-    model_override, skills = _resolve_user_ai(db, user.id, user_model_id)
+    # 守卫与点数预检必须先于删除：失败不能连带把后面的消息历史丢掉。
     effective_attachments = next_attachments if applying_overrides else (user_message.attachments or [])
-    supports_images = bool(model_override and model_override.get("supports_image")) or capability_supports_images(
-        await get_catalog_capabilities(), model_config.model_ref if model_config else None
+    model_config, model_override, skills, image_issue = await _prepare_turn_model(
+        db, user, model_config_id, user_model_id, effective_attachments
     )
-    image_issue = _reject_turn_images(model_config, supports_images, _turn_image_attachments(effective_attachments))
     if image_issue:
         yield {"type": "error", "message": image_issue}
         return
-    _precheck_turn_points(db, user, model_config, byok_active=bool(model_override))
 
     if applying_overrides:
         user_message.content = next_content or "请结合我上传的图片分析简历。"

@@ -23,7 +23,7 @@ from app.core.database import Base
 class AiAgentTrace(Base):
     __tablename__ = "ai_agent_traces"
 
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
     # 一次回合一个 uuid，同时也是 feedback 与 L2 blob 的关联键；上报重试靠它幂等。
     trace_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     # 触发本回合的用户消息 id（ai-service 侧不知道 assistant 行，只能拿到这个）。

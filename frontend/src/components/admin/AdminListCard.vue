@@ -24,7 +24,6 @@ withDefaults(
 const emit = defineEmits<{
   (e: "update:page", page: number): void
   (e: "update:pageSize", pageSize: number): void
-  (e: "change", page: number): void
 }>()
 </script>
 
@@ -53,7 +52,6 @@ const emit = defineEmits<{
         :page-size-options="pageSizeOptions"
         @update:page="emit('update:page', $event)"
         @update:page-size="emit('update:pageSize', $event)"
-        @change="emit('change', $event)"
       />
     </div>
 

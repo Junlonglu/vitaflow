@@ -33,6 +33,8 @@ export function useResumeAutoSave(options: UseResumeAutoSaveOptions) {
   const { registerFlushSave, clearFlushSave } = useWorkspaceBridge()
 
   const saveConflict = ref<SaveConflictState | null>(null)
+  const resolvingConflict = ref(false)
+  let unmounted = false
   let focusOutTimer: ReturnType<typeof setTimeout> | undefined
   let saveDebounceTimer: ReturnType<typeof setTimeout> | undefined
   let saveChain: Promise<unknown> = Promise.resolve()
@@ -69,44 +71,53 @@ export function useResumeAutoSave(options: UseResumeAutoSaveOptions) {
   }
 
   async function performSave(opts: { refreshPreview?: boolean; force?: boolean } = {}) {
-    if (!resumeStore.currentResume) return
+    const target = resumeStore.currentResume
+    if (!target || target.id !== options.resumeId.value) return
     const { refreshPreview = true, force = false } = opts
     // 冲突未解决时不自动重试：抛错而非静默成功，避免调用方误以为已落库。
     if (saveConflict.value && !force) throw new Error(CONFLICT_GUARD_MESSAGE)
-    const target = resumeStore.currentResume
     const targetId = target.id
     // 模板选择器只改 template_config，落库前把 template_id 对齐，避免两个字段各说各话。
     target.template_id = target.template_config.template_id
     const payload = buildSavePayload(target, { expectRevision: !force })
     const sentFingerprint = contentFingerprint(target)
-    editor.setSaving(true)
+    if (!unmounted) {
+      editor.saveError = false
+      editor.setSaving(true)
+    }
     try {
       await resumeStore.updateResume(payload, targetId)
-      // 有在途编辑（或已经切走简历）时不刷新预览、也不置「已保存」：预览拿的是
+      // 有在途编辑（或已经切走简历 / 组件已卸载）时不刷新预览、也不置「已保存」：预览拿的是
       // 服务端的旧快照，刷了反而倒退；saved 保持 false，既有的防抖会再存一次。
       if (
+        unmounted ||
         resumeStore.currentResume?.id !== targetId ||
         contentFingerprint(resumeStore.currentResume) !== sentFingerprint
       ) {
         return
       }
       if (refreshPreview) await options.refreshPreviewLatest()
+      if (unmounted || resumeStore.currentResume?.id !== targetId) return
       editor.setSaved(true)
     } catch (error) {
-      if (isConflictError(error)) {
-        const latest = Number((error.data as { latest_revision?: unknown } | null)?.latest_revision)
-        saveConflict.value = {
-          latestRevision: Number.isFinite(latest) ? latest : null,
-          message: error.message,
+      if (!unmounted && resumeStore.currentResume?.id === targetId) {
+        if (isConflictError(error)) {
+          const latest = Number((error.data as { latest_revision?: unknown } | null)?.latest_revision)
+          saveConflict.value = {
+            latestRevision: Number.isFinite(latest) ? latest : null,
+            message: error.message,
+          }
+          // 数据没坏，只是需要用户决定用哪一版，别把状态条打成「保存失败」。
+          editor.saveError = false
+        } else {
+          editor.saveError = true
         }
-        // 数据没坏，只是需要用户决定用哪一版，别把状态条打成「保存失败」。
-        editor.saveError = false
-        throw error
       }
-      editor.saveError = true
       throw error
     } finally {
-      editor.setSaving(false)
+      if (!unmounted && resumeStore.currentResume?.id === targetId) {
+        editor.setSaving(false)
+      }
     }
   }
 
@@ -124,40 +135,57 @@ export function useResumeAutoSave(options: UseResumeAutoSaveOptions) {
   }
 
   function cancelDebouncedSave() {
-    if (!saveDebounceTimer) return
-    clearTimeout(saveDebounceTimer)
-    saveDebounceTimer = undefined
+    if (saveDebounceTimer) {
+      clearTimeout(saveDebounceTimer)
+      saveDebounceTimer = undefined
+    }
+    if (focusOutTimer) {
+      clearTimeout(focusOutTimer)
+      focusOutTimer = undefined
+    }
   }
 
   /** 冲突出口 A：放弃本地改动，以服务端最新版为准。 */
   async function loadLatestResumeFromServer() {
-    if (!resumeStore.currentResume) return
+    if (!resumeStore.currentResume || resolvingConflict.value) return
+    resolvingConflict.value = true
+    const targetId = options.resumeId.value
     cancelDebouncedSave()
     options.cancelHistoryCommit()
     try {
-      await resumeStore.fetchResumeDetail(options.resumeId.value)
+      await saveChain.catch(() => undefined)
+      if (unmounted || options.resumeId.value !== targetId) return
+      await resumeStore.fetchResumeDetail(targetId)
+      if (unmounted || options.resumeId.value !== targetId || resumeStore.currentResume?.id !== targetId) return
       options.commitEditorHistory("载入最新版本")
       editor.setSaved(true)
       saveConflict.value = null
       if (!resumeStore.resumeData?.layout.section_order.includes(editor.currentSection)) {
         editor.setCurrentSection("basics")
       }
-      await options.refreshPreviewLatest()
       showGlobalToast("已载入最新版本", "success")
     } catch {
-      showGlobalToast("载入最新版本失败，请刷新页面重试", "error")
+      if (!unmounted && options.resumeId.value === targetId) {
+        showGlobalToast("载入最新版本失败，请刷新页面重试", "error")
+      }
+    } finally {
+      resolvingConflict.value = false
     }
   }
 
   /** 冲突出口 B：用户明确要求用本地版本覆盖远端（会写出一条新版本）。 */
   function keepLocalResume() {
-    if (!resumeStore.currentResume) return
+    if (!resumeStore.currentResume || resolvingConflict.value) return
+    resolvingConflict.value = true
     saveConflict.value = null
     editor.saveError = false
     editor.setSaved(false)
     void save({ force: true })
       .then(() => showGlobalToast("已用本地版本覆盖", "success"))
       .catch(() => showGlobalToast("保存失败，请稍后重试", "error"))
+      .finally(() => {
+        resolvingConflict.value = false
+      })
   }
 
   async function flushPendingSave() {
@@ -196,8 +224,8 @@ export function useResumeAutoSave(options: UseResumeAutoSaveOptions) {
     if (editor.saved || saveConflict.value) return
     const resume = resumeStore.currentResume
     const token = localStorage.getItem("vitaflow_token")
-    if (!resume || !token) return
-    const body = JSON.stringify(buildSavePayload(resume, { expectRevision: false }))
+    if (!resume || resume.id !== options.resumeId.value || !token) return
+    const body = JSON.stringify(buildSavePayload(resume, { expectRevision: true }))
     if (new Blob([body]).size > 60000) return
     void fetch(`${API_BASE_URL}/resumes/${resume.id}`, {
       method: "PUT",
@@ -222,10 +250,11 @@ export function useResumeAutoSave(options: UseResumeAutoSaveOptions) {
   })
 
   onBeforeUnmount(() => {
-    if (focusOutTimer) clearTimeout(focusOutTimer)
+    unmounted = true
     if (!editor.saved) void flushPendingSave().catch(() => undefined)
     clearFlushSave(flushPendingSave)
     cancelDebouncedSave()
+    editor.setSaving(false)
   })
 
   onUnmounted(() => {
@@ -236,6 +265,7 @@ export function useResumeAutoSave(options: UseResumeAutoSaveOptions) {
 
   return {
     saveConflict,
+    resolvingConflict,
     guardSaveConflict,
     save,
     debouncedSave,

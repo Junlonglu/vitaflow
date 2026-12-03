@@ -122,7 +122,7 @@ const accessKeyTitle = computed(() => {
         </p>
         <p v-else-if="planUsage.error" class="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-red-700">{{ planUsage.error }}</p>
         <div v-else class="space-y-2">
-          <div v-for="entry in planUsage.plans" :key="entry.name ?? 'plan'" class="space-y-1">
+          <div v-for="(entry, idx) in planUsage.plans" :key="entry.name ?? idx" class="space-y-1">
             <p class="text-xs font-medium text-zinc-700">
               {{ planUsage.plan }}<span v-if="entry.name && planUsage.plans.length > 1" class="text-zinc-400"> · {{ entry.name }}</span>
               <span v-if="entry.status_note" class="ml-1 rounded border border-amber-200 bg-amber-50 px-1 py-0.5 text-xs text-amber-700">{{ entry.status_note }}</span>
@@ -134,7 +134,7 @@ const accessKeyTitle = computed(() => {
                 <span class="text-zinc-400">{{ win.resets_at ? new Date(win.resets_at).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "" }}</span>
               </div>
               <div class="h-1.5 w-full overflow-hidden rounded-full bg-zinc-200">
-                <div class="h-full rounded-full" :class="win.used_percent > 90 ? 'bg-red-500' : win.used_percent > 70 ? 'bg-amber-500' : 'bg-emerald-500'" :style="`width: ${Math.min(100, win.used_percent)}%`"></div>
+                <div class="h-full rounded-full" :class="win.used_percent > 90 ? 'bg-red-500' : win.used_percent > 70 ? 'bg-amber-500' : 'bg-emerald-500'" :style="`width: ${Math.max(0, Math.min(100, win.used_percent))}%`"></div>
               </div>
             </div>
           </div>

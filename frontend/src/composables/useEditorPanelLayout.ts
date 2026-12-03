@@ -56,6 +56,7 @@ export function useEditorPanelLayout(options: UseEditorPanelLayoutOptions) {
 
   function applyCompact(compact: boolean) {
     if (compact === isMobile.value) return
+    if (compact) activeResizeCleanup?.()
     isMobile.value = compact
     onCompactChange?.(compact)
   }
@@ -66,13 +67,20 @@ export function useEditorPanelLayout(options: UseEditorPanelLayoutOptions) {
     (el, _prev, onCleanup) => {
       if (!el) return
       const update = (width: number) => {
+        // 容器尚未完成布局或暂时隐藏时宽度为 0，不能据此误切紧凑模式覆盖桌面 mainMode。
+        if (!Number.isFinite(width) || width <= 0) return
         applyCompact(width < COMPACT_WIDTH)
         if (!isMobile.value) syncWidth()
       }
-      const ro = new ResizeObserver(([entry]) => update(entry.contentRect.width))
-      ro.observe(el)
+      if (typeof ResizeObserver === "function") {
+        const ro = new ResizeObserver(([entry]) => {
+          if (!entry) return
+          update(entry.contentRect.width)
+        })
+        ro.observe(el)
+        onCleanup(() => ro.disconnect())
+      }
       update(el.clientWidth)
-      onCleanup(() => ro.disconnect())
     },
     { immediate: true, flush: "post" },
   )
@@ -125,7 +133,9 @@ export function useEditorPanelLayout(options: UseEditorPanelLayoutOptions) {
 
   onMounted(() => {
     syncWidth()
-    resizeHandler = syncWidth
+    resizeHandler = () => {
+      if (!isMobile.value) syncWidth()
+    }
     window.addEventListener("resize", resizeHandler)
   })
 

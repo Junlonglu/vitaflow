@@ -149,7 +149,8 @@ onUnmounted(() => {
       <button
         v-if="saveError"
         type="button"
-        class="flex shrink-0 items-center gap-1 md:gap-1.5 rounded-md px-1.5 py-0.5 text-xs font-medium text-red-600 transition-colors hover:bg-red-50 whitespace-nowrap"
+        :disabled="saving"
+        class="flex shrink-0 items-center gap-1 md:gap-1.5 rounded-md px-1.5 py-0.5 text-xs font-medium text-red-600 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
         title="点击重试保存"
         @click="emit('retrySave')"
       >
@@ -262,78 +263,77 @@ onUnmounted(() => {
     </div>
 
     <!-- Mobile Dropdown Menu -->
-    <Transition name="modal-fade">
-      <div v-if="isMobile && mobileMenuOpen" ref="mobileMenuRef" class="absolute top-[calc(100%_-_4px)] right-2 z-popover w-40 space-y-0.5 rounded-xl border border-zinc-200 bg-white p-1.5 shadow-wb-popup">
-        <div
-          v-if="flowPointBalance !== null"
-          class="flex items-center justify-between px-2.5 py-2 rounded-lg bg-zinc-100/70 text-zinc-700 text-xs font-medium mb-1 cursor-pointer hover:bg-zinc-200/50 transition-colors"
-          @click="runMobileAction(() => emit('goToAiRecords'))"
-        >
-          <div class="flex items-center gap-1.5">
-            <FlowPointIcon class="h-3.5 w-3.5 text-zinc-600" />
-            <span>余额</span>
-          </div>
-          <span class="font-semibold text-zinc-900">{{ flowPointBalance }}</span>
-        </div>
-        <button
-          type="button"
-          class="flex items-center w-full gap-2 px-2.5 py-2 rounded-lg text-zinc-700 hover:bg-zinc-100 transition-colors text-xs font-medium"
-          @click="runMobileAction(() => emit('openTemplate'))"
-        >
-          <LayoutTemplate class="h-3.5 w-3.5 text-zinc-500" />
-          <span>模板</span>
-        </button>
-        <button
-          type="button"
-          class="flex items-center w-full gap-2 px-2.5 py-2 rounded-lg text-zinc-700 hover:bg-zinc-100 transition-colors text-xs font-medium"
-          @click="runMobileAction(() => emit('openStyle'))"
-        >
-          <Settings class="h-4 w-4 text-zinc-500" />
-          <span>样式</span>
-        </button>
-        <button
-          type="button"
-          class="flex items-center w-full gap-2 px-2.5 py-2 rounded-lg text-zinc-700 hover:bg-zinc-100 transition-colors text-xs font-medium"
-          @click="runMobileAction(() => emit('openVersions'))"
-        >
-          <History class="h-4 w-4 text-zinc-500" />
-          <span>版本历史</span>
-        </button>
-        <button
-          type="button"
-          class="flex items-center w-full gap-2 px-2.5 py-2 rounded-lg text-zinc-700 hover:bg-zinc-100 transition-colors text-xs font-medium"
-          @click="runMobileAction(() => emit('openShare'))"
-        >
-          <Share2 class="h-4 w-4 text-zinc-500" />
-          <span>分享</span>
-        </button>
-        <button
-          type="button"
-          class="flex items-center w-full gap-2 px-2.5 py-2 rounded-lg text-red-600 hover:bg-red-50 transition-colors text-xs font-medium"
-          @click="runMobileAction(() => emit('deleteResume'))"
-        >
-          <Trash2 class="h-4 w-4 text-red-500" />
-          <span>删除当前简历</span>
-        </button>
-        <button
-          type="button"
-          class="flex items-center justify-center w-full gap-2 px-4 py-2.5 rounded-lg bg-wb-primary text-white hover:bg-wb-primary-hover transition active:scale-95 text-xs font-medium mt-2"
-          :disabled="!!exportLoading"
-          @click="runMobileAction(() => emit('export', 'pdf'))"
-        >
-          <Download class="h-4 w-4 text-zinc-400" />
-          <span>导出 PDF</span>
-        </button>
-        <button
-          type="button"
-          class="flex items-center justify-center w-full gap-2 px-4 py-2.5 rounded-lg border border-zinc-200 text-zinc-700 hover:bg-wb-hover transition active:scale-95 text-xs font-medium"
-          :disabled="!!exportLoading"
-          @click="runMobileAction(() => emit('export', 'json'))"
-        >
-          <FileJson class="h-4 w-4 text-zinc-400" />
-          <span>导出 JSON</span>
-        </button>
-      </div>
-    </Transition>
+    <div v-if="isMobile && mobileMenuOpen" ref="mobileMenuRef" class="absolute top-[calc(100%_-_4px)] right-2 z-popover w-40 space-y-0.5 rounded-xl border border-zinc-200 bg-white p-1.5 shadow-wb-popup">
+      <button
+        v-if="flowPointBalance !== null"
+        type="button"
+        class="flex w-full items-center justify-between px-2.5 py-2 rounded-lg bg-zinc-100/70 text-zinc-700 text-xs font-medium mb-1 hover:bg-zinc-200/50 transition-colors tabular-nums"
+        @click="runMobileAction(() => emit('goToAiRecords'))"
+      >
+        <span class="flex items-center gap-1.5">
+          <FlowPointIcon class="h-3.5 w-3.5 text-zinc-600" />
+          <span>余额</span>
+        </span>
+        <span class="font-semibold text-zinc-900">{{ Number(flowPointBalance).toLocaleString("zh-CN", { maximumFractionDigits: 1 }) }}</span>
+      </button>
+      <button
+        type="button"
+        class="flex items-center w-full gap-2 px-2.5 py-2 rounded-lg text-zinc-700 hover:bg-zinc-100 transition-colors text-xs font-medium"
+        @click="runMobileAction(() => emit('openTemplate'))"
+      >
+        <LayoutTemplate class="h-3.5 w-3.5 text-zinc-500" />
+        <span>模板</span>
+      </button>
+      <button
+        type="button"
+        class="flex items-center w-full gap-2 px-2.5 py-2 rounded-lg text-zinc-700 hover:bg-zinc-100 transition-colors text-xs font-medium"
+        @click="runMobileAction(() => emit('openStyle'))"
+      >
+        <Settings class="h-4 w-4 text-zinc-500" />
+        <span>样式</span>
+      </button>
+      <button
+        type="button"
+        class="flex items-center w-full gap-2 px-2.5 py-2 rounded-lg text-zinc-700 hover:bg-zinc-100 transition-colors text-xs font-medium"
+        @click="runMobileAction(() => emit('openVersions'))"
+      >
+        <History class="h-4 w-4 text-zinc-500" />
+        <span>版本历史</span>
+      </button>
+      <button
+        type="button"
+        class="flex items-center w-full gap-2 px-2.5 py-2 rounded-lg text-zinc-700 hover:bg-zinc-100 transition-colors text-xs font-medium"
+        @click="runMobileAction(() => emit('openShare'))"
+      >
+        <Share2 class="h-4 w-4 text-zinc-500" />
+        <span>分享</span>
+      </button>
+      <button
+        type="button"
+        class="flex items-center w-full gap-2 px-2.5 py-2 rounded-lg text-red-600 hover:bg-red-50 transition-colors text-xs font-medium"
+        @click="runMobileAction(() => emit('deleteResume'))"
+      >
+        <Trash2 class="h-4 w-4 text-red-500" />
+        <span>删除当前简历</span>
+      </button>
+      <button
+        type="button"
+        class="flex items-center justify-center w-full gap-2 px-4 py-2.5 rounded-lg bg-wb-primary text-white hover:bg-wb-primary-hover transition active:scale-95 text-xs font-medium mt-2"
+        :disabled="!!exportLoading"
+        @click="runMobileAction(() => emit('export', 'pdf'))"
+      >
+        <Download class="h-4 w-4 text-zinc-400" />
+        <span>导出 PDF</span>
+      </button>
+      <button
+        type="button"
+        class="flex items-center justify-center w-full gap-2 px-4 py-2.5 rounded-lg border border-zinc-200 text-zinc-700 hover:bg-wb-hover transition active:scale-95 text-xs font-medium"
+        :disabled="!!exportLoading"
+        @click="runMobileAction(() => emit('export', 'json'))"
+      >
+        <FileJson class="h-4 w-4 text-zinc-400" />
+        <span>导出 JSON</span>
+      </button>
+    </div>
   </header>
 </template>

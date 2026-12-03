@@ -18,8 +18,11 @@ const keyword = ref("")
 const templates = ref<AdminTemplate[]>([])
 const languageLabel: Record<string, string> = { "zh-CN": "简体中文", en: "英文" }
 
+let templatesLoaded = false
+
 async function ensureTemplates() {
-  if (templates.value.length) return
+  if (templatesLoaded) return
+  templatesLoaded = true
   try {
     templates.value = (await getAdminTemplatesApi({ page: 1, page_size: 100 })).items
   } catch {
@@ -52,7 +55,6 @@ const { data, loading, error, pageSize, load, changePageSize } = useAdminPagedLi
     :page-size="pageSize"
     @update:page="load($event)"
     @update:page-size="changePageSize"
-    @change="load"
   >
     <template #filters>
       <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center">

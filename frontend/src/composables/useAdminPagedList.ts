@@ -1,4 +1,4 @@
-import { onMounted, ref, watch, type Ref } from "vue"
+import { onMounted, onUnmounted, ref, watch, type Ref } from "vue"
 import type { PageData } from "@/api/admin"
 import { ADMIN_PAGE_SIZE_DEFAULT } from "@/utils/adminFormat"
 import { errorMessage } from "@/utils/errorText"
@@ -30,20 +30,22 @@ export function useAdminPagedList<T>(options: UseAdminPagedListOptions<T>): UseA
   const pageSize = ref(initialSize)
 
   let loadSeq = 0
+  let unmounted = false
 
   async function load(page = 1) {
+    if (unmounted) return
     const seq = ++loadSeq
     loading.value = true
     error.value = ""
     try {
       const res = await options.fetchPage(page, pageSize.value)
-      if (seq !== loadSeq) return
+      if (unmounted || seq !== loadSeq) return
       data.value = res
     } catch (err: unknown) {
-      if (seq !== loadSeq) return
+      if (unmounted || seq !== loadSeq) return
       error.value = errorMessage(err, options.errorFallback)
     } finally {
-      if (seq === loadSeq) loading.value = false
+      if (!unmounted && seq === loadSeq) loading.value = false
     }
   }
 
@@ -54,8 +56,17 @@ export function useAdminPagedList<T>(options: UseAdminPagedListOptions<T>): UseA
 
   if (options.autoLoad !== false) {
     onMounted(async () => {
-      if (options.beforeFirstLoad) await options.beforeFirstLoad()
-      load()
+      if (options.beforeFirstLoad) {
+        loading.value = true
+        try {
+          await options.beforeFirstLoad()
+        } catch {
+          // 筛选选项预拉取失败不阻塞主列表加载
+        }
+      }
+      if (unmounted) return
+      // 若预拉取期间用户已触发筛选/刷新（loadSeq > 0），避免用默认第 1 页覆盖。
+      if (loadSeq === 0) void load()
     })
   }
 
@@ -64,6 +75,11 @@ export function useAdminPagedList<T>(options: UseAdminPagedListOptions<T>): UseA
       if (value !== undefined && value !== prev) load(data.value.page || 1)
     })
   }
+
+  onUnmounted(() => {
+    unmounted = true
+    ++loadSeq
+  })
 
   return { data, loading, error, pageSize, load, changePageSize }
 }

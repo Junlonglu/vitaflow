@@ -134,6 +134,12 @@ async function confirmDelete() {
   const deletedId = resumeStore.currentResume.id
   try {
     await resumeStore.deleteResume(deletedId)
+    cancelDebouncedSave()
+    cancelHistoryCommit()
+    saveConflict.value = null
+    editor.saveError = false
+    editor.setSaved(true)
+    resumeStore.currentResume = null
     chatStore.forgetResume(deletedId)
     showDeleteConfirm.value = false
     showGlobalToast("删除成功", "success")
@@ -239,7 +245,7 @@ const {
 } = useChatModels()
 
 const workspaceRef = ref<HTMLElement | null>(null)
-const { isMobile, leftPanelWidth, isWide, startResize, cancelActiveResize } = useEditorPanelLayout({
+const { isMobile, leftPanelWidth, isWide, startResize } = useEditorPanelLayout({
   workspaceRef,
   onCompactChange: (compact) => {
     // 紧凑模式下底部分段把 mobileTab 与 mainMode 绑成一套状态，进入时同步一次。
@@ -277,6 +283,7 @@ const resumeId = computed(() => props.resumeId || Number(route.params.id))
 /** 自动保存与 409 冲突恢复：串行 PUT、失焦快存、关页 keepalive 兜底。 */
 const {
   saveConflict,
+  resolvingConflict,
   guardSaveConflict,
   save,
   debouncedSave,
@@ -548,7 +555,6 @@ watch(resumeId, async (newId, oldId) => {
 })
 
 onBeforeUnmount(() => {
-  cancelActiveResize()
   if (applyTimer) clearTimeout(applyTimer)
   cancelHistoryCommit()
   editor.setCurrentSection("basics")
@@ -895,8 +901,8 @@ async function sendInitialPrompt() {
         这份简历已在别处被更新{{ saveConflict.latestRevision != null ? `（当前第 ${saveConflict.latestRevision} 版）` : '' }}，自动保存已暂停。
       </span>
       <div class="flex shrink-0 items-center gap-1.5">
-        <Button size="sm" variant="outline" @click="loadLatestResumeFromServer">载入最新版</Button>
-        <Button size="sm" variant="default" @click="keepLocalResume">保留我的版本</Button>
+        <Button size="sm" variant="outline" :disabled="resolvingConflict" @click="loadLatestResumeFromServer">载入最新版</Button>
+        <Button size="sm" variant="default" :disabled="resolvingConflict" @click="keepLocalResume">保留我的版本</Button>
       </div>
     </div>
 
@@ -1220,17 +1226,6 @@ async function sendInitialPrompt() {
 </template>
 
 <style scoped>
-/* Slide Right Panel */
-.slide-panel-enter-active,
-.slide-panel-leave-active {
-  transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.4s ease;
-}
-.slide-panel-enter-from,
-.slide-panel-leave-to {
-  transform: translateX(100%);
-  opacity: 0;
-}
-
 .workspace-surface {
   transform-origin: 50% 45%;
   transition: transform 0.5s cubic-bezier(0.16, 1, 0.3, 1), filter 0.45s ease, opacity 0.45s ease;

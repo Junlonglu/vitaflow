@@ -202,7 +202,6 @@ async function exportCsv() {
     :page-size="pageSize"
     @update:page="load($event)"
     @update:page-size="changePageSize"
-    @change="load"
   >
     <template #filters>
       <div class="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">

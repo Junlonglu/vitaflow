@@ -18,18 +18,22 @@ const avatarUploading = ref(false)
 const avatarDeleteTarget = ref<AvatarItem | null>(null)
 const avatarInputEl = ref<HTMLInputElement | null>(null)
 
+let avatarLoadSeq = 0
+
 async function loadAvatars() {
+  const seq = ++avatarLoadSeq
   avatarsLoading.value = true
   avatarsError.value = ""
   try {
     const result = await listAvatarsApi()
+    if (seq !== avatarLoadSeq) return
     avatars.value = result.items
     avatarLimit.value = result.limit
   } catch (error) {
-    avatars.value = []
+    if (seq !== avatarLoadSeq) return
     avatarsError.value = errorMessage(error, "头像库读取失败")
   } finally {
-    avatarsLoading.value = false
+    if (seq === avatarLoadSeq) avatarsLoading.value = false
   }
 }
 
@@ -74,8 +78,6 @@ async function confirmDeleteAvatar() {
 onMounted(() => {
   void loadAvatars()
 })
-
-defineExpose({ reload: loadAvatars })
 </script>
 
 <template>
